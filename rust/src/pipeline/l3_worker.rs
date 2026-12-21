@@ -13,7 +13,7 @@ use crate::ml::onnx::{LazyOnnxTextClassifier, TokenTextChunk};
 use crate::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UNIFIED_MODEL};
 use crate::pipeline::l3_schedule::{attach_l2_embeddings, selected_l3_chunks, SelectedL3Chunk};
 use crate::{
-    dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk, DynamicPiiTextRange},
+    dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk},
     DynamicPiiConfig, L3Strategy, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevel, SecurityRequestCompletion, SecurityScanResult,
@@ -125,6 +125,9 @@ pub(crate) struct RequestState {
     /// its `toxic_language` and `harmful_content` jobs share one pass per text
     /// ([`dedicated::shared_tiger_guard_pass`]).
     pub tiger_guard_passes: HashMap<[u8; 32], patronus_ark_core::wolf::WolfResult>,
+    /// What the `text_selection` extension kept of the request's modules: their results leave
+    /// the gateway with offsets in the whole text again.
+    pub text_selections: Vec<crate::pipeline::security::text_selection::Selection>,
     /// The request's control: [`crate::SecurityGateway::cancel`] cancels it,
     /// which stops the request's L1 and L2 work where it checks the control.
     pub control: patronus_ark_core::ScanControl,
@@ -152,6 +155,7 @@ impl RequestState {
             results: Vec::new(),
             cancelled_jobs: HashSet::new(),
             tiger_guard_passes: HashMap::new(),
+            text_selections: Vec::new(),
             control: patronus_ark_core::ScanControl::default(),
             deadline: None,
         }
@@ -1187,7 +1191,7 @@ fn finish_job(
                 state
                     .gate_results
                     .insert(decided.category.clone(), vec![decided.class_name.clone()]);
-                let chunks = dynamic_pii_source_chunks(&decided);
+                let chunks = dynamic_pii_source_chunks(&decided, &state.text_selections);
                 if !chunks.is_empty() {
                     state
                         .gate_chunk_results
@@ -1362,7 +1366,12 @@ pub(crate) fn l3_answer(result: &SecurityScanResult) -> Option<LayerOutput> {
     })
 }
 
-fn dynamic_pii_source_chunks(result: &SecurityScanResult) -> Vec<DynamicPiiSourceChunk> {
+/// The chunks of `result`'s own pipeline that the conditional dynamic-PII rules read, with
+/// their bytes in the whole text (see the queue's `dynamic_pii_source_chunks`).
+fn dynamic_pii_source_chunks(
+    result: &SecurityScanResult,
+    selections: &[crate::pipeline::security::text_selection::Selection],
+) -> Vec<DynamicPiiSourceChunk> {
     result
         .internal_l2_chunk_outputs
         .iter()
@@ -1373,12 +1382,12 @@ fn dynamic_pii_source_chunks(result: &SecurityScanResult) -> Vec<DynamicPiiSourc
                 .map(str::trim)
                 .any(|pipeline| pipeline == result.category)
         })
-        .map(|output| DynamicPiiSourceChunk {
-            class_name: output.class_name.clone(),
-            range: DynamicPiiTextRange {
-                start_byte: output.span.start,
-                end_byte: output.span.end,
-            },
+        .map(|output| {
+            crate::pipeline::security::text_selection::Selection::source_chunk(
+                selections,
+                &result.category,
+                output,
+            )
         })
         .collect()
 }
@@ -1778,6 +1787,7 @@ fn elapsed_ms(started: Instant) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dynamic_pii::DynamicPiiTextRange;
     use crate::LayerResult;
 
     /// Regression: a skipped or cancelled L3 leaves a layered-exit L2 with the answer of its

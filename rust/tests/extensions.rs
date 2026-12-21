@@ -11,7 +11,11 @@ use patronus_ark::extensions::{
     ExtensionConfig, Extensions, SessionExecution, HOOK_SESSION_EXECUTION, HOOK_TEXT_SELECTION,
 };
 use patronus_ark::{GatewayConfig, SecurityGateway};
-use patronus_ark_core::{cascade::SecurityLevel, warmup::DownloadPolicy, SecurityCategory};
+use patronus_ark_core::{
+    cascade::SecurityLevel,
+    warmup::{DownloadPolicy, WarmupOptions},
+    SecurityCategory,
+};
 use ring::digest;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -151,13 +155,7 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
         "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
     });
     let licence = write_test_licence(&root.0, &key(7), &[REPO]);
-    let extensions = Extensions::load(
-        &[config(options)],
-        Some(&licence),
-        &root.0,
-        DownloadPolicy::Never,
-    )
-    .unwrap();
+    let extensions = load(&[config(options)], Some(&licence), &root.0).unwrap();
     assert_eq!(extensions.licence().unwrap().customer, "test-customer");
     let names: Vec<_> = extensions.descriptions().map(|d| d.name.clone()).collect();
     assert_eq!(names, ["example"]);
@@ -188,13 +186,7 @@ fn an_untrusted_signature_or_a_changed_library_does_not_load() {
     let root = TempDir::new("refuse");
     install(&root.0, &key(8));
     let licence = write_test_licence(&root.0, &key(7), &[REPO]);
-    let error = Extensions::load(
-        &[config(serde_json::json!({}))],
-        Some(&licence),
-        &root.0,
-        DownloadPolicy::Never,
-    )
-    .unwrap_err();
+    let error = load(&[config(serde_json::json!({}))], Some(&licence), &root.0).unwrap_err();
     assert!(error.contains("not signed by a trusted key"), "{error}");
 
     let dir = install(&root.0, &key(7));
@@ -203,13 +195,7 @@ fn an_untrusted_signature_or_a_changed_library_does_not_load() {
     let last = bytes.len() - 1;
     bytes[last] ^= 1;
     fs::write(&library, bytes).unwrap();
-    let error = Extensions::load(
-        &[config(serde_json::json!({}))],
-        Some(&licence),
-        &root.0,
-        DownloadPolicy::Never,
-    )
-    .unwrap_err();
+    let error = load(&[config(serde_json::json!({}))], Some(&licence), &root.0).unwrap_err();
     assert!(
         error.contains("does not match its signed digest"),
         "{error}"
@@ -299,14 +285,7 @@ fn the_session_execution_hook_sets_the_plugin_for_the_l3_sessions_at_warmup() {
 fn only_a_trusted_licence_that_covers_the_repository_loads_it() {
     let root = TempDir::new("licence");
     install(&root.0, &key(7));
-    let load = |licence: &Path| {
-        Extensions::load(
-            &[config(serde_json::json!({}))],
-            Some(licence),
-            &root.0,
-            DownloadPolicy::Never,
-        )
-    };
+    let load = |licence: &Path| load(&[config(serde_json::json!({}))], Some(licence), &root.0);
     let other = write_test_licence(&root.0, &key(7), &["patronus-test/other"]);
     let error = load(&other).unwrap_err();
     assert!(
@@ -324,13 +303,7 @@ fn only_a_trusted_licence_that_covers_the_repository_loads_it() {
 fn a_missing_package_without_downloads_names_the_missing_file() {
     let root = TempDir::new("missing");
     let licence = write_test_licence(&root.0, &key(7), &[REPO]);
-    let error = Extensions::load(
-        &[config(serde_json::json!({}))],
-        Some(&licence),
-        &root.0,
-        DownloadPolicy::Never,
-    )
-    .unwrap_err();
+    let error = load(&[config(serde_json::json!({}))], Some(&licence), &root.0).unwrap_err();
     assert!(
         error.contains(&format!("extension {REPO}@v1: SHA256SUMS")),
         "{error}"
@@ -357,12 +330,29 @@ fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
     );
     let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let configs = [config(serde_json::Value::Null)];
-    let prepared =
-        patronus_ark::extensions::prepare(&configs, Some(&licence), &root.0, DownloadPolicy::Never)
-            .unwrap();
+    let prepared = patronus_ark::extensions::prepare(
+        &configs,
+        Some(&licence),
+        &root.0,
+        &WarmupOptions::default(),
+    )
+    .unwrap();
     assert_eq!(prepared.l2_package("injection"), Some(dir.join("l2")));
     assert_eq!(prepared.l2_package("pii"), None);
     let extensions = Extensions::load_prepared(&configs, prepared).unwrap();
     assert_eq!(extensions.descriptions().count(), 0);
     assert_eq!(extensions.licence().unwrap().customer, "test-customer");
+}
+
+/// `configs` validated, prepared under `licence` below `root` without downloads, and loaded: what
+/// the gateway's config and warmup do one after the other.
+fn load(
+    configs: &[ExtensionConfig],
+    licence: Option<&Path>,
+    root: &Path,
+) -> Result<Extensions, String> {
+    patronus_ark::extensions::validate(configs)?;
+    let prepared =
+        patronus_ark::extensions::prepare(configs, licence, root, &WarmupOptions::default())?;
+    Extensions::load_prepared(configs, prepared)
 }

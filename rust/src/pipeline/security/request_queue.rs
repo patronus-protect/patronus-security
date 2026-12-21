@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::diagnostics::PhaseMetricScope;
-use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
+use crate::dynamic_pii::DynamicPiiSourceChunk;
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
     cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, has_l3_pending,
@@ -485,13 +485,13 @@ impl SecurityGateway {
             &mut conditional_results,
         );
         let mut undecided = after_l1.inputs;
+        let mut l1_tokens = after_l1.tokens;
         // One Wolf over all modules (`multi`) reads one text: no selection there.
         let selections = if execution.l3_strategy() == crate::L3Strategy::Multi {
             Vec::new()
         } else {
-            self.select_texts(&mut undecided)
+            self.select_texts(&mut undecided, &mut l1_tokens)
         };
-        let l1_tokens = after_l1.tokens;
         let l1_classes = l1_results
             .iter()
             .map(|result| (result.category.clone(), result.class_name.clone()))
@@ -531,7 +531,6 @@ impl SecurityGateway {
         }
         let l2_failed = failed_modules(&raw_l2);
         let (mut l2_results, l2_failures) = split_results(raw_l2);
-        super::text_selection::annotate(&mut l2_results, &selections);
         let mut l3_pending = super::cascade_steps::cascade_l2(
             &execution,
             &metadata,
@@ -549,7 +548,7 @@ impl SecurityGateway {
                 l2_failures.len()
             ),
         );
-        let gate_chunk_results = dynamic_pii_source_chunks(&l2_results);
+        let gate_chunk_results = dynamic_pii_source_chunks(&l2_results, &selections);
         let mut l3_execution = execution.clone();
         l3_execution
             .gates_mut()
@@ -639,6 +638,7 @@ impl SecurityGateway {
             state.metadata = metadata;
             state.conditional = l3_execution.gates().conditional.clone();
             state.results = conditional_results;
+            state.text_selections = selections;
             // A `cancel_l3` gate that holds on L1 and L2 already cancels
             // L3 work before it starts: `enqueue` finishes it as cancelled.
             cancel_l3_jobs(state);
@@ -744,6 +744,12 @@ impl SecurityGateway {
                 | QueuedSecurityEvent::Provisional(queued) = &mut event
                 {
                     super::ntdb_l2::publish_threat_model_result(&mut queued.result);
+                    if let Some(state) = registry.requests.get(&queued.request_id) {
+                        super::text_selection::Selection::publish(
+                            &state.text_selections,
+                            &mut queued.result,
+                        );
+                    }
                 }
                 if matches!(event, QueuedSecurityEvent::Finished { .. }) {
                     registry.requests.remove(event.request_id());
@@ -1796,24 +1802,25 @@ pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
         && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
 }
 
+/// The chunks of `results` that the conditional dynamic-PII rules read, by pipeline, with
+/// their bytes in the whole text (dynamic PII reads the whole text, also where a module read
+/// a `selections` part of it).
 fn dynamic_pii_source_chunks(
     results: &[SecurityScanResult],
+    selections: &[super::text_selection::Selection],
 ) -> HashMap<String, Vec<DynamicPiiSourceChunk>> {
     let mut chunks = HashMap::<String, Vec<DynamicPiiSourceChunk>>::new();
-    for output in results
-        .iter()
-        .flat_map(|result| result.internal_l2_chunk_outputs.iter())
-    {
-        chunks
-            .entry(output.source_pipeline.clone())
-            .or_default()
-            .push(DynamicPiiSourceChunk {
-                class_name: output.class_name.clone(),
-                range: DynamicPiiTextRange {
-                    start_byte: output.span.start,
-                    end_byte: output.span.end,
-                },
-            });
+    for result in results {
+        for output in &result.internal_l2_chunk_outputs {
+            chunks
+                .entry(output.source_pipeline.clone())
+                .or_default()
+                .push(super::text_selection::Selection::source_chunk(
+                    selections,
+                    &result.category,
+                    output,
+                ));
+        }
     }
     chunks
 }
