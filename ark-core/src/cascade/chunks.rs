@@ -422,4 +422,72 @@ mod tests {
         assert_eq!(summary.details["selected_chunk_id"], 1);
         assert_eq!(aggregate.layers[1].details["chunk_id"], 1);
     }
+
+    /// How severe `result` is under `aggregation`: whether it is a chunk the
+    /// strategy treats as unsafe and, for the threshold strategies, its
+    /// confidence.
+    fn severity(
+        result: Option<&EvaluationResult>,
+        aggregation: &L3AggregationStrategy,
+    ) -> (bool, f64) {
+        let Some(result) = result else {
+            return (false, 0.0);
+        };
+        match aggregation {
+            L3AggregationStrategy::AnyPositiveOrHighest {
+                positive_class,
+                threshold,
+            } => {
+                let unsafe_ =
+                    result.class_name == *positive_class && result.confidence >= *threshold;
+                (unsafe_, if unsafe_ { result.confidence } else { 0.0 })
+            }
+            L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold } => {
+                let unsafe_ =
+                    !is_safe_label(&result.class_name, "benign") && result.confidence >= *threshold;
+                (unsafe_, if unsafe_ { result.confidence } else { 0.0 })
+            }
+            L3AggregationStrategy::MajorityVoteOrHighest => {
+                (!is_safe_label(&result.class_name, "benign"), 0.0)
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// One more unsafe chunk, anywhere among the chunks, never makes the
+        /// aggregate milder.
+        #[test]
+        fn one_more_unsafe_chunk_never_makes_the_aggregate_milder(
+            chunks in proptest::collection::vec((0usize..3, 0.0f64..=1.0), 0..8),
+            strategy in 0usize..3,
+            threshold in 0.0f64..=1.0,
+            extra in (0usize..2, 0.0f64..=1.0),
+            at in proptest::num::usize::ANY,
+        ) {
+            const CLASSES: [&str; 3] = ["benign", "attack", "legal"];
+            let aggregation = match strategy {
+                0 => attack(threshold),
+                1 => L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold },
+                _ => L3AggregationStrategy::MajorityVoteOrHighest,
+            };
+            // An unsafe chunk for the strategy: the positive class (or any
+            // unsafe class) at or above the threshold.
+            let class = if strategy == 0 { "attack" } else { CLASSES[1 + extra.0] };
+            let confidence = threshold + (1.0 - threshold) * extra.1;
+            let aggregate = |outputs: &[(EvaluationResult, Vec<LayerResult>)]| {
+                let count = outputs.len();
+                aggregate_chunk_outputs(Vec::new(), outputs.to_vec(), count, "benign", aggregation.clone())
+                    .map(|aggregate| aggregate.result)
+            };
+            let mut outputs = chunks
+                .iter()
+                .map(|&(class, confidence)| output(CLASSES[class], confidence, 1.0))
+                .collect::<Vec<_>>();
+            let before = severity(aggregate(&outputs).as_ref(), &aggregation);
+            outputs.insert(at % (outputs.len() + 1), output(class, confidence, 1.0));
+            let after = severity(aggregate(&outputs).as_ref(), &aggregation);
+            proptest::prop_assert!(after.0, "an unsafe chunk left the aggregate safe");
+            proptest::prop_assert!(after >= before, "{after:?} is milder than {before:?}");
+        }
+    }
 }

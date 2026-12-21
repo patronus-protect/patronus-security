@@ -396,11 +396,12 @@ when { context.paw == "send" };"#;
         let app = app(&fixture.config, fixture.gateway());
 
         let (status, body) = post_reload(&app, "wrong").await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(
-            body,
-            serde_json::json!({"error": "invalid api key", "code": "unauthorized"})
-        );
+        let error: serde_json::Value = serde_json::from_str(include_str!(
+            "../../ark-distributed-protocol/tests/fixtures/error_body.json"
+        ))
+        .unwrap();
+        assert_eq!(status.as_u16(), error["status"]);
+        assert_eq!(body, error["body"]);
         let (status, body) = post_reload(&app, "app-secret").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert_eq!(body["code"], "forbidden", "{body}");

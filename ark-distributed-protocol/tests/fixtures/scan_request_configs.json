@@ -1,5 +1,5 @@
 {
-  "_comment": "Request `config` objects of POST /v1/scan. ark-api and ark-coordinator must both accept every `accepted` entry and refuse every `refused` entry (see request_config parity tests).",
+  "_comment": "Request `config` objects of POST /v1/scan. ark-api and ark-coordinator must both accept every `accepted` entry and refuse every `refused` entry (the protocol crate and the worker test both read this file).",
   "accepted": [
     {},
     {"categories": ["injection", "dlp"], "max_level": "l2"},
