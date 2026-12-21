@@ -1036,7 +1036,7 @@ mod tests {
         assert!(shaped.len() > 1);
         let input_shape = |graph: &SegmentGraph| {
             let name = graph.hidden_input.as_deref()?;
-            let session = ort::session::Session::builder()
+            let session = crate::ml::onnx::new_session_builder()
                 .unwrap()
                 .commit_from_memory(&graph.model)
                 .unwrap();
@@ -1093,7 +1093,7 @@ mod tests {
             None => vec![model.as_slice()],
         };
         for bytes in models {
-            let mut session = ort::session::Session::builder()
+            let mut session = crate::ml::onnx::new_session_builder()
                 .unwrap()
                 .commit_from_memory(bytes)
                 .unwrap();

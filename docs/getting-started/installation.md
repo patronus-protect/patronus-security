@@ -18,7 +18,7 @@ Core and continue with the [Ark Core tutorial](core.md). For everything else, in
 | Requirement | Minimum | Notes |
 | --- | --- | --- |
 | Python | 3.11 | one wheel covers 3.11 and newer (stable ABI); no Rust toolchain needed |
-| Rust | a recent stable toolchain | tested with 1.98.0, the version the repository pins; the crates need at least 1.91 |
+| Rust | a recent stable toolchain | tested with 1.98.0, the version the repository pins; the crates need at least 1.92 |
 | Disk | none for the rules | model packages are downloaded on first use, about 100–250 MB each; Cat 3.6 MiB, Husky 23.8 MiB |
 
 ## Python
@@ -200,7 +200,7 @@ some targets, such as Intel Macs (`x86_64-apple-darwin`). Turn the download off 
 
 ```toml
 patronus-ark = { version = "0.1.21", default-features = false }
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
 # at runtime: ORT_DYLIB_PATH=/path/to/libonnxruntime.dylib
 ```
 

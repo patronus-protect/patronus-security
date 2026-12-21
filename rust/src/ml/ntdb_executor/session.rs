@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub(crate) fn load_single_thread_session(path: impl AsRef<Path>) -> NtdbResult<Session> {
     let path = path.as_ref();
-    let builder = Session::builder()
+    let builder = crate::ml::onnx::new_session_builder()
         .map_err(|err| ntdb_error(format!("failed to create ORT session builder: {err}")))?;
     let builder = builder
         .with_intra_threads(1)

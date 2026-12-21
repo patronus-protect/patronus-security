@@ -53,11 +53,18 @@ def test_published_crates_declare_the_rust_version_ci_builds_with():
 
 def test_macos_intel_wheel_step_replaces_the_current_ort_lines():
     # The legacy macOS Intel wheels swap ort for an older release by exact line replacement; a line
-    # that no longer matches the manifest fails the release build.
+    # that no longer matches the manifest fails the release build, and so does a manifest that
+    # names ort without being swapped (`cargo update -p ort --precise` then finds two versions).
     release = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
     (step,) = [s for s in release["jobs"]["wheels"]["steps"] if s.get("name") == "Pin ort for macOS Intel"]
     script = step["run"]
-    for path in PUBLISHED:
+    naming_ort = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in ROOT.glob("*/Cargo.toml")
+        if "ort" in tomllib.loads(path.read_text()).get("dependencies", {})
+    )
+    assert naming_ort == sorted(("ark-core/Cargo.toml", "rust/Cargo.toml"))
+    for path in naming_ort:
         assert f'Path("{path}")' in script, path
         text = (ROOT / path).read_text()
         block = script.split(f'Path("{path}")', 1)[1]

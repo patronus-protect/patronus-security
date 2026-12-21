@@ -66,11 +66,13 @@ pub fn available_execution_providers() -> Vec<String> {
     let providers = vec!["cpu".to_string()];
     #[cfg(feature = "onnx-cuda")]
     let mut providers = providers;
+    // rc.14 made availability an associated function of the provider type.
+    #[cfg(all(feature = "onnx-cuda", ort_rc_10))]
+    let available = CUDAExecutionProvider::default().is_available();
+    #[cfg(all(feature = "onnx-cuda", not(ort_rc_10)))]
+    let available = <CUDAExecutionProvider as ExecutionProvider>::is_available();
     #[cfg(feature = "onnx-cuda")]
-    if CUDAExecutionProvider::default()
-        .is_available()
-        .unwrap_or(false)
-    {
+    if available.unwrap_or(false) {
         providers.push("cuda".to_string());
     }
     providers
@@ -204,9 +206,8 @@ fn attach_plugin_ep(_: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuild
 
 #[cfg(not(ort_rc_10))]
 fn attach_plugin_ep(builder: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuilder, String> {
-    let environment =
-        ort::environment::Environment::current().map_err(|error| error.to_string())?;
-    register_plugin_library(&environment, plugin)?;
+    let environment = environment().map_err(|error| error.to_string())?;
+    register_plugin_library(environment, plugin)?;
     let devices = environment
         .devices()
         .filter(|device| device.ep().is_ok_and(|name| name == plugin.name))
@@ -228,7 +229,7 @@ fn attach_plugin_ep(builder: SessionBuilder, plugin: &PluginEp) -> Result<Sessio
 /// Registers `plugin`'s library on `environment`, once per name.
 #[cfg(not(ort_rc_10))]
 fn register_plugin_library(
-    environment: &std::sync::Arc<ort::environment::Environment>,
+    environment: &ort::environment::Environment,
     plugin: &PluginEp,
 ) -> Result<(), String> {
     static REGISTERED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -249,13 +250,27 @@ fn register_plugin_library(
     environment
         .register_ep_library(plugin.name.clone(), &plugin.library)
         .map_err(|error| {
+            let error = error.to_string();
             format!(
-                "{EP_LIBRARY_ENV}: {} did not load (the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer, see ORT_DYLIB_PATH): {error}",
-                plugin.library.display()
+                "{EP_LIBRARY_ENV}: {} did not load ({}): {error}",
+                plugin.library.display(),
+                load_hint(&error)
             )
         })?;
     registered.insert(plugin.name.clone());
     Ok(())
+}
+
+/// What most likely kept a plugin library from loading, by the loader's `error`: a C library
+/// older than the one it was built for, else an ONNX Runtime too old for the plugin (a build
+/// that loads its own through `ORT_DYLIB_PATH`).
+#[cfg_attr(ort_rc_10, allow(dead_code))]
+fn load_hint(error: &str) -> &'static str {
+    if error.contains("GLIBC_") {
+        "the system's glibc is older than the library needs"
+    } else {
+        "the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer"
+    }
 }
 
 /// The value Ark sets [`ENGINE_KEEP_MB_ENV`] to before it registers `plugin`: [`ENGINE_KEEP_MB`]
@@ -376,14 +391,51 @@ fn with_engine_metadata(mut model: Vec<u8>, path: &Path) -> Result<Vec<u8>, Stri
     Ok(model)
 }
 
-pub fn warmup_runtime() -> bool {
-    let Ok(threading) = GlobalThreadPoolOptions::default().with_spin_control(false) else {
-        return false;
-    };
-    let initialized = ort::init().with_global_thread_pool(threading).commit();
+/// Ark's ONNX Runtime environment, built at first use with Ark's global thread pool (spinning
+/// off). Every session Ark builds runs in it: ort allows one environment per process.
+#[cfg(not(ort_rc_10))]
+fn environment() -> ort::Result<&'static ort::environment::Environment> {
+    static ENVIRONMENT: std::sync::LazyLock<Result<ort::environment::Environment, String>> =
+        std::sync::LazyLock::new(|| {
+            let threading = GlobalThreadPoolOptions::default()
+                .with_spin_control(false)
+                .map_err(|error| error.to_string())?;
+            ort::init()
+                .with_global_thread_pool(threading)
+                .build()
+                .map_err(|error| error.to_string())
+        });
+    ENVIRONMENT
+        .as_ref()
+        .map_err(|error| ort::Error::new(error.clone()))
+}
+
+/// Ark's ONNX Runtime environment as a raw pointer, for C API calls ort does not wrap.
+pub fn environment_ptr() -> ort::Result<*mut ort::sys::OrtEnv> {
+    use ort::AsPointer;
     #[cfg(ort_rc_10)]
-    let initialized = initialized.unwrap_or(false);
-    initialized
+    return ort::environment::get_environment().map(|environment| environment.ptr().cast_mut());
+    #[cfg(not(ort_rc_10))]
+    environment().map(|environment| environment.ptr().cast_mut())
+}
+
+/// Whether ONNX Runtime is ready to build sessions: builds the ONNX Runtime environment at the first call.
+pub fn warmup_runtime() -> bool {
+    #[cfg(ort_rc_10)]
+    return GlobalThreadPoolOptions::default()
+        .with_spin_control(false)
+        .and_then(|threading| ort::init().with_global_thread_pool(threading).commit())
+        .is_ok();
+    #[cfg(not(ort_rc_10))]
+    environment().is_ok()
+}
+
+/// A new session builder in Ark's ONNX Runtime environment.
+pub fn new_session_builder() -> ort::Result<SessionBuilder> {
+    #[cfg(ort_rc_10)]
+    return Session::builder();
+    #[cfg(not(ort_rc_10))]
+    Session::builder(environment()?)
 }
 
 /// Commit `builder` to the ONNX model at `path`.
@@ -392,7 +444,8 @@ pub fn warmup_runtime() -> bool {
 /// asset preparation rewrote to external data (see [`externalize_weights`]), unless
 /// [`u8u8_model`] gives a rewritten model to load instead.
 pub fn commit_session(
-    mut builder: SessionBuilder,
+    // ort rc.10 commits by value.
+    #[cfg_attr(ort_rc_10, allow(unused_mut))] mut builder: SessionBuilder,
     path: &Path,
 ) -> Result<Session, Box<dyn std::error::Error>> {
     if let Some(model) = u8u8_model(path)? {
@@ -431,7 +484,7 @@ fn rewritten_model(path: &Path, model: &[u8]) -> Option<Vec<u8>> {
 /// `options`; unset settings stay ONNX Runtime's defaults.
 pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilder> {
     let mut builder =
-        Session::builder()?.with_optimization_level(GraphOptimizationLevel::Level3)?;
+        new_session_builder()?.with_optimization_level(GraphOptimizationLevel::Level3)?;
     let options = options.normalized();
     if let Some(threads) = options.intra_threads {
         builder = builder.with_intra_threads(threads)?;
@@ -673,6 +726,14 @@ mod tests {
         let other =
             PluginEp::from_values(Some("/opt/libep.so".into()), Some("Other".into())).unwrap();
         assert_eq!(engine_keep_mb(&other, false), None);
+    }
+
+    #[test]
+    fn a_load_error_names_glibc_when_the_loader_does() {
+        let glibc = "cannot load libpatronus_ep_impl.so: /lib/x86_64-linux-gnu/libc.so.6: \
+                     version `GLIBC_2.38' not found";
+        assert!(load_hint(glibc).contains("glibc"));
+        assert!(load_hint("the API version 24 is not supported").contains("1.31"));
     }
 
     #[test]

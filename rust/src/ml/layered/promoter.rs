@@ -304,15 +304,27 @@ impl LayeredExitModels {
 
 /// The fixed last dimension of the `raw` input of `session`, a head or probe.
 fn raw_width(session: &Session) -> NtdbResult<usize> {
-    session
-        .inputs()
-        .iter()
-        .find(|input| input.name() == "raw")
-        .and_then(|input| input.dtype().tensor_shape())
+    raw_shape(session)
         .and_then(|shape| shape.last().copied())
         .and_then(|width| usize::try_from(width).ok())
         .filter(|width| *width > 0)
         .ok_or_else(|| ntdb_error("a layered NTDB head or probe reads `raw` of a fixed width"))
+}
+
+#[cfg(not(ort_rc_10))]
+fn raw_shape(session: &Session) -> Option<Vec<i64>> {
+    let input = session
+        .inputs()
+        .iter()
+        .find(|input| input.name() == "raw")?;
+    input.dtype().tensor_shape().map(|shape| shape.to_vec())
+}
+
+/// ort rc.10 (the macOS Intel wheel) names inputs by field.
+#[cfg(ort_rc_10)]
+fn raw_shape(session: &Session) -> Option<Vec<i64>> {
+    let input = session.inputs.iter().find(|input| input.name == "raw")?;
+    input.input_type.tensor_shape().map(|shape| shape.to_vec())
 }
 
 /// `wolf.score`: `σ(benefit) − 0.5·σ(harm)`, in float32.

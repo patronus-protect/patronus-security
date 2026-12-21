@@ -46,7 +46,7 @@ queue — see the [Ark README](https://github.com/patronus-protect/patronus-secu
 
 ```bash
 pip install patronus-ark-core                # Python 3.11 or newer
-cargo add patronus-ark-core -F download      # Rust 1.91 or newer
+cargo add patronus-ark-core -F download      # Rust 1.92 or newer
 ```
 
 The Python wheels include Wolf, Cat, Husky and the downloader; model files download on first use.

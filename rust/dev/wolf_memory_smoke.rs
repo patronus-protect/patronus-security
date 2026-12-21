@@ -1,7 +1,4 @@
-use ort::{
-    ep::CPU,
-    session::{builder::GraphOptimizationLevel, Session},
-};
+use ort::{ep::CPU, session::builder::GraphOptimizationLevel};
 use patronus_ark_core::{ml::text_classifier::OnnxTextClassifier, onnx::warmup_runtime};
 use patronus_ark_core::{ExecutionBackend, OnnxRuntimeOptions};
 use std::{path::Path, process::Command, thread, time::Duration, time::Instant};
@@ -38,7 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 GraphOptimizationLevel::All
             };
-            let mut builder = Session::builder()?.with_optimization_level(optimization)?;
+            let mut builder = patronus_ark_core::onnx::new_session_builder()?
+                .with_optimization_level(optimization)?;
             if low_memory {
                 builder = builder
                     .with_execution_providers([CPU::default().with_arena_allocator(false).build()])?

@@ -132,17 +132,25 @@ jobs:
           path = Path("rust/Cargo.toml")
           text = path.read_text()
           # download-binaries and copy-dylibs come from the default `ort-download` feature.
-          old = 'ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "tracing", "tls-rustls", "api-24", "half"] }'
+          old = 'ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "tls-rustls", "api-24", "half"] }'
           new = 'ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "tracing", "half"] }'
           if old not in text:
-              raise SystemExit("expected ort rc13 dependency line not found")
+              raise SystemExit("expected ort rc15 dependency line not found")
           path.write_text(text.replace(old, new))
           path = Path("ark-core/Cargo.toml")
           text = path.read_text()
-          old = 'ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = ["std", "ndarray", "tracing", "lax-feature-matching", "tls-rustls", "api-24", "half"] }'
+          old = 'ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "ndarray", "tracing", "lax-feature-matching", "tls-rustls", "api-24", "half"] }'
           new = 'ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["std", "ndarray", "tracing", "half"] }'
           if old not in text:
-              raise SystemExit("expected Core ort rc13 dependency line not found")
+              raise SystemExit("expected Core ort rc15 dependency line not found")
+          path.write_text(text.replace(old, new))
+          path = Path("python/Cargo.toml")
+          text = path.read_text()
+          # Adaptive Inference's layered engine (`l3-early-exit`) needs ort rc.13 or newer.
+          old = 'patronus-ark = { path = "../rust" }'
+          new = 'patronus-ark = { path = "../rust", default-features = false, features = ["ort-download"] }'
+          if old not in text:
+              raise SystemExit("expected Python patronus-ark dependency line not found")
           path.write_text(text.replace(old, new))
           PY
           cargo update -p ort --precise 2.0.0-rc.10
