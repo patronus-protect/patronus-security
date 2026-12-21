@@ -15,6 +15,7 @@ patronus-ark = { path = "../rust" }
 patronus-ark-core = { path = "../ark-core" }
 ark-distributed-protocol = { path = "../ark-distributed-protocol" }
 axum = { version = "0.7", features = ["multipart"] }
+libc = "0.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.5", features = ["trace", "limit"] }

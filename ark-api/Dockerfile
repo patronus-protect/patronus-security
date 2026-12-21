@@ -86,8 +86,8 @@ COPY --from=builder /src/target/release/ark-api-entrypoint /usr/local/bin/ark-ap
 COPY --from=assets --chown=arkapi:arkapi /data/models /data/models
 COPY ark-api/LICENSE ark-api/LICENSE-COMMERCIAL.md ark-api/NOTICE /usr/share/doc/ark-api/
 
-RUN mkdir -p /data/cache /etc/ark-api \
-    && chown arkapi:arkapi /data /data/cache /etc/ark-api
+RUN mkdir -p /data/cache /data/licence /etc/ark-api \
+    && chown arkapi:arkapi /data /data/cache /data/licence /etc/ark-api
 
 USER arkapi
 RUN /usr/local/bin/ark-api --help >/dev/null \

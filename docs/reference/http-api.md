@@ -93,8 +93,22 @@ limit together with the workers'.
 | `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
 | `POST /v1/tool/verdict` | key | Husky's assessment of one tool call with its session; `200` with Core's assessment. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
+| `POST /admin/restart` | admin key | Restart the worker: `202` with `"restarting": true`; it drains its connections (at most 30 s) and exits with code 75 for its restart policy to start it again. `403` for a key without `admin: true`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs, with `licence` (`customer`, `expires`, `days_left`, `state`: `valid`, `expiring` within 30 days, or `expired`; `null` without `licence_file`), `extensions` (the repositories in use; none once the licence has expired) and `warnings` (the licence's end, ahead and after). |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503` with `"ready": false`; both with `onnx` (`available_providers`, `active_providers`). |
+
+### Signals, exit codes and the licence command
+
+| Signal or command | What the worker does |
+| --- | --- |
+| `SIGTERM` (`docker stop`) | Stops taking connections, drains the open ones (at most 30 s) and exits with `0`. |
+| `SIGUSR1`, `POST /admin/restart` | Drains the same way and exits with `75`, for its restart policy (`restart: unless-stopped`, Kubernetes, `on-failure`) to start it again. |
+| `SIGHUP`, `POST /admin/reload` | Reloads the shell and tool policies; it keeps running. |
+| licence ends while it runs | Exits with `75` the same way; it starts again without the licensed extensions. |
+| `ark-api licence show` | Prints the licence the config's `licence_file` names: `customer`, `repos`, `issued`, `expires`, `days_left`, `state`. |
+| `ark-api licence install <file>` | Checks `<file>` as the worker would: a trusted signature, not ended, every configured extension covered. Then it puts the file in place of `licence_file` (its directory must be writable, `/data/licence` in the image) and sends `SIGUSR1` to the worker (`--pid`, default `1`, the worker inside its container; `--no-restart` to only install). |
+
+Inside the container: `docker cp licence.json ark:/tmp/ && docker exec ark ark-api licence install /tmp/licence.json`.
 
 ### Internal routes and headers
 
