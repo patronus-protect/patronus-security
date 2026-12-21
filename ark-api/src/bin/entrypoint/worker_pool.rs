@@ -6,12 +6,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::WorkerConfig;
+use ark_api::entrypoint_config::MAX_INFLIGHT_PER_WORKER;
 
-/// The most submissions the gateway sends one worker at a time (`gateway.max_inflight_per_worker`,
-/// else the worker's `l3_threads`): a worker with several L3 threads runs that many documents
-/// at once.
-pub(super) const MAX_INFLIGHT_PER_WORKER: usize = 16;
+use super::WorkerConfig;
 
 #[derive(Clone, Deserialize)]
 pub(super) struct WorkerStatus {

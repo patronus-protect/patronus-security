@@ -1892,6 +1892,7 @@ tasks:
       crashing input on a crash; on pull requests only `cargo fuzz build` when fuzz/** changes; all steps in a script the
       workflow only calls, the workflow file in the PR body for the supervisor; no L1 change unless a found crash is fixed (then a regression test first)
   - id: QA13
+    status: done
     title: "Fuzzing, part 2, and text properties: shell and tool parsers, request and config parsing, windows and offsets"
     type: test-infra
     deps: [QA12]
