@@ -1,9 +1,0 @@
-# GPU variant: CUDA build of ONNX Runtime instead of the CPU one.
-aiohttp==3.14.5
-huggingface_hub==2.7.0
-tokenizers==0.23.3  # <1: the 1.x API dropped token_to_id; Smart Scan also needs <1
-numpy==2.5.5
-onnxruntime-gpu==1.32.0
-tensorrt-cu13==10.16.1.11  # Wolf on NVIDIA runs on ORT's TensorRT EP, which links libnvinfer.so.10 (TensorRT 11 ships .so.11
-# and does not load); it finds the libraries only with
-# export LD_LIBRARY_PATH=$(python -c 'import tensorrt_libs,os;print(os.path.dirname(tensorrt_libs.__file__))'):$LD_LIBRARY_PATH

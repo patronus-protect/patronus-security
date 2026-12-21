@@ -1,14 +1,7 @@
-"""Sample CPU and memory of Docker containers from their cgroups (v2), once per interval.
+"""Sample CPU and memory of Docker containers from their cgroups (v2), once per interval, at next to no cost.
 
-    python -m gbench.resources --containers guardrail aisix --out results/run-res.jsonl --seconds 130
-
-Reads cpu.stat (usage_usec) and memory.stat (anon) directly, so sampling costs next to
-nothing and does not compete with the measured services. One line per sample:
-{"t", "container", "cpu_cores", "mem_bytes"}; cpu_cores is the average number of busy
-cores since the previous sample, mem_bytes the container's process memory (anonymous
-memory: heap, model weights, buffers). memory.current and memory.peak are not used: they
-count the file cache too (model files read, network buffers), which is not memory the
-service needs.
+mem_bytes is the anonymous memory of memory.stat (heap, model weights, buffers); memory.current would count the
+file cache too, which is not memory the service needs.
 """
 from __future__ import annotations
 
@@ -47,9 +40,7 @@ def read_anon_bytes(d: Path) -> int | None:
 
 
 def summarize(samples: list[dict], roles: dict[str, str] | None = None) -> dict[str, dict]:
-    """Per role (container name or id when no role is given): mean busy cores summed over its
-    containers (e.g. all ark-api workers), the highest single-container sample, and the highest
-    sampled process memory of each container, summed over its containers."""
+    """Per role (container name or id when no role is given):"""
     per: dict[str, dict] = {}
     for s in samples:
         c = per.setdefault(s["container"], {"cpu": [], "ram_peak_bytes": 0})

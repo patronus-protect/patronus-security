@@ -7,9 +7,8 @@ gateway's submissions per worker its L3 threads. One long document runs its wind
 documents run side by side (research/architecture/ark-api-cpu-threads.md). `l3_threads` and
 `max_inflight_per_worker` set those two instead; the suite leaves them unset.
 
-The worker pipeline is the Ark Core configuration of the same id (`pipelines.ark_core.scanner_config`) with
-L2 off, so ark-api runs the same L1 -> Wolf cascade, plus a disabled decision cache: the workload repeats
-texts and cache hits would not measure the models. A commercial configuration adds its licensed extensions
+The worker pipeline (`pipeline_config`) is the configuration's L1 -> Wolf cascade with L2 off and a disabled
+decision cache: the workload repeats texts and cache hits would not measure the models. A commercial configuration adds its licensed extensions
 (`configs.EXTENSIONS`), which the worker fetches with the HF token it gets and checks against the signed
 licence mounted at LICENCE_FILE; with Adaptive Inference, whose package is Wolf Small's NTDB L2 package, L2 runs
 at the configuration's operating point. Models live in the image's /data/models, kept in a volume.
@@ -22,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from . import configs
-from .pipelines.ark_core import scanner_config
 
 PROJECT = "patronus-guardrail-bench"  # docker compose project name (deploy/docker-compose.yml)
 PORT = 8000
@@ -38,19 +36,27 @@ def sha256(token: str) -> str:
 LICENCE_FILE = "/licence/licence.json"   # where the worker container sees the licence (deploy/docker-compose.yml)
 
 
-def serves(spec: dict[str, Any]) -> bool:
-    """Whether ark-api runs this configuration: Ark Core's and the commercial ones (Ark with extensions)."""
-    return spec.get("kind") in ("ark_core", "ark")
+def pipeline_config(spec: dict[str, Any]) -> dict[str, Any]:
+    """Ark's injection cascade of one configuration: L1 at its cuts (or off), then Wolf in fp32 when it has one."""
+    config: dict[str, Any] = {"categories": ["injection"], "download": "missing", "execution_backend": "cpu",
+                              "cache_root": "/data/models"}
+    if spec.get("l1", True):
+        config["cascade"] = {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection",
+                                                                     "cuts": spec["cuts"]}}}}
+    else:
+        config["l1"] = False
+    if "wolf_model" in spec:
+        config.update(max_level="l3", wolf={"model": spec["wolf_model"], "precision": "fp32"})
+    else:
+        config["max_level"] = "l1"
+    return config
 
 
 NO_DEADLINE_MS = 86_400_000   # one day: in practice no L3 deadline
 
 
 def worker_config(spec: dict[str, Any], worker_token: str, l3_threads: int | None = None) -> dict[str, Any]:
-    if not serves(spec):
-        raise ValueError(f"{spec['id']}: ark-api runs the Ark configurations only")
-    pipeline = scanner_config({**spec, "cache_root": "/data/models", "download": "missing"})
-    del pipeline["onnx_runtime"]   # ark-api's default: two threads per Wolf session, one session per two CPUs
+    pipeline = pipeline_config(spec)   # ONNX threads: ark-api's default, two per Wolf session, one session per two CPUs
     extensions = spec.get("extensions", [])
     adaptive = "adaptive_inference" in extensions
     pipeline.update(l2=adaptive, l3_categories=["injection"], cache={"memory_max_entries": 0},

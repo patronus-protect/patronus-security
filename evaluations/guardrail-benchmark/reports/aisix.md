@@ -46,7 +46,7 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a commercial licence:
 | L1 + Smart Scan + Runtime Engine | fp32 | 93.2 | 2.30 | 94.3 | 90.6 | 98.3 | 1.47 |
 | L1 + Smart Scan + Runtime Engine + Adaptive Inference | fp32 | 93.4 | 3.29 | 94.5 | 91.5 | 97.8 | 1.97 |
 
-Adaptive Inference is its package version 7 on Wolf Small, at the operating point best_latency_in_f1. The quality table was measured before, with the previous Adaptive Inference package at the operating point best_promote, and is not measured again here. The Runtime Engine scores like Wolf Edge in fp32; it runs its own thread pool over the worker's cores, shared by every Wolf session, and ark-api's two ONNX threads per session cover the rest of the model, as ark-api ships it. The quality of the rows with L1 in front is per case the L1 verdict where L1 decided and the verdict of the measured run without L1 otherwise. Wolf Nano (Internal) has no ark-api path, so it is not in this report.
+Adaptive Inference is its package version 7 on Wolf Small, at the operating point best_latency_in_f1. The quality table was measured before, with the previous Adaptive Inference package at the operating point best_promote, and is not measured again here. The Runtime Engine scores like Wolf Edge in fp32; it runs its own thread pool over the worker's cores, shared by every Wolf session, and ark-api's two ONNX threads per session cover the rest of the model, as ark-api ships it. The quality of the rows with L1 in front is per case the L1 verdict where L1 decided and the verdict of the measured run without L1 otherwise. Wolf Nano (Internal) has no ark-api path (it is not an extension), so it is not measured.
 
 ## Behind AISIX
 
@@ -56,28 +56,15 @@ The MIT rows also ran through AISIX's guardrail hook, against AISIX alone on the
 
 ## Reproduce the MIT part
 
-Everything in the MIT part runs without a licence or a token: without `HF_TOKEN` and `GBENCH_LICENCE` `gbench speed` measures only the MIT configurations. The steps run on a Linux x86-64 host with Docker and 16 vCPUs (for example an AWS `c7i.4xlarge`); the README of this folder has each step with its output.
+Everything in the MIT part runs without a licence or a token (without `HF_TOKEN` and `GBENCH_LICENCE`, `gbench speed` measures only the MIT configurations), on a Linux x86-64 host with Docker and 16 vCPUs, for example an AWS `c7i.4xlarge`. From the repository root (the README of this folder explains each step):
 
-1. Build the images from the repository root and install the harness:
+```bash
+docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .
+cd evaluations/guardrail-benchmark && pip install -r requirements.txt && cp deploy/.env.example deploy/.env
+(cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)
+git clone --depth 1 https://github.com/patronus-protect/patronus-security repo
+python3 -m gbench data public --repo repo && python3 -m gbench data workload && python3 -m gbench data sample
+python3 -m gbench speed --gateway aisix --force && python3 -m gbench report --gateway aisix
+```
 
-   ```bash
-   docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .
-   cd evaluations/guardrail-benchmark && pip install -r requirements.txt && cp deploy/.env.example deploy/.env
-   (cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)
-   ```
-
-2. Rebuild the public texts and the sets the run sends, from the pinned upstream files:
-
-   ```bash
-   git clone --depth 1 https://github.com/patronus-protect/patronus-security repo
-   python3 -m gbench data public --repo repo && python3 -m gbench data workload && python3 -m gbench data sample
-   ```
-
-3. Measure and write the report:
-
-   ```bash
-   python3 -m gbench speed --gateway aisix --force
-   python3 -m gbench report --gateway aisix
-   ```
-
-`--force` measures every case again: the results of this report are in `results/latency/` and a case with a result is skipped otherwise. Every configuration gets the same texts as here, so the length bands hold the same texts; the times depend on the CPU of the host.
+`--force` measures again the cases that have a result in `results/latency/`. Every configuration gets the same texts as here; the times depend on the CPU of the host.

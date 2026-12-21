@@ -23,6 +23,7 @@
   ],
   "download": "missing",
   "execution_backend": "cpu",
+  "cache_root": "/data/models",
   "cascade": {
    "modules": {
     "injection": {
@@ -33,7 +34,6 @@
     }
    }
   },
-  "cache_root": "/data/models",
   "max_level": "l3",
   "wolf": {
    "model": "edge",

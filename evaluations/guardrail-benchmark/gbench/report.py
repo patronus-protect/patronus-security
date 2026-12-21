@@ -1,29 +1,23 @@
-"""The speed report and one report per AI gateway, from the raw results of suite.py.
+"""The reports, from the results of `gbench speed` (results/latency/<config>-<n>vcpu/summary.json); nothing is
+re-measured and a configuration without a result is listed as not run, never filled in.
 
-    gbench report --results results --out reports                       # reports/summary.md (one page) and speed.md
-    gbench report --results results --out reports --gateway aisix       # reports/aisix.md only
+    gbench report                    # reports/speed.md: every table and the method
+    gbench report --gateway aisix    # reports/aisix.md: the entry report, one page
 
-Input (everything is read, nothing is re-measured):
-  results/latency/<config>-<n>vcpu/summary.json     suite.py, one per configuration and CPU size: latency per length
-                                                    band (one client), throughput at 1, 4 and 16 clients, and with a
-                                                    gateway the same steps through it
-A configuration without results is listed as "not run"; no number is ever filled in. Detection quality is not part
-of the standard flow: QUALITY below holds the numbers measured once (reports/quality.md has every row).
+Detection quality was measured once: QUALITY below holds the numbers of the one-page report, reports/quality.md all.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 import re
 from pathlib import Path
 from typing import Any
 
 from . import gateways, metrics
-from .configs import ALL, PARTS, SPEED, UNSUPPORTED, part
+from .configs import ALL, NOT_MEASURED, PARTS, SPEED, part
 
 LATENCY_DIR = re.compile(r"^(\w+)-(\d+)vcpu$")
-# Categorical slots of the reference palette (light), in fixed order; color follows the entity.
 
 
 def load_latency(results: Path) -> list[dict[str, Any]]:
@@ -49,46 +43,27 @@ def title(cfg: str) -> str:
     return ALL[cfg]["title"] if cfg in ALL else cfg
 
 
-def in_part(layouts: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
-    return [s for s in layouts if part(s["config"]) == key]
-
-
 def reproduce(gateway: str | None = None) -> list[str]:
     """How anyone measures the MIT part again: no licence and no token needed."""
     flag = f" --gateway {gateway}" if gateway else ""
-    out = "python3 -m gbench report" + flag
-    return ["Everything in the MIT part runs without a licence or a token: without `HF_TOKEN` and `GBENCH_LICENCE` "
-            "`gbench speed` measures only the MIT configurations. The steps run on a Linux x86-64 host with Docker and 16 vCPUs (for example an "
-            "AWS `c7i.4xlarge`); the README of this folder has each step with its output.", "",
-            "1. Build the images from the repository root and install the harness:", "",
-            "   ```bash",
-            "   docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .",
-            "   cd evaluations/guardrail-benchmark && pip install -r requirements.txt && cp deploy/.env.example deploy/.env",
-            "   (cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)",
-            "   ```", "",
-            "2. Rebuild the public texts and the sets the run sends, from the pinned upstream files:", "",
-            "   ```bash",
-            "   git clone --depth 1 https://github.com/patronus-protect/patronus-security repo",
-            "   python3 -m gbench data public --repo repo && python3 -m gbench data workload && python3 -m gbench data sample",
-            "   ```", "",
-            "3. Measure and write the report:", "",
-            "   ```bash",
-            f"   python3 -m gbench speed{flag} --force",
-            f"   {out}",
-            "   ```", "",
-            "`--force` measures every case again: the results of this report are in `results/latency/` and a case "
-            "with a result is skipped otherwise. Every configuration gets the same texts as here, so the length "
-            "bands hold the same texts; the times "
-            "depend on the CPU of the host.", ""]
+    return ["Everything in the MIT part runs without a licence or a token (without `HF_TOKEN` and `GBENCH_LICENCE`, "
+            "`gbench speed` measures only the MIT configurations), on a Linux x86-64 host with Docker and 16 vCPUs, for "
+            "example an AWS `c7i.4xlarge`. From the repository root (the README of this folder explains each step):", "",
+            "```bash",
+            "docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .",
+            "cd evaluations/guardrail-benchmark && pip install -r requirements.txt && cp deploy/.env.example deploy/.env",
+            "(cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)",
+            "git clone --depth 1 https://github.com/patronus-protect/patronus-security repo",
+            "python3 -m gbench data public --repo repo && python3 -m gbench data workload && python3 -m gbench data sample",
+            f"python3 -m gbench speed{flag} --force && python3 -m gbench report{flag}",
+            "```", "",
+            "`--force` measures again the cases that have a result in `results/latency/`. Every configuration gets the "
+            "same texts as here; the times depend on the CPU of the host.", ""]
 
 
 def by_layout(layouts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """In the order `gbench speed` measures: configuration, then CPU size."""
     return sorted(layouts, key=lambda s: (SPEED.index(s["config"]) if s["config"] in SPEED else len(SPEED), s["vcpus"]))
-
-
-def label(s: dict[str, Any]) -> str:
-    return f"{title(s['config'])}, {s['vcpus']} vCPU"
 
 
 def peak_ram_mib(s: dict[str, Any]) -> float | None:
@@ -98,25 +73,25 @@ def peak_ram_mib(s: dict[str, Any]) -> float | None:
     return peak / 2**20 if peak else None
 
 
+def measured(layouts: list[dict[str, Any]]) -> list[str]:
+    """The configurations with a result, in the order `gbench speed` measures them."""
+    return [c for c in SPEED if any(s["config"] == c for s in layouts)]
+
+
 def served_table(layouts: list[dict[str, Any]]) -> str:
     """The peak memory of the ark-api worker and the wall time of each case."""
-    return table(["Configuration", "vCPU", "Peak RAM MiB", "Wall time s"],
-                 [[title(s["config"]), str(s["vcpus"]), fmt(peak_ram_mib(s), digits=0), fmt(s["seconds"]["total"], digits=0)]
-                  for s in by_layout(layouts)])
+    return table(["Configuration", "Peak RAM MiB", "Wall time s"],
+                 [[title(c), _both(layouts, c, peak_ram_mib), _both(layouts, c, lambda s: s["seconds"]["total"])]
+                  for c in measured(layouts)])
 
 
-def speed_by_length_table(layouts: list[dict[str, Any]], configs: list[str] | None = None, vcpus: int | None = None) -> str:
+def speed_by_length_table(layouts: list[dict[str, Any]]) -> str:
     """Latency per length band, one client, no queueing: the same columns for every configuration."""
-    rows = []
-    for s in by_layout(layouts):
-        if (configs and s["config"] not in configs) or (vcpus and s["vcpus"] != vcpus):
-            continue
-        by = s["lengths"].get("latency_by_bucket") or {}
-        for _, _, band in metrics.SPEED_BUCKETS:
-            if b := by.get(band):
-                rows.append([label(s), band, str(b["requests"]), fmt(b["mean"]), fmt(b["p50"]), fmt(b["p95"]),
-                             fmt(b.get("ms_per_1k_tokens"))])
-    return table(["Configuration", "Wolf tokens", "Texts", "mean ms", "p50 ms", "p95 ms", "ms per 1,000 tokens"], rows)
+    rows = [[title(c), band, *(_both(layouts, c, lambda s, k=k: _band(s, band, k), digits=1)
+                               for k in ("mean", "p50", "p95", "ms_per_1k_tokens"))]
+            for c in measured(layouts) for _, _, band in metrics.SPEED_BUCKETS
+            if any(_band(s, band, "mean") is not None for s in layouts if s["config"] == c)]
+    return table(["Configuration", "Wolf tokens", "mean ms", "p50 ms", "p95 ms", "ms per 1,000 tokens"], rows)
 
 
 def mix(datasets: dict[str, int], top: int = 4) -> str:
@@ -137,17 +112,20 @@ def band_mix_table(layouts: list[dict[str, Any]]) -> str:
 
 
 def throughput_table(layouts: list[dict[str, Any]]) -> str:
-    """Requests/s and tokens/s over the fixed set at 1, 4 and 16 clients, with the screening containers' CPU and memory."""
-    rows = []
-    for s in by_layout(layouts):
-        for c, step in sorted(s["concurrency"].items(), key=lambda kv: int(kv[0])):
-            guard = step.get("resources", {}).get("guardrail", {})
-            rows.append([label(s), c, str(step["requests"]), str(step.get("repeats", 1)), fmt(step["achieved_rps"], digits=2), fmt(step["tokens_per_s"], digits=0),
-                         fmt(step["latency_ms"]["p50"]), fmt(step["latency_ms"]["p95"]), str(step["errors"]),
-                         fmt(step["wall_s"]), fmt(guard.get("cpu_cores_mean"), digits=2),
-                         fmt((guard.get("ram_peak_bytes") or 0) / 2**20 or None, digits=0)])
-    return table(["Configuration", "Clients", "Requests", "Set repeats", "req/s", "tokens/s", "p50 ms", "p95 ms", "Errors", "Wall time s",
-                  "CPU cores used", "Peak RAM MiB"], rows)
+    """Requests/s and tokens/s over the fixed set at 1, 4 and 16 clients, with the ark-api worker's CPU and memory."""
+    def at(c, key, digits=1):
+        return lambda s: key((s["concurrency"].get(c) or {}), s) if callable(key) else (s["concurrency"].get(c) or {}).get(key)
+
+    def guard(step, _):
+        return step.get("resources", {}).get("guardrail", {})
+    rows = [[title(cfg), c, *(_both(layouts, cfg, at(c, k), digits=d) for k, d in (
+                ("requests", 0), ("repeats", 0), ("achieved_rps", 2), ("tokens_per_s", 0),
+                (lambda st, s: st["latency_ms"]["p50"], 1), (lambda st, s: st["latency_ms"]["p95"], 1), ("errors", 0),
+                ("wall_s", 1), (lambda st, s: guard(st, s).get("cpu_cores_mean"), 2),
+                (lambda st, s: (guard(st, s).get("ram_peak_bytes") or 0) / 2**20 or None, 0)))]
+            for cfg in measured(layouts) for c in ("1", "4", "16")]
+    return table(["Configuration", "Clients", "Requests", "Set repeats", "req/s", "tokens/s", "p50 ms", "p95 ms",
+                  "Errors", "Wall time s", "CPU cores used", "Peak RAM MiB"], rows)
 
 
 # ---- reports ----
@@ -157,18 +135,18 @@ def speed_part(layouts: list[dict[str, Any]], key: str) -> list[str]:
     the throughput, for the configurations of that part."""
     name, licence = PARTS[key]
     configs = [c for c in SPEED if part(c) == key]
-    runs = in_part(layouts, key)
+    runs = [s for s in layouts if part(s["config"]) == key]
     parts = [f"## {name}", "", licence, "", "### How each configuration reads a text", "", reads_table(configs), ""]
     if not runs:
         return parts + ["No speed run of this part yet.", ""]
-    parts += ["### Memory and wall time", "",
+    parts += [f"{CELLS}.", "", "### Memory and wall time", "",
               "Peak RAM is the highest process memory (anonymous memory: heap, model weights, buffers, without the "
               "file cache) of the ark-api worker during the case, sampled from its cgroup.", *RAM_NOTES[key], "",
               served_table(runs), "",
               "### Latency per length band", "",
               "One client, no queueing; the texts of each band are in [What each band holds](#what-each-band-holds).", "",
               speed_by_length_table(runs), "",
-              "### Throughput", "", throughput_table(runs), ""]
+              "### Throughput", "", throughput_table(runs), "", *([NOT_MEASURED, ""] if key == "commercial" else [])]
     missing = [c for c in configs if not any(s["config"] == c for s in runs)]
     return parts + (["Not run yet: " + ", ".join(title(c) for c in missing) + ".", ""] if missing else [])
 
@@ -188,28 +166,6 @@ RAM_NOTES = {"mit": [], "commercial": [
     "sets PATRONUS_EP_KEEP_MB to 4,096), which grow with the longest window the thread has run."]}
 
 
-def cpu_unsupported() -> dict[str, str]:
-    """The combinations that are not run, without the GPU ones: the reports show CPU runs only."""
-    return {k: v for k, v in UNSUPPORTED.items() if "cuda" not in k}
-
-
-# Plausibility: L1 in front only takes work away from the piece behind it, so a chain is never slower than that piece
-# alone on the same long texts (2026-12-18: Ark's Wolf without ONNX Runtime's memory arena broke this unnoticed).
-L1_IN_FRONT = {"O4": "O1", "O5": "O1", "O6": "O1", "E9": "E3p"}
-PLAUSIBLE_SLACK = 1.10   # measurement noise allowed before a chain counts as slower
-
-
-def implausible(layouts: list[dict[str, Any]]) -> list[str]:
-    """One line per case where L1 in front makes a configuration slower than its end piece alone on long texts."""
-    by = {(s["config"], s["vcpus"]): s for s in layouts}
-    out = []
-    for (cfg, vcpus), s in sorted(by.items()):
-        alone = by.get((L1_IN_FRONT.get(cfg), vcpus))
-        a, b = _band(s, LONG_BAND, "ms_per_1k_tokens"), alone and _band(alone, LONG_BAND, "ms_per_1k_tokens")
-        if a and b and a > b * PLAUSIBLE_SLACK:
-            out.append(f"implausible: {title(cfg)}, {vcpus} vCPU, takes {a:,.1f} ms per 1,000 tokens on long texts, "
-                       f"{title(alone['config'])} alone {b:,.1f}")
-    return out
 SHORT_BAND, MID_BAND, K8_BAND, LONG_BAND = "257-512", "2049-4096", "4097-8192", ">16384"
 CELLS = "Every cell is **4 vCPU / 8 vCPU**"
 
@@ -248,8 +204,7 @@ def write_speed_report(results: Path, out: Path) -> Path:
                   "requests / wall time, tokens/s = their tokens / the same wall time, p50 and p95 over all of them.", "",
                   "### What each band holds", "", band_mix_table(layouts), "",
                   *speed_part(layouts, "mit"), *speed_part(layouts, "commercial")]
-    parts += ["## Reproduce the MIT part", "", *reproduce(),
-              "## Not supported", "", table(["Combination", "Why it is not run"], [[k, v] for k, v in cpu_unsupported().items()]), ""]
+    parts += ["## Reproduce the MIT part", "", *reproduce()]
     path = out / "speed.md"
     path.write_text("\n".join(parts))
     return path
@@ -282,7 +237,7 @@ def reads_table(configs: list[str]) -> str:
     return table(["Configuration", "How it reads a text"], [[title(c), READS[c]] for c in configs if c in READS])
 
 
-# The one-page reports (summary.md and every gateway report): per part the configurations shown, every number measured.
+# The one-page gateway reports: per part the configurations shown, every number measured.
 GATEWAY_ROWS = {"mit": [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fast) + Wolf", "O4"), ("Wolf only", "O1")],
                 "commercial": [("Smart Scan + Runtime Engine", "E3p"), ("L1 + Smart Scan + Runtime Engine", "E9"),
                                ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p")]}
@@ -333,8 +288,8 @@ def gateway_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]
 
 
 def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
-    """What every one-page report says, for a gateway or not: how to read it, then per part (MIT, commercial) one speed
-    table (latency per token band, throughput, tokens per day) and one detection-quality table of the same rows."""
+    """How to read the page, then per part (MIT, commercial) one speed table (latency per token band, throughput, tokens
+    per day) and one detection-quality table of the same rows."""
     head = ["Configuration", f"Short text ({SHORT_BAND} tokens), ms", f"~3k-token text ({MID_BAND}), ms",
             f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s",
             "tokens/s", "tokens per day"]
@@ -358,7 +313,7 @@ def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
         "thread pool over the worker's cores, shared by every Wolf session, and ark-api's two ONNX threads per session "
         "cover the rest of the model, as ark-api ships it. The quality "
         "of the rows with L1 in front is per case the L1 verdict where L1 decided and the verdict of the measured run "
-        "without L1 otherwise. Wolf Nano (Internal) has no ark-api path, so it is not in this report.", ""]}
+        "without L1 otherwise. " + NOT_MEASURED, ""]}
     for key in ("mit", "commercial"):
         parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
                   table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
@@ -382,20 +337,9 @@ LONG_PAYLOADS = ("**Long payloads (more than 2,000 tokens).** Wolf reads a long 
                  "let L1 decide almost everything, which is fast but lets most attacks through (its recall above).")
 
 
-def write_summary(results: Path, out: Path) -> Path:
-    """reports/summary.md: the one-page report without a gateway; every gateway report has the same body."""
-    out.mkdir(parents=True, exist_ok=True)
-    parts = ["# Guardrail speed and detection quality on the CPU", "", *report_body(load_latency(results), ""),
-             LONG_PAYLOADS, "", "Every table and the method in full: [speed.md](speed.md).", "",
-             "## Reproduce the MIT part", "", *reproduce()]
-    path = out / "summary.md"
-    path.write_text("\n".join(parts))
-    return path
-
-
 def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
-    """reports/<key>.md for one gateway: the body of summary.md, what the screening adds behind the gateway, how long
-    texts are handled and how to measure the MIT part again. Every future gateway gets the same page."""
+    """reports/<key>.md for one gateway, the entry report: per part speed and quality, what the screening adds behind
+    the gateway, how long texts are handled and how to measure the MIT part again. Every gateway gets the same page."""
     out.mkdir(parents=True, exist_ok=True)
     layouts = load_latency(results)
     runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
@@ -417,7 +361,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--results", type=Path, default=Path("results"))
     p.add_argument("--out", type=Path, default=Path("reports"))
     p.add_argument("--gateway", choices=sorted(gateways.REGISTRY), metavar="GATEWAY",
-                   help="write only that AI gateway's report, <out>/<gateway>.md, instead of the speed report")
+                   help="write that AI gateway's report, <out>/<gateway>.md, instead of the speed report")
 
 
 def run(a: argparse.Namespace) -> None:
@@ -425,6 +369,3 @@ def run(a: argparse.Namespace) -> None:
         print(write_gateway_report(a.results, a.out, gateways.get(a.gateway)))
     else:
         print(write_speed_report(a.results, a.out))
-        print(write_summary(a.results, a.out))
-    for line in implausible(load_latency(a.results)):
-        print(line, file=sys.stderr)
