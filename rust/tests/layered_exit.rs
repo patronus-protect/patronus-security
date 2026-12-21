@@ -118,7 +118,7 @@ fn without_an_exit_each_chunk_keeps_the_models_logits() {
 }
 
 /// With a plugin execution provider library (`PATRONUS_ORT_EP_LIBRARY`, ONNX Runtime 1.31 or
-/// newer through `ort-dynamic`) the segments register it and still give the whole model's
+/// newer, which every build bundles) the segments register it and still give the whole model's
 /// logits: the fixtures are too small for the Patronus Runtime Engine, which refuses them, so
 /// ONNX Runtime's CPU provider runs what the plugin leaves. Skipped without a library.
 #[test]

@@ -62,8 +62,9 @@ hidden-state input) came from a headless Claude CLI run on 2026-12-17 (engine c2
     sets 4096 before it registers the engine, unless the variable is set.
   - Wolf Small, 2048 tokens, 4 threads, Xeon 8488C: 4 rows 2,498 ms in one piece and 2,491 ms
     in segments (before 2,585 / 3,069 ms).
-- **Needs** glibc 2.38 (Ubuntu 24.04), AVX-512 on x86, ONNX Runtime 1.31 or newer
-  (`ort-dynamic` wheel and `ORT_DYLIB_PATH`).
+- **Needs** on x86-64 AVX2, FMA and F16C (AVX-512 kernels when the CPU has them) and glibc 2.34;
+  on ARM64 ARMv8.2 with fp16 and dot product and glibc 2.27; on macOS 14 or newer. ONNX Runtime
+  1.31 or newer, which every build bundles.
 
 ### Threads (CPU)
 

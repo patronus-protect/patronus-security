@@ -2232,7 +2232,6 @@ version = "0.1.21"
 name = "patronus-ark-python"
 version = "0.1.21"
 dependencies = [
- "ort",
  "patronus-ark",
  "patronus-ark-core",
  "pyo3",
