@@ -14,7 +14,7 @@ models, more categories and a queue. The step-by-step walk-through with every ou
 ## Install
 
 ```sh
-pip install patronus-ark-core    # Python 3.11 or newer
+pip install patronus-ark-core    # Python 3.10 or newer
 ```
 
 The rules and the built-in L1 models need no download. Wolf, Cat and Husky use local model files

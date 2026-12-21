@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Python shapes of Core configuration and serialized reports."""
-from typing import TYPE_CHECKING, Literal, NotRequired, Required, TypedDict
+import sys
+from typing import TYPE_CHECKING, Literal
+
+if sys.version_info >= (3, 11):
+    from typing import NotRequired, Required, TypedDict
+else:  # Python 3.10: TypedDict there does not know NotRequired and Required
+    from typing_extensions import NotRequired, Required, TypedDict
 
 from ._deprecation import renamed_names
 

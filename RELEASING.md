@@ -39,7 +39,7 @@ those steps.
    Pre-release dependencies (such as `ort` release candidates) are pinned with `=`.
    Package verification must compile the packaged source; `--no-verify` is not a release
    check. Record any ignored real-model tests separately from the default test results.
-2. **Build artifacts** — `PyO3/maturin-action` builds `abi3-py311` wheels for Linux x86_64,
+2. **Build artifacts** — `PyO3/maturin-action` builds `abi3-py311` wheels (Ark Core: `abi3-py310`) for Linux x86_64,
    macOS ARM64 and x86_64, and Windows x86_64, plus a source distribution. Every wheel is installed and
    smoke-tested; the source distribution must rebuild into a wheel. The Core Python package is
    built and tested by `core-python.yml`, which the Release workflow calls; after the crates,

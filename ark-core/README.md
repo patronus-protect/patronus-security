@@ -45,7 +45,7 @@ queue — see the [Ark README](https://github.com/patronus-protect/patronus-secu
 ## Install
 
 ```bash
-pip install patronus-ark-core                # Python 3.11 or newer
+pip install patronus-ark-core                # Python 3.10 or newer
 cargo add patronus-ark-core -F download      # Rust 1.92 or newer
 ```
 

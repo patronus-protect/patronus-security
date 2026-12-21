@@ -61,6 +61,24 @@ jobs:
           "$PYTHON" -m pip install --no-index --find-links dist patronus-ark-core
           "$PYTHON" -m pip install pytest
           "$PYTHON" -m pytest ark-core/python/tests -q
+      # The wheels are abi3-py310: test them on the oldest Python they install on as well
+      # (Ubuntu 22.04 ships 3.10).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Test the wheel on Python 3.10
+        shell: bash
+        run: |
+          python -m venv .core-python-venv-310
+          if [ "$RUNNER_OS" = Windows ]; then
+            PYTHON=.core-python-venv-310/Scripts/python
+          else
+            PYTHON=.core-python-venv-310/bin/python
+          fi
+          "$PYTHON" scripts/bootstrap_python_tls.py
+          "$PYTHON" -m pip install --find-links dist patronus-ark-core
+          "$PYTHON" -m pip install pytest
+          "$PYTHON" -m pytest ark-core/python/tests -q
       - uses: actions/upload-artifact@v4
         with:
           name: core-python-${{ matrix.os }}
