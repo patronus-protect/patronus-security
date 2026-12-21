@@ -1,4 +1,5 @@
-//! How the worker ends: on `SIGTERM` it drains its connections and exits with `0`; on `SIGUSR1`,
+//! How the worker ends: on `SIGTERM` it drains its connections and the scans it accepted (an
+//! asynchronous `/v1/scan` runs on after its `202`) and exits with `0`; on `SIGUSR1`,
 //! `POST /admin/restart` or a licence that ends while it runs it drains them and exits with
 //! [`EXIT_RESTART`], for its restart policy to start it again with the files it then finds (a new
 //! licence, new extensions, or none once the licence has ended). It waits at most [`DRAIN_LIMIT`]
@@ -56,6 +57,13 @@ impl Shutdown {
 /// How long the worker waits for open connections once a shutdown was requested; an event
 /// stream (`/v1/scan/{id}/events`) may stay open for as long as its client keeps it.
 pub const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Resolves once `state` runs no accepted work.
+pub async fn drain(state: &AppState) {
+    while state.busy() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
 
 /// Exit with the requested code [`DRAIN_LIMIT`] after a request, whether or not every
 /// connection was drained by then.

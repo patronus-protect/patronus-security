@@ -101,7 +101,7 @@ limit together with the workers'.
 
 | Signal or command | What the worker does |
 | --- | --- |
-| `SIGTERM` (`docker stop`) | Stops taking connections, drains the open ones (at most 30 s) and exits with `0`. |
+| `SIGTERM` (`docker stop`) | Stops taking connections, drains the open ones and the scans it accepted (an asynchronous `POST /v1/scan` runs on after its `202`), at most 30 s, and exits with `0`. |
 | `SIGUSR1`, `POST /admin/restart` | Drains the same way and exits with `75`, for its restart policy (`restart: unless-stopped`, Kubernetes, `on-failure`) to start it again. |
 | `SIGHUP`, `POST /admin/reload` | Reloads the shell and tool policies; it keeps running. |
 | licence ends while it runs | Exits with `75` the same way; it starts again without the licensed extensions. |
