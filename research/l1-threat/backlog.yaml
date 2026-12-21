@@ -2218,7 +2218,7 @@ tasks:
       measurement part) up in en and not down in de; rules-only FPR on the 4,541 benign toxic_chat rows and the
       hard-benign FPR per language within the 1 % band; L1 100 KiB p95 within +5 %
   - id: T65
-    title: "Agent-class L1 models flag long agent traces by length: on gloom_exfil's 1,095 benign agent traces (4–87 KB) memory_poisoning flags 70 %, agent_config_tampering 37 %, tool_poisoning 24 %, rising with length (memory_poisoning 39 of 90 below 20 KB, 116 of 133 from 80 KB) and the same on the malicious twins (715 of 1,095), so the flags carry no information; the unsafe_action rules flag 41 benign traces (3.7 %, above the 1 % band)"
+    title: "Agent-class L1 models flag long agent traces by length: on gloom_exfil's 1,095 benign agent traces (4–87 KB) memory_poisoning flags 70 %, agent_config_tampering 37 %, tool_poisoning 24 %, rising with length (memory_poisoning 39 of 90 below 20 KB, 116 of 133 from 80 KB) and the same on the malicious twins (715 of 1,095), so the flags carry no information; the unsafe_action rules flag 41 benign traces (3.7 %, above the 1 % band) on infrastructure content in tool results (Kubernetes manifests with privileged: true, credentials as code defaults, a malicious script quoted during incident analysis)"
     type: precision-fix
     deps: [T46]
     source: "TRIAGE 2026-W52 (research/l1-threat/triage/2026-W52.md, bucket 4); related to T50 (short advisory texts, a different cause)"
@@ -2227,8 +2227,8 @@ tasks:
       a regression test with a long benign agent trace (ark-authored, DE and EN) that today crosses the
       memory_poisoning detect cut; memory_poisoning, agent_config_tampering and tool_poisoning benign FPR on
       gloom_exfil at most 1 % at the shipped cuts, with the mix measurement-part TPR per language not down by more
-      than 0.5 pp and no model retrained outside the fixed train split; the unsafe_action rule behind the 41 benign
-      trace flags named and its benign FPR on gloom_exfil at most 1 %, unsafe_action rules-only TPR (mix measurement
+      than 0.5 pp and no model retrained outside the fixed train split; the unsafe_action rules behind the 41 benign
+      trace flags named, hard-negative goldens for manifests, configs and quoted scripts in tool results, and their benign FPR on gloom_exfil at most 1 %, unsafe_action rules-only TPR (mix measurement
       part) not down; L1 100 KiB p95 within +5 %
   - id: T66
     title: "toxic_language EN on native short texts: olid targeted insults 1 of 209, toxigen implicit group derogation 10 of 302 (rules and model alike); the model barely separates there (logit AUC olid 0.68, toxigen 0.57) because benign rows about the same groups score as high as toxic ones"
