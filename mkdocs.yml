@@ -103,6 +103,7 @@ nav:
           - Run the local benchmark: how-to/run-local-benchmark.md
       - Deploy:
           - Deploy the HTTP API: how-to/deploy-http-api.md
+          - Run the licensed image: how-to/deploy-commercial.md
           - Spread scans over several hosts: how-to/deploy-coordinator.md
   - Concepts:
       - Architecture: concepts/architecture.md
