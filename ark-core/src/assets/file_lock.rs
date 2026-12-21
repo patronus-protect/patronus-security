@@ -3,7 +3,7 @@
 //! The OS drops a lock when its holder exits, so a lock file left behind by a crash is free.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -72,7 +72,7 @@ impl PathLock {
 #[cfg(unix)]
 impl Drop for PathLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -82,7 +82,7 @@ impl Drop for PathLock {
 fn is_current(file: &File, path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let held = file.metadata()?;
-    match fs::metadata(path) {
+    match std::fs::metadata(path) {
         Ok(current) => Ok((held.dev(), held.ino()) == (current.dev(), current.ino())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -96,6 +96,7 @@ fn is_current(_file: &File, _path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn lock_path(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("patronus-file-lock-{}", std::process::id()));
