@@ -1919,6 +1919,7 @@ tasks:
       excused by load; the timing logic lives in the extended example, the steps in the workflow,
       the workflow change in the PR body for the supervisor; the PR states after the supervisor's first run whether the GitHub runner meets the budget
   - id: QA15
+    status: done
     title: "Weekly mutation testing and coverage report for the security code"
     type: test-infra
     deps: [QA13]
