@@ -1,6 +1,6 @@
 //! Updates of licensed extensions without a new config: Patronus publishes the revision of each
 //! extension repository it recommends in a signed channel document (`channel.json` in
-//! [`CHANNEL_REPO`], or in an offline bundle), and a lock file next to the licence pins the
+//! `patronus-studio/patronus-channel`, or in an offline bundle), and a lock file next to the licence pins the
 //! revisions a deployment runs, in place of the config's, with the ones it ran before for a
 //! rollback.
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use super::{package, ExtensionConfig};
 
 /// The Hugging Face repository of the update channel.
 const CHANNEL_REPO: &str = "patronus-studio/patronus-channel";
-/// The channel document, in [`CHANNEL_REPO`] and at the top of an offline bundle.
+/// The channel document, in `patronus-studio/patronus-channel` and at the top of an offline bundle.
 pub const CHANNEL_FILE: &str = "channel.json";
 /// The lock file, in the directory of the licence file.
 const LOCK_FILE: &str = "extensions.lock.json";
@@ -34,7 +34,7 @@ pub fn read_channel(path: &Path, keys: &[[u8; 32]]) -> Result<Channel, String> {
         .map_err(|error| format!("update channel {}: {error}", path.display()))
 }
 
-/// Fetch the channel document of [`CHANNEL_REPO`] into `root` within `timeout` and read it
+/// Fetch the channel document of `patronus-studio/patronus-channel` into `root` within `timeout` and read it
 /// against Patronus' keys.
 pub fn fetch_channel(root: &Path, timeout: Duration) -> Result<Channel, String> {
     let config = ExtensionConfig {
