@@ -146,12 +146,6 @@ jobs:
           path.write_text(text.replace(old, new))
           path = Path("python/Cargo.toml")
           text = path.read_text()
-          # The optional `ort-dynamic` dependency must name the same version.
-          old = 'ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["load-dynamic"] }'
-          new = 'ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["load-dynamic"] }'
-          if old not in text:
-              raise SystemExit("expected Python ort rc15 dependency line not found")
-          text = text.replace(old, new)
           # Adaptive Inference's layered engine (`l3-early-exit`) needs ort rc.13 or newer.
           old = 'patronus-ark = { path = "../rust" }'
           new = 'patronus-ark = { path = "../rust", default-features = false, features = ["ort-download"] }'

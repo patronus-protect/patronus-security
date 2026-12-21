@@ -394,7 +394,7 @@ fn with_engine_metadata(mut model: Vec<u8>, path: &Path) -> Result<Vec<u8>, Stri
 /// Ark's ONNX Runtime environment, built at first use with Ark's global thread pool (spinning
 /// off). Every session Ark builds runs in it: ort allows one environment per process.
 #[cfg(not(ort_rc_10))]
-pub fn environment() -> ort::Result<&'static ort::environment::Environment> {
+fn environment() -> ort::Result<&'static ort::environment::Environment> {
     static ENVIRONMENT: std::sync::LazyLock<Result<ort::environment::Environment, String>> =
         std::sync::LazyLock::new(|| {
             let threading = GlobalThreadPoolOptions::default()
