@@ -303,7 +303,8 @@ fn check_digest(path: &Path, expected: &[u8; 32]) -> Result<(), String> {
     Ok(())
 }
 
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
+/// The bytes of the hex string `text`; `None` for an odd length or a non-hex character.
+pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
     }
