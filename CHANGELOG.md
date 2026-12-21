@@ -13,8 +13,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - `extensions` in the gateway config (Rust, Python, HTTP API): signed shared libraries that warmup
   fetches from a pinned Hugging Face repository, verifies and loads through one fixed C interface
   (the new crate `patronus-ark-extension-abi`). See Extensions in the configuration reference.
+- A licence for extensions may carry an end date (`expires`). After it, no extension loads and
+  Ark's own modules run on; `ark-api` warns in `/healthz` from 30 days before, and a worker whose
+  licence ends while it runs restarts (exit code 75) without them.
 
 ### Changed
+- **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
+  `days_left`, `state`) instead of the customer's name, next to `extensions` and `warnings`.
 - Ark runs on ONNX Runtime 1.31 (was 1.28) in every build: the Python wheels, the `ark-api` image
   and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
   ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself

@@ -1,11 +1,13 @@
 mod auth;
 mod dto;
+mod licence_watch;
 mod reload;
 mod routes;
 mod state;
 mod worker_admission;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
@@ -56,6 +58,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let bind = config.bind;
     let max_upload_bytes = config.max_upload_bytes;
+    let licence_ended = Arc::new(tokio::sync::Notify::new());
+    licence_watch::spawn(
+        gateway.extensions().licence().cloned(),
+        !gateway.extensions().active_repos().is_empty(),
+        Arc::clone(&licence_ended),
+    );
     let state = AppState::new(config, gateway);
     reload::spawn_sighup_reload(args.config.clone(), state.clone())?;
 
@@ -112,6 +120,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Logged once the port accepts connections: the line means "ready".
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(%bind, "starting ark-api");
-    axum::serve(listener, app).await?;
-    Ok(())
+    // `serve` returns only once the licence ended: open connections are drained by then.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move { licence_ended.notified().await })
+        .await?;
+    std::process::exit(licence_watch::EXIT_LICENCE_ENDED);
 }

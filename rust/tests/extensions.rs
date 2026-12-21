@@ -154,7 +154,7 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
         "context": 4,
         "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
     });
-    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO], None);
     let extensions = load(&[config(options)], Some(&licence), &root.0).unwrap();
     assert_eq!(extensions.licence().unwrap().customer, "test-customer");
     let names: Vec<_> = extensions.descriptions().map(|d| d.name.clone()).collect();
@@ -182,10 +182,32 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
 }
 
 #[test]
+fn under_an_expired_licence_no_extension_loads_and_nothing_is_fetched() {
+    let root = TempDir::new("expired");
+    let options = serde_json::json!({"marker": "ignore previous", "context": 4});
+    // Not installed and downloads off: an expired licence must not even look for the package.
+    let ended = write_test_licence(&root.0, &key(7), &[REPO], Some("2020-01-31"));
+    let extensions = load(&[config(options.clone())], Some(&ended), &root.0).unwrap();
+    assert_eq!(
+        extensions.licence().unwrap().expires.as_deref(),
+        Some("2020-01-31")
+    );
+    assert_eq!(extensions.descriptions().count(), 0);
+    assert!(extensions.active_repos().is_empty());
+    assert!(extensions.serving(HOOK_TEXT_SELECTION).is_none());
+
+    install(&root.0, &key(7));
+    let running = write_test_licence(&root.0, &key(7), &[REPO], Some("2999-12-31"));
+    let extensions = load(&[config(options)], Some(&running), &root.0).unwrap();
+    assert_eq!(extensions.active_repos(), [REPO]);
+    assert!(extensions.serving(HOOK_TEXT_SELECTION).is_some());
+}
+
+#[test]
 fn an_untrusted_signature_or_a_changed_library_does_not_load() {
     let root = TempDir::new("refuse");
     install(&root.0, &key(8));
-    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO], None);
     let error = load(&[config(serde_json::json!({}))], Some(&licence), &root.0).unwrap_err();
     assert!(error.contains("not signed by a trusted key"), "{error}");
 
@@ -211,7 +233,7 @@ fn a_gateway_loads_its_extensions_at_warmup_and_fails_on_a_broken_one() {
         config.core.cache_root = Some(root.0.clone());
         config.core.download = DownloadPolicy::Never;
         config.extensions = vec![self::config(options)];
-        config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO]));
+        config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO], None));
         config
     };
     let mut gateway = SecurityGateway::new(gateway_config(serde_json::json!({}))).unwrap();
@@ -273,7 +295,7 @@ fn the_session_execution_hook_sets_the_plugin_for_the_l3_sessions_at_warmup() {
     config.extensions = vec![self::config(serde_json::json!({
         "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
     }))];
-    config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO]));
+    config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO], None));
     let mut gateway = SecurityGateway::new(config).unwrap();
     gateway.warmup().unwrap();
     let plugin = patronus_ark_core::onnx::plugin_ep().unwrap();
@@ -286,23 +308,23 @@ fn only_a_trusted_licence_that_covers_the_repository_loads_it() {
     let root = TempDir::new("licence");
     install(&root.0, &key(7));
     let load = |licence: &Path| load(&[config(serde_json::json!({}))], Some(licence), &root.0);
-    let other = write_test_licence(&root.0, &key(7), &["patronus-test/other"]);
+    let other = write_test_licence(&root.0, &key(7), &["patronus-test/other"], None);
     let error = load(&other).unwrap_err();
     assert!(
         error.contains("the licence of test-customer does not cover it"),
         "{error}"
     );
-    let foreign = write_test_licence(&root.0, &key(8), &[REPO]);
+    let foreign = write_test_licence(&root.0, &key(8), &[REPO], None);
     let error = load(&foreign).unwrap_err();
     assert!(error.contains("not signed by a trusted key"), "{error}");
-    let valid = write_test_licence(&root.0, &key(7), &[REPO]);
+    let valid = write_test_licence(&root.0, &key(7), &[REPO], None);
     assert!(load(&valid).is_ok());
 }
 
 #[test]
 fn a_missing_package_without_downloads_names_the_missing_file() {
     let root = TempDir::new("missing");
-    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO], None);
     let error = load(&[config(serde_json::json!({}))], Some(&licence), &root.0).unwrap_err();
     assert!(
         error.contains(&format!("extension {REPO}@v1: SHA256SUMS")),
@@ -328,7 +350,7 @@ fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
             ("l2/exits/0.onnx".into(), b"weights".to_vec()),
         ],
     );
-    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO], None);
     let configs = [config(serde_json::Value::Null)];
     let prepared = patronus_ark::extensions::prepare(
         &configs,
@@ -341,6 +363,7 @@ fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
     assert_eq!(prepared.l2_package("pii"), None);
     let extensions = Extensions::load_prepared(&configs, prepared).unwrap();
     assert_eq!(extensions.descriptions().count(), 0);
+    assert_eq!(extensions.active_repos(), [REPO]);
     assert_eq!(extensions.licence().unwrap().customer, "test-customer");
 }
 
