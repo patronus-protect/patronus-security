@@ -198,6 +198,19 @@ mod tests {
     }
 
     #[test]
+    fn valid_gate_keys_are_kept_as_sent() {
+        let gates = |value: Value| {
+            serde_json::from_value::<RequestScanConfig>(serde_json::json!({ "gates": value }))
+                .map(|config| config.gates)
+        };
+        let sent = serde_json::json!({"l1": false, "rules": {"tool.user.no_send": false}});
+        assert_eq!(gates(sent.clone()).unwrap(), sent.as_object().cloned());
+        assert_eq!(gates(Value::Null).unwrap(), None);
+        assert!(gates(serde_json::json!({"l9": true})).is_err());
+        assert!(gates(serde_json::json!(["l1"])).is_err());
+    }
+
+    #[test]
     fn deadline_ms_is_a_bounded_positive_budget() {
         for invalid in [0, MAX_DEADLINE_MS + 1] {
             assert_eq!(

@@ -1,5 +1,4 @@
 mod auth;
-mod dto;
 mod extensions_cli;
 mod licence_cli;
 mod licence_watch;
