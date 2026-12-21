@@ -1015,7 +1015,7 @@ and nothing is fetched for them; Ark's own modules run on as configured, with a 
 log and in `/healthz`. An `ark-api` worker whose licence ends while it runs drains its
 connections and exits with code 75, so that its restart policy starts it again without the
 extensions; a licence without `expires` has no end date. `ark-api extensions update` pins newer
-revisions in `extensions.lock.json` next to the licence file; they run in place of the
+revisions in `extensions/extensions.lock.json` in the model cache; they run in place of the
 configured `revision` for as long as the config names the revision it named when they were pinned
 (see the [HTTP API reference](http-api.md#signals-exit-codes-and-commands)). `prepare_assets` and `warmup` fetch the files as `download` allows, within
 `download_timeout_ms` for all extensions together, with the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a

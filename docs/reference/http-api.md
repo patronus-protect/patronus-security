@@ -11,7 +11,8 @@ All three take the same `multipart/form-data` scan requests: one or more `text` 
 and at most one `config` field with JSON. The [verdict routes](#shell-and-tool-call-verdicts) of
 Cat and Husky take a JSON body instead. Clients send `Authorization: Bearer <key>`; each config
 stores only the SHA-256 digest of a key (`key_hash`, 64 hex characters, bare or with a `sha256:`
-prefix).
+prefix). A worker key may instead name an environment variable that holds the raw key
+(`key_env`, for example from the container's `--env-file`); the worker keeps only its digest.
 
 ## Errors
 
@@ -107,9 +108,8 @@ limit together with the workers'.
 | licence ends while it runs | Exits with `75` the same way; it starts again without the licensed extensions. |
 | `ark-api licence show` | Prints the licence the config's `licence_file` names: `customer`, `repos`, `issued`, `expires`, `days_left`, `state`. |
 | `ark-api licence install <file>` | Checks `<file>` as the worker would: a trusted signature, not ended, every configured extension covered. Then it puts the file in place of `licence_file` (its directory must be writable, `/data/licence` in the image) and sends `SIGUSR1` to the worker (`--pid`, default `1`, the worker inside its container; `--no-restart` to only install). |
-
 | `ark-api extensions status` | Prints each configured extension: `revision` (what runs), `configured` (what the config names), `previous` (before the last update), `ready` (its files are here and verify) and `error`. |
-| `ark-api extensions update` | Moves the extensions to the revision Patronus tags `stable` in each extension repository (online, with `HF_TOKEN`), to those of an unpacked offline bundle (`--from <dir>`: one revision of each repository below its `extensions/`), or to given ones (`--to owner/name=revision`, repeatable). It fetches and verifies every package under the licence first, then pins the revisions in `extensions.lock.json` next to `licence_file` and restarts the worker like `licence install` (`--pid`, `--no-restart`). Nothing changes when a package does not verify; the config is never changed. The update lives in the container: one created anew from its image (or from a newer image) runs the image's revisions, with a warning in the log. |
+| `ark-api extensions update` | Moves the extensions to the revision Patronus tags `stable` in each extension repository (online, with `HF_TOKEN`), to those of an unpacked offline bundle (`--from <dir>`: one revision of each repository below its `extensions/`), or to given ones (`--to owner/name=revision`, repeatable). It fetches and verifies every package under the licence first, then pins the revisions in `extensions/extensions.lock.json` in the model cache (`/data/models` in the image) and restarts the worker like `licence install` (`--pid`, `--no-restart`). Nothing changes when a package does not verify; the config is never changed. The update stays as long as the model cache does (keep it on a volume); a config that names other revisions than when it was pinned (a new release) runs its own, with a warning in the log. |
 | `ark-api extensions rollback` | Returns to the revisions that ran before the last update, and restarts the worker. |
 
 Inside the container: `docker cp licence.json ark:/tmp/ && docker exec ark ark-api licence install /tmp/licence.json`, or `docker exec -e HF_TOKEN ark ark-api extensions update`.
@@ -234,7 +234,7 @@ Each entry under `auth.keys` can limit what its client may do:
 auth:
   keys:
     - name: "support-chatbot"
-      key_hash: "sha256:<digest of the raw key>"
+      key_hash: "sha256:<digest of the raw key>"   # or key_env: ARK_API_KEY (the raw key in that variable)
       allowed_categories: ["injection", "pii"]  # omit to allow all of pipeline.categories
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
@@ -261,6 +261,7 @@ The keys of a worker key and a coordinator key side by side:
 | --- | --- | --- |
 | `name` | required label | refused at start |
 | `key_hash` | yes | yes |
+| `key_env` (instead of `key_hash`; an unset or empty variable stops the worker at start) | yes | refused at start |
 | `allowed_categories` (deprecated `categories`) | yes | yes |
 | `default_categories` | yes | yes |
 | `gates` | yes; a request cannot turn on what they turn off | yes, forwarded to the cubes; a request cannot turn on what they turn off |

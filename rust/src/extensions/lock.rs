@@ -1,5 +1,5 @@
-//! Updates of licensed extensions without a new config: a lock file next to the licence pins the
-//! revisions a deployment runs, in place of the config's, with the ones it ran before for a
+//! Updates of licensed extensions without a new config: a lock file beside the extension files
+//! (in the model cache, which a deployment keeps on a volume) pins the revisions it runs, in place of the config's, with the ones it ran before for a
 //! rollback. Patronus marks the revision it recommends in each extension repository with the tag
 //! [`STABLE_TAG`]; `ark-api extensions update` moves to it.
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use super::ExtensionConfig;
 
 /// The tag of the revision Patronus recommends in each extension repository.
 pub const STABLE_TAG: &str = "stable";
-/// The lock file, in the directory of the licence file.
+/// The lock file, in the `extensions` directory of the model cache.
 const LOCK_FILE: &str = "extensions.lock.json";
 
 /// The revisions a deployment runs in place of its config's, and those it ran before. The pins
@@ -29,9 +29,9 @@ pub struct Lock {
     pub previous: BTreeMap<String, String>,
 }
 
-/// The lock file of the licence at `licence_file`.
-pub fn lock_path(licence_file: &Path) -> PathBuf {
-    licence_file.with_file_name(LOCK_FILE)
+/// The lock file of the extensions cached below the model cache `root`.
+pub fn lock_path(root: &Path) -> PathBuf {
+    root.join("extensions").join(LOCK_FILE)
 }
 
 /// Repository to revision of `configs`.
@@ -59,7 +59,9 @@ impl Lock {
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let staged = path.with_extension("json.new");
         let text = serde_json::to_string_pretty(self).expect("a lock serializes");
-        std::fs::write(&staged, text)
+        path.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&staged, text))
             .and_then(|()| std::fs::rename(&staged, path))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))
     }
@@ -165,9 +167,8 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = lock_path(&dir.join("licence.json"));
-        assert_eq!(path, dir.join(LOCK_FILE));
+        let path = lock_path(&dir);
+        assert_eq!(path, dir.join("extensions").join(LOCK_FILE));
         assert_eq!(Lock::read(&path).unwrap(), None);
         let lock = Lock {
             config: BTreeMap::from([("o/a".into(), "r1".into())]),
