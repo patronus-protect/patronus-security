@@ -1,11 +1,7 @@
 mod auth;
-<<<<<<< HEAD
-=======
-mod dto;
 mod extensions_cli;
 mod licence_cli;
 mod licence_watch;
->>>>>>> origin/main
 mod reload;
 mod routes;
 mod shutdown;
