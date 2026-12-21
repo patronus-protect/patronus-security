@@ -1908,6 +1908,7 @@ tasks:
       rise and stay in the text (repo test tokenizers), DLP redaction output holds no substring of a found secret;
       nightly runs with PROPTEST_CASES=10000
   - id: QA14
+    status: done
     title: "Light L1 latency check in CI: the PR against its base on one runner"
     type: test-infra
     accept: >-
