@@ -21,7 +21,7 @@ Ark Core, Wolf Edge and Wolf Small are MIT licensed. They run in ark-api, Patron
 | L1 (fast) + Wolf | 19 / 15 | 31 / 24 | 41 / 31 | 2.9 / 2.3 | 248.5 / 351.3 | 367,433 / 519,434 | 31.7 bn / 44.9 bn |
 | Wolf only | 177 / 135 | 1,986 / 1,587 | 3,157 / 1,667 | 549.5 / 257.1 | 1.4 / 3.3 | 2,085 / 4,919 | 180 M / 425 M |
 
-**Latency under load** (the workload's length mix, ms)
+**Latency per request with 1 and 16 parallel clients**, in ms. The requests are the same length mix as for throughput: about 1,480 tokens on average; 40 % up to 256 tokens, 20 % 257-512, 20 % 513-2,048, 10 % 2,049-4,096 and 10 % over 4,096.
 
 | Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 | L1 + Smart Scan + Runtime Engine | 94 / 40 | 240 / 112 | 340 / 147 | 116.6 / 47.8 | 6.5 / 16.7 | 9,562 / 24,657 | 826 M / 2.1 bn |
 | L1 + Smart Scan + Runtime Engine + Adaptive Inference | 76 / 34 | 189 / 92 | 195 / 96 | 83.8 / 38.9 | 7.2 / 16.3 | 10,656 / 24,092 | 921 M / 2.1 bn |
 
-**Latency under load** (the workload's length mix, ms)
+**Latency per request with 1 and 16 parallel clients**, in ms. The requests are the same length mix as for throughput: about 1,480 tokens on average; 40 % up to 256 tokens, 20 % 257-512, 20 % 513-2,048, 10 % 2,049-4,096 and 10 % over 4,096.
 
 | Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
 |---|---|---|---|---|

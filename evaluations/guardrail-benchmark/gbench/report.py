@@ -320,7 +320,9 @@ def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
     for key in ("mit", "commercial"):
         parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
                   table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
-                  "**Latency under load** (the workload's length mix, ms)", "",
+                  "**Latency per request with 1 and 16 parallel clients**, in ms. The requests are the same length mix as "
+                  "for throughput: about 1,480 tokens on average; 40 % up to 256 tokens, 20 % 257-512, 20 % 513-2,048, "
+                  "10 % 2,049-4,096 and 10 % over 4,096.", "",
                   table(["Configuration", "p50, 1 client", "p95, 1 client", "p50, 16 clients", "p95, 16 clients"],
                         [load_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
                   "**Detection quality**", "", table(qhead, [quality_row(n) for n, _ in GATEWAY_ROWS[key]]), "",
