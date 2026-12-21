@@ -49,6 +49,19 @@ site/
 # Private cloud credentials and local fleet state.
 /.private/
 
+# Local Claude Code session files
+/.claude/
+
+# Local research scratch
+/docs/research/
+
+# Research HTML exports (diagrams are committed as SVG under img/)
+/research/**/*.html
+
+# Integrations: only RELEASE.md and one PLAN.md per integration are committed; the rest are local drafts
+/research/integrations/*/*
+!/research/integrations/*/PLAN.md
+
 # Filled L1 threat translation worksheets (derived from third-party rows; handed to the owner freeze, never committed)
 .l1-threat-translations/
 # Local gold review pool and sheets (dataset text; never committed)
