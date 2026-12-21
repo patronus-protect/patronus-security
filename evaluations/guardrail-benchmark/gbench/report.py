@@ -340,13 +340,18 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
     layouts = load_latency(results)
     runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
     name = gateway.display
-    added = [f"{NAMES.get(s, title(s))} {_both(runs, s, lambda r: r.get('added_vs_gateway_ms', {}).get('1', {}).get('latency', {}).get('p50'), digits=1)} ms"
-             for s in [c for c in SPEED if any(r["config"] == c for r in runs)]]
+    def added(cfg: str, clients: str, q: str) -> str:
+        return _both(runs, cfg, lambda r: r.get("added_vs_gateway_ms", {}).get(clients, {}).get("latency", {}).get(q),
+                     digits=1)
+    rows = [[NAMES.get(c, title(c)), *(added(c, n, q) for n in ("1", "16") for q in ("p50", "p95"))]
+            for c in SPEED if any(r["config"] == c for r in runs)]
+    behind = [f"Added latency per request through {name}, against {name} alone on the same requests, in ms:", "",
+              table(["Configuration", "p50, 1 client", "p95, 1 client", "p50, 16 clients", "p95, 16 clients"], rows), "",
+              "The p95 comes from the longest texts: 10 % of the requests in the mix have more than 4,096 tokens. With 16 clients, the rows with "
+              "Wolf reading every text get more requests than they can serve (their req/s above), so requests wait "
+              "in the queue. A smoke check first makes sure the hook blocks a known attack."]
     parts = [f"# {name} integration", "", *report_body(layouts, f" for {name}"), f"## Behind {name}", "",
-             "\n".join([f"Added latency per request through {name} (median, one client, against {name} alone):",
-                        "", *(f"- {a}" for a in added), "",
-                        "A smoke check first makes sure the hook blocks a known attack."]) if runs
-             else f"No speed run with `--gateway {gateway.key}` yet.", "", LONG_PAYLOADS, "",
+             *(behind if runs else [f"No speed run with `--gateway {gateway.key}` yet."]), "", LONG_PAYLOADS, "",
              "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"
     path.write_text("\n".join(parts))

@@ -56,13 +56,15 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 
 ## Behind AISIX
 
-Added latency per request through AISIX (median, one client, against AISIX alone):
+Added latency per request through AISIX, against AISIX alone on the same requests, in ms:
 
-- L1 (fast) + Wolf 4.5 / 3.1 ms
-- L1 (wolf) + Wolf 134.8 / 104.3 ms
-- Wolf only 145.0 / 113.4 ms
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
+|---|---|---|---|---|
+| L1 (fast) + Wolf | 4.5 / 3.1 | 23.5 / 13.7 | 29.9 / 12.0 | 56.1 / 42.3 |
+| L1 (wolf) + Wolf | 134.8 / 104.3 | 3,477.6 / 1,661.3 | 5,513.8 / 2,178.8 | 20,828.6 / 13,702.8 |
+| Wolf only | 145.0 / 113.4 | 3,571.3 / 1,663.1 | 7,019.0 / 2,940.7 | 20,138.4 / 10,357.4 |
 
-A smoke check first makes sure the hook blocks a known attack.
+The p95 comes from the longest texts: 10 % of the requests in the mix have more than 4,096 tokens. With 16 clients, the rows with Wolf reading every text get more requests than they can serve (their req/s above), so requests wait in the queue. A smoke check first makes sure the hook blocks a known attack.
 
 **Long texts (more than 2,000 tokens).** Wolf reads a text in windows of about 2,000 tokens, so its time grows with the number of windows. Ark L1 in front splits the text into chunks of 512 tokens, decides the clear ones itself and sends only the uncertain ones to Wolf. With the wolf cuts (recommended) Wolf keeps its quality; the fast cuts are faster but miss most attacks.
 
