@@ -198,18 +198,6 @@ pub struct Extensions {
 }
 
 impl Extensions {
-    /// Load `configs` under the licence at `licence_file` from their verified packages below
-    /// the model cache `root`, fetching missing files as `download` allows ([`prepare`]).
-    pub fn load(
-        configs: &[ExtensionConfig],
-        licence_file: Option<&Path>,
-        root: &Path,
-        download: &WarmupOptions,
-    ) -> Result<Self, String> {
-        validate(configs)?;
-        Self::load_prepared(configs, prepare(configs, licence_file, root, download)?)
-    }
-
     /// Load `configs` from what [`prepare`] verified for them.
     pub fn load_prepared(configs: &[ExtensionConfig], prepared: Prepared) -> Result<Self, String> {
         // A package of data only has no library to load.

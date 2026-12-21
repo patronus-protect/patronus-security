@@ -9,6 +9,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
+use crate::ml::ntdb_executor::L2ChunkOutput;
 use crate::{ExternalL1Input, LayerResult, SecurityCategory, SecurityScanResult};
 
 use super::{L1Tokens, SecurityGateway, TokenStream};
@@ -163,19 +165,30 @@ impl Selection {
         part.start + at.saturating_sub(*joined).min(part.len())
     }
 
-    /// Where the bytes `span` that a module read lie in the whole text: mapped back when the
-    /// module of `category` read a selection, as they are otherwise.
-    pub(crate) fn whole_range(
+    /// The L2 chunk `output` of the module of `category` as a source chunk of the conditional
+    /// dynamic-PII rules: its bytes mapped back to the whole text when that module read a
+    /// selection, as they are otherwise.
+    pub(crate) fn source_chunk(
         selections: &[Self],
         category: &str,
-        span: Range<usize>,
-    ) -> Range<usize> {
-        match selections
+        output: &L2ChunkOutput,
+    ) -> DynamicPiiSourceChunk {
+        let (start_byte, end_byte) = match selections
             .iter()
             .find(|selection| selection.category.as_str() == category)
         {
-            Some(selection) => selection.start(span.start)..selection.end(span.end),
-            None => span,
+            Some(selection) => (
+                selection.start(output.span.start),
+                selection.end(output.span.end),
+            ),
+            None => (output.span.start, output.span.end),
+        };
+        DynamicPiiSourceChunk {
+            class_name: output.class_name.clone(),
+            range: DynamicPiiTextRange {
+                start_byte,
+                end_byte,
+            },
         }
     }
 
@@ -375,11 +388,29 @@ mod tests {
     fn a_range_of_a_selected_module_maps_to_the_whole_text_and_others_stay() {
         let (_, selection) = selection(&[5..9, 15..19]);
         let selections = [selection];
-        assert_eq!(
-            Selection::whole_range(&selections, "injection", 6..10),
-            15..19
-        );
-        assert_eq!(Selection::whole_range(&selections, "dlp", 6..10), 6..10);
+        let output = L2ChunkOutput {
+            span: crate::ml::ntdb_executor::ByteSpan { start: 6, end: 10 },
+            class_name: "secret".to_string(),
+            confidence: 0.9,
+            promoted: false,
+            promote_score: None,
+            promote_threshold: None,
+            source_pipeline: "injection".to_string(),
+            source_model: String::new(),
+            embedding: Vec::new(),
+            embedding_space: String::new(),
+            token_ids: Vec::new(),
+            tokenizer_family: String::new(),
+            class_probabilities: Vec::new(),
+            joint_v3_decision: None,
+        };
+        let range = |category| {
+            let chunk = Selection::source_chunk(&selections, category, &output);
+            assert_eq!(chunk.class_name, "secret");
+            chunk.range.start_byte..chunk.range.end_byte
+        };
+        assert_eq!(range("injection"), 15..19);
+        assert_eq!(range("dlp"), 6..10);
     }
 
     /// A gateway whose `text_selection` extension is the example with `options`.
