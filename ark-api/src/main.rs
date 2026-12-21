@@ -83,7 +83,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = shutdown::Shutdown::default();
     shutdown::spawn_signals(shutdown.clone())?;
     shutdown::spawn_drain_limit(shutdown.clone());
-    licence_watch::spawn(gateway.extensions().licence().cloned(), shutdown.clone());
+    licence_watch::spawn(
+        gateway.extensions().licence().cloned(),
+        !gateway.extensions().active_repos().is_empty(),
+        shutdown.clone(),
+    );
     let state = AppState::new(config, gateway);
     reload::spawn_sighup_reload(args.config.clone(), state.clone())?;
 
@@ -136,7 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(DefaultBodyLimit::max(max_upload_bytes))
         .layer(RequestBodyLimitLayer::new(max_upload_bytes))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
     // Logged once the port accepts connections: the line means "ready".
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -148,5 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             async move { shutdown.requested().await }
         })
         .await?;
+    // Scans accepted before the request run to their end, within the drain limit.
+    shutdown::drain(&state).await;
     std::process::exit(shutdown.code());
 }

@@ -58,6 +58,13 @@ impl AppState {
         state
     }
 
+    /// Whether accepted work still runs: a submission not yet enqueued or a job not finished,
+    /// whether or not its client still listens.
+    pub fn busy(&self) -> bool {
+        let admission = self.admission.lock().expect("admission mutex poisoned");
+        admission.active_submissions != 0 || self.active_jobs() != 0
+    }
+
     /// Call while holding admission: active submissions cover the interval
     /// before enqueue/register, and channels cover all work after registration.
     pub fn active_jobs(&self) -> usize {
