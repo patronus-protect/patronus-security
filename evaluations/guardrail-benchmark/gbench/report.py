@@ -288,6 +288,12 @@ def gateway_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]
             " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8))]
 
 
+def load_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]:
+    """p50 and p95 per request of the workload's length mix with 1 and 16 clients, 4 / 8 vCPU."""
+    return [name, *(_both(layouts, cfg, lambda s, n=n, q=q: s.get("concurrency", {}).get(n, {}).get("latency_ms", {}).get(q))
+                    for n in ("1", "16") for q in ("p50", "p95"))]
+
+
 def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
     """How to read the page, then per part (MIT, commercial) one speed table (latency per token band, throughput, tokens
     per day) and one detection-quality table of the same rows."""
@@ -314,6 +320,9 @@ def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
     for key in ("mit", "commercial"):
         parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
                   table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
+                  "**Latency under load** (the workload's length mix, ms)", "",
+                  table(["Configuration", "p50, 1 client", "p95, 1 client", "p50, 16 clients", "p95, 16 clients"],
+                        [load_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
                   "**Detection quality**", "", table(qhead, [quality_row(n) for n, _ in GATEWAY_ROWS[key]]), "",
                   *notes[key]]
     return parts

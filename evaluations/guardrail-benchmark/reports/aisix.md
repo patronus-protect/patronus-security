@@ -21,6 +21,15 @@ Ark Core, Wolf Edge and Wolf Small are MIT licensed. They run in ark-api, Patron
 | L1 (fast) + Wolf | 19 / 15 | 31 / 24 | 41 / 31 | 2.9 / 2.3 | 248.5 / 351.3 | 367,433 / 519,434 | 31.7 bn / 44.9 bn |
 | Wolf only | 177 / 135 | 1,986 / 1,587 | 3,157 / 1,667 | 549.5 / 257.1 | 1.4 / 3.3 | 2,085 / 4,919 | 180 M / 425 M |
 
+**Latency under load** (the workload's length mix, ms)
+
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
+|---|---|---|---|---|
+| L1 only | 3 / 2 | 11 / 9 | 13 / 10 | 24 / 28 |
+| L1 (wolf) + Wolf | 135 / 104 | 3,484 / 1,677 | 5,785 / 2,217 | 19,212 / 10,958 |
+| L1 (fast) + Wolf | 3 / 2 | 16 / 13 | 29 / 13 | 56 / 40 |
+| Wolf only | 146 / 113 | 3,573 / 1,660 | 6,777 / 3,034 | 20,785 / 10,639 |
+
 **Detection quality**
 
 | Configuration | Format | F1, public (37,856 cases), % | FPR, public, % | F1, internal (180,002 cases), % | Recall, internal, % | Precision, internal, % | FPR, internal, % |
@@ -41,6 +50,14 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 | Smart Scan + Runtime Engine | 96 / 41 | 356 / 156 | 367 / 155 | 125.7 / 50.9 | 5.9 / 15.4 | 8,789 / 22,802 | 759 M / 2.0 bn |
 | L1 + Smart Scan + Runtime Engine | 94 / 40 | 240 / 112 | 340 / 147 | 116.6 / 47.8 | 6.5 / 16.7 | 9,562 / 24,657 | 826 M / 2.1 bn |
 | L1 + Smart Scan + Runtime Engine + Adaptive Inference | 76 / 34 | 189 / 92 | 195 / 96 | 83.8 / 38.9 | 7.2 / 16.3 | 10,656 / 24,092 | 921 M / 2.1 bn |
+
+**Latency under load** (the workload's length mix, ms)
+
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
+|---|---|---|---|---|
+| Smart Scan + Runtime Engine | 79 / 34 | 668 / 286 | 2,209 / 742 | 3,528 / 1,869 |
+| L1 + Smart Scan + Runtime Engine | 79 / 33 | 687 / 305 | 1,756 / 602 | 3,367 / 1,818 |
+| L1 + Smart Scan + Runtime Engine + Adaptive Inference | 50 / 22 | 740 / 342 | 1,595 / 724 | 3,645 / 1,668 |
 
 **Detection quality**
 
