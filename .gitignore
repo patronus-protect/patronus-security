@@ -58,3 +58,6 @@ site/
 /ark-core/node/node_modules/
 /integrations/lm-studio/guard/node_modules/
 /ark-core/node/*.node
+
+# cargo-mutants output
+mutants.out*/
