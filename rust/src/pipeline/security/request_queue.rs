@@ -484,7 +484,13 @@ impl SecurityGateway {
             &metadata,
             &mut conditional_results,
         );
-        let undecided = after_l1.inputs;
+        let mut undecided = after_l1.inputs;
+        // One Wolf over all modules (`multi`) reads one text: no selection there.
+        let selections = if execution.l3_strategy() == crate::L3Strategy::Multi {
+            Vec::new()
+        } else {
+            self.select_texts(&mut undecided)
+        };
         let l1_tokens = after_l1.tokens;
         let l1_classes = l1_results
             .iter()
@@ -525,6 +531,7 @@ impl SecurityGateway {
         }
         let l2_failed = failed_modules(&raw_l2);
         let (mut l2_results, l2_failures) = split_results(raw_l2);
+        super::text_selection::annotate(&mut l2_results, &selections);
         let mut l3_pending = super::cascade_steps::cascade_l2(
             &execution,
             &metadata,
@@ -560,6 +567,15 @@ impl SecurityGateway {
             &metadata,
             &conditional_results,
         );
+        // A module whose L2 read a selection reads it at L3, too.
+        for job in &mut l3_jobs {
+            if let Some(input) = undecided
+                .iter()
+                .find(|input| input.category.as_str() == job.category)
+            {
+                job.text = Arc::clone(&input.text);
+            }
+        }
         l3_jobs.extend(self.tiger_guard_jobs(&request_id, &text, &mut l3_pending, &l3_execution));
         metrics.checkpoint(
             "after_l3_planning",

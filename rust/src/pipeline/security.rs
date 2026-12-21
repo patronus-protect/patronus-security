@@ -43,6 +43,7 @@ mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
 mod request_queue;
+mod text_selection;
 pub use request_queue::{final_results, scan_report, ScanRequest, ScanRequestOptions};
 mod warmup;
 
