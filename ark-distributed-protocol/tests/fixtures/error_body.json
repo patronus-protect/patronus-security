@@ -1,0 +1,5 @@
+{
+  "_comment": "The error answer of the worker, the entrypoint and the coordinator to a wrong bearer key.",
+  "status": 401,
+  "body": {"error": "invalid api key", "code": "unauthorized"}
+}

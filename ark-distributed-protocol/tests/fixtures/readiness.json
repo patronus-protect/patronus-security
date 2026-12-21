@@ -1,0 +1,5 @@
+{
+  "_comment": "The /readyz answer of the entrypoint and the coordinator; the worker adds `onnx` to the same `ready` field.",
+  "ready": {"status": 200, "body": {"ready": true}},
+  "not_ready": {"status": 503, "body": {"ready": false}}
+}

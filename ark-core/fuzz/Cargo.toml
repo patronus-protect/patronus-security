@@ -14,6 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 patronus-ark-core = { path = "..", default-features = false }
+serde_json = "1"
 
 [workspace]
 members = ["."]
@@ -28,6 +29,20 @@ bench = false
 [[bin]]
 name = "text_views_decode"
 path = "fuzz_targets/text_views_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shell_segments"
+path = "fuzz_targets/shell_segments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tool_facts_json"
+path = "fuzz_targets/tool_facts_json.rs"
 test = false
 doc = false
 bench = false
