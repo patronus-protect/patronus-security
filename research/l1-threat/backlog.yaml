@@ -1831,6 +1831,7 @@ tasks:
       checks the round trip; ark-api's worker and entrypoint and the coordinator test against the same files;
       `ark-api/tests/fixtures/scan_request_configs.json` moves there (no second copy remains); no L1 change
   - id: QA08
+    status: done
     title: "HTTP docs contract: every route and error code is documented, and every documented one exists"
     type: test
     deps: [QA07]
