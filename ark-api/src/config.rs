@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use patronus_ark::extensions::channel::{lock_path, Lock};
+use patronus_ark::extensions::package;
 use patronus_ark::{check_l3_categories, GatewayConfig, ScanCeiling};
 
 use patronus_ark_core::{
@@ -172,7 +173,8 @@ impl Config {
 
     /// Run the extension revisions that the lock next to `licence_file` pins (what `ark-api
     /// extensions update` installed; see `patronus_ark::extensions::channel`), unless the
-    /// config has moved since; the lock, if there is one.
+    /// config has moved since or the pinned files are gone (a container created anew from its
+    /// image); the lock, if there is one.
     pub fn apply_extension_lock(&mut self) -> Result<Option<Lock>, ConfigError> {
         let Some(licence) = &self.gateway.licence_file else {
             return Ok(None);
@@ -180,11 +182,28 @@ impl Config {
         let Some(lock) = Lock::read(&lock_path(licence)).map_err(ConfigError::Invalid)? else {
             return Ok(None);
         };
+        let configured = self.gateway.extensions.clone();
         for repo in lock.apply(&mut self.gateway.extensions) {
             tracing::warn!(
                 repo,
                 "the config names another revision than when the extension lock was written: the config's runs"
             );
+        }
+        let root =
+            patronus_ark_core::warmup::model_cache_root(self.gateway.core.cache_root.as_deref())
+                .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        for (running, configured) in self.gateway.extensions.iter_mut().zip(configured) {
+            let present = package::cache_dir(running, &root)
+                .join(package::SUMS_FILE)
+                .exists();
+            if running.revision != configured.revision && !present {
+                tracing::warn!(
+                    repo = running.repo,
+                    pinned = running.revision,
+                    "the pinned extension revision is not here (a new container?): the config's runs"
+                );
+                *running = configured;
+            }
         }
         Ok(Some(lock))
     }
@@ -387,6 +406,68 @@ mod tests {
             .map_err(|error| error.to_string())?
             .into_config()
             .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_pinned_revision_runs_only_while_its_files_are_here_and_the_config_has_not_moved() {
+        use patronus_ark::extensions::channel::{lock_path, Lock};
+        use patronus_ark::extensions::{package, ExtensionConfig};
+        use std::collections::BTreeMap;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ark_api_lock_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let licence = dir.join("licence/licence.json");
+        std::fs::create_dir_all(licence.parent().unwrap()).unwrap();
+        let mut value = startup_config();
+        value["pipeline"]["cache_root"] = dir.join("models").to_string_lossy().into();
+        value["pipeline"]["licence_file"] = licence.to_string_lossy().into();
+        value["pipeline"]["extensions"] = serde_json::json!([{"repo": "o/a", "revision": "r1"}, {"repo": "o/b", "revision": "s1"}]);
+        let configured = |config: &Config| -> Vec<String> {
+            config
+                .gateway
+                .extensions
+                .iter()
+                .map(|extension| extension.revision.clone())
+                .collect()
+        };
+
+        let mut config = load(value.clone()).unwrap();
+        assert_eq!(config.apply_extension_lock().unwrap(), None);
+        assert_eq!(configured(&config), ["r1", "s1"]);
+
+        let file = config.gateway.extensions.clone();
+        let targets = BTreeMap::from([
+            ("o/a".to_string(), "r2".to_string()),
+            ("o/b".to_string(), "s2".to_string()),
+        ]);
+        Lock::moved(&file, &file, &targets)
+            .unwrap()
+            .write(&lock_path(&licence))
+            .unwrap();
+        // Only o/a's pinned files are here: o/b runs what the config names.
+        let pinned = ExtensionConfig {
+            revision: "r2".into(),
+            ..file[0].clone()
+        };
+        let pinned_dir = package::cache_dir(&pinned, &dir.join("models"));
+        std::fs::create_dir_all(&pinned_dir).unwrap();
+        std::fs::write(pinned_dir.join(package::SUMS_FILE), "").unwrap();
+        let mut config = load(value.clone()).unwrap();
+        assert!(config.apply_extension_lock().unwrap().is_some());
+        assert_eq!(configured(&config), ["r2", "s1"]);
+
+        // A config that moved o/a (a new image) runs its own revision.
+        value["pipeline"]["extensions"][0]["revision"] = "r3".into();
+        let mut config = load(value).unwrap();
+        config.apply_extension_lock().unwrap();
+        assert_eq!(configured(&config), ["r3", "s1"]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

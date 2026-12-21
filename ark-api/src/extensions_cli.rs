@@ -147,7 +147,7 @@ impl Deployment {
                 held.expires.as_deref().unwrap_or_default()
             ));
         }
-        let mut next = self.running.clone();
+        let mut next = self.file.clone();
         lock.apply(&mut next);
         extensions::prepare(
             &next,
@@ -327,6 +327,18 @@ mod tests {
         assert_eq!(status["extensions"][0]["revision"], "r2");
         assert_eq!(status["extensions"][0]["configured"], "r1");
         assert_eq!(status["extensions"][0]["ready"], true);
+
+        // A second update verifies its own revision, not the one running.
+        let absent = parse_targets(&[format!("{REPO}=r3")]).unwrap();
+        assert!(deployment
+            .move_to(&absent, DownloadPolicy::Never, &no_restart())
+            .is_err());
+        package(&deployment.root, &pair, "r3");
+        let report = deployment
+            .move_to(&absent, DownloadPolicy::Never, &no_restart())
+            .unwrap();
+        assert_eq!(report["from"][REPO], "r2");
+        assert_eq!(report["to"][REPO], "r3");
 
         let report = deployment
             .move_to(&lock.previous, DownloadPolicy::Never, &no_restart())
