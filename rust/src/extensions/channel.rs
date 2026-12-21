@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use super::{package, ExtensionConfig};
 
 /// The Hugging Face repository of the update channel.
-pub const CHANNEL_REPO: &str = "patronus-studio/patronus-channel";
+const CHANNEL_REPO: &str = "patronus-studio/patronus-channel";
 /// The channel document, in [`CHANNEL_REPO`] and at the top of an offline bundle.
 pub const CHANNEL_FILE: &str = "channel.json";
 /// The lock file, in the directory of the licence file.
-pub const LOCK_FILE: &str = "extensions.lock.json";
+const LOCK_FILE: &str = "extensions.lock.json";
 
 /// The revisions Patronus recommends, per extension repository.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
