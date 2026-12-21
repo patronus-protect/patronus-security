@@ -154,6 +154,7 @@ impl SecurityGateway {
                 description.version
             );
         }
+        self.extensions.configure_session_execution()?;
         self.l3_worker
             .configure_strategy(self.scan_execution().l3_strategy());
 
