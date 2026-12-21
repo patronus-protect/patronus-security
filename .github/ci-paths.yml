@@ -82,6 +82,8 @@ pii:
   - 'ark-core/src/detectors/anchor_lexicons/pii.json'
   - 'rust/tests/pii*.rs'
   - 'rust/examples/12_l1_pii_fixture_eval.rs'
+  # The l1-latency harness: a change runs its unit tests and the job itself.
+  - 'rust/examples/11_l1_pii_dlp_latency.rs'
   - 'python/patronus_ark/benchmark_data/pii_l1.jsonl'
   - 'python/patronus_ark/pii_synth/**'
   - 'research/l1-pii/entity_map.yaml'
