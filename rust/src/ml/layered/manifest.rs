@@ -35,6 +35,10 @@ const LAYERED_EXIT_FAMILY: &str = "layered_exit_";
 /// The inputs and outputs of every exit graph, in this order.
 pub const EXIT_GRAPH_INPUTS: [&str; 2] = ["token_states", "attention_mask"];
 pub const EXIT_GRAPH_OUTPUTS: [&str; 3] = ["z", "hidden", "bag"];
+/// What every promoter reads (`promoter_hidden`): the exit graph's `hidden`, for each label.
+pub const PROMOTER_HIDDEN: &str = "hidden, for every label";
+/// The state the exit graph pools into `hidden` (`promoter_state`).
+pub const PROMOTER_STATE: &str = "masked mean of the token states";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -137,10 +141,8 @@ impl LayeredExitManifest {
             .map_err(|err| ntdb_error(format!("failed to parse layered NTDB manifest: {err}")))
     }
 
+    /// The package's checks beyond its contract, which [`Self::parse`] checks.
     pub fn validate(&self) -> NtdbResult<()> {
-        if self.runtime_contract != LAYERED_EXIT_CONTRACT {
-            return Err(unsupported_contract(&self.runtime_contract));
-        }
         if self.format != "ntdb_model_package" || self.version != LAYERED_EXIT_VERSION {
             return Err(ntdb_error(format!(
                 "layered NTDB packages are ntdb_model_package v{LAYERED_EXIT_VERSION}, got {} v{}",
@@ -210,11 +212,14 @@ impl LayeredExitManifest {
             || graph.promoter_logits.len() != 2
             || logits(&labels[0]) != Some("[0, -z]")
             || logits(&labels[1]) != Some("[0, z]")
+            || graph.promoter_hidden != PROMOTER_HIDDEN
+            || graph.promoter_state != PROMOTER_STATE
         {
             return Err(ntdb_error(format!(
                 "the layered NTDB package's exit graphs are not the ones Ark runs: blocks of \
                  positions, inputs {EXIT_GRAPH_INPUTS:?}, outputs {EXIT_GRAPH_OUTPUTS:?}, logits \
-                 [0, -z] for {} and [0, z] for {}",
+                 [0, -z] for {} and [0, z] for {}, promoters reading \"{PROMOTER_HIDDEN}\" of \
+                 \"{PROMOTER_STATE}\"",
                 labels[0], labels[1]
             )));
         }
@@ -354,7 +359,7 @@ mod tests {
 
     #[test]
     fn broken_packages_are_refused() {
-        let cases: [(&str, Edit); 17] = [
+        let cases: [(&str, Edit); 19] = [
             ("segments listed", |v| {
                 v["l3_model"]["segments"] = serde_json::json!(["segments/segments.json"])
             }),
@@ -384,6 +389,12 @@ mod tests {
                         serde_json::json!({"benign": "[0, z]", "attack": "[0, -z]"})
                 },
             ),
+            ("promoters read another state", |v| {
+                v["exit_graph"]["promoter_state"] = "CLS token".into()
+            }),
+            ("promoters read another output", |v| {
+                v["exit_graph"]["promoter_hidden"] = "bag, for every label".into()
+            }),
             ("no blocks", |v| v["exit_graph"]["block"] = 0.into()),
             ("no exits", |v| v["exits"] = serde_json::json!([])),
             ("first exit not at layer 0", |v| {
