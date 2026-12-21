@@ -18,7 +18,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   licence ends while it runs restarts (exit code 75) without them.
 - `ark-api licence show` and `ark-api licence install <file>`: check a new licence, put it in place
   of `licence_file` and restart the worker. `POST /admin/restart` (admin keys) and `SIGUSR1`
-  restart a worker: it drains its connections (at most 30 s) and exits with code 75 for its
+  restart a worker: it drains its connections and the scans it accepted (at most 30 s) and exits with code 75 for its
   restart policy. `SIGTERM` now drains the same way and exits with 0. The image has a writable
   `/data/licence`.
 - `ark-api extensions status|update|rollback`: move licensed extensions to the revision tagged
@@ -27,6 +27,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   stays as it is.
 - `auth.keys[].key_env` in the `ark-api` config: the key comes from an environment variable (for
   example the container's `--env-file`) instead of a `key_hash` in the file.
+  they are pinned in `extensions.lock.json` next to the licence, and back; the config stays as it
+  is.
+- Guide: Run ark-api with a licence (the public image with your own API key in an `--env-file`,
+  the licence and config from Patronus, renewal, extension updates, what happens when the licence
+  ends).
 
 ### Changed
 - **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
