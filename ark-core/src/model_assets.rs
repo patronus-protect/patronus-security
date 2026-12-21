@@ -1170,20 +1170,24 @@ mod tests {
         let maximum = AtomicUsize::new(0);
         let reported = std::sync::Mutex::new(Vec::new());
         let items = (0..12).collect::<Vec<_>>();
+        // The first four items meet here, so all four workers run at once.
+        let first_four = std::sync::Barrier::new(4);
         run_bounded(
             &items,
             4,
-            |_| {
+            |item| {
                 let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                 maximum.fetch_max(now, Ordering::SeqCst);
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                if *item < 4 {
+                    first_four.wait();
+                }
                 active.fetch_sub(1, Ordering::SeqCst);
                 Ok(())
             },
             |completed| reported.lock().unwrap().push(completed),
         )
         .unwrap();
-        assert!((2..=4).contains(&maximum.load(Ordering::SeqCst)));
+        assert_eq!(maximum.load(Ordering::SeqCst), 4);
         assert_eq!(*reported.lock().unwrap(), (1..=12).collect::<Vec<_>>());
 
         let started = AtomicUsize::new(0);

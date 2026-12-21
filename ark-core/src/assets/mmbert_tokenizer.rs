@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::compact_tokenizer::{
-    file_blake3, remove_file_if_exists, write_json_atomic, CacheLock, TemporaryPath,
+    file_blake3, remove_file_if_exists, write_json_atomic, TemporaryPath,
 };
 
 const CACHE_SCHEMA_VERSION: u32 = 1;
@@ -102,7 +102,11 @@ pub fn ensure_mmbert_compact_tokenizer_with(
         return Ok(Some(compact_path));
     }
 
-    let _lock = CacheLock::acquire(&lock_path)?;
+    let _lock = super::file_lock::PathLock::acquire(
+        lock_path.clone(),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    )
+    .map_err(|e| format!("tokenizer conversion lock {}: {e}", lock_path.display()))?;
     log::debug!(
         "acquired compact mmBERT tokenizer cache lock; source_model={}; lock_path={}",
         source_model,

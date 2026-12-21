@@ -1933,6 +1933,7 @@ tasks:
       coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no external service and no percentage gate; steps directly in
       the workflow, the workflow file in the PR body for the supervisor
   - id: QA16
+    status: done
     title: "One shared wait-for-file-lock helper; tests wait on channels, not sleeps"
     type: cleanup
     accept: >-

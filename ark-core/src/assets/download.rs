@@ -105,67 +105,6 @@ fn temporary(dest: &Path) -> io::Result<(Temporary, File)> {
 }
 const LOCK_SUFFIX: &str = ".patronus-download.lock";
 
-/// The cross-process lock of one destination. On Unix its holder removes the lock file
-/// before it unlocks, so no lock file stays next to the asset; a waiter that locked a file
-/// removed meanwhile ([`is_current`]) retries on the file now at the path, so two processes
-/// never hold the lock of one destination at once. Elsewhere the lock file stays.
-struct DownloadLock {
-    #[cfg(unix)]
-    path: PathBuf,
-    // Closing it releases the lock.
-    _file: File,
-}
-impl DownloadLock {
-    fn acquire(path: PathBuf, deadline: Instant) -> io::Result<Self> {
-        loop {
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path)?;
-            loop {
-                remaining(deadline)?;
-                match fs2::FileExt::try_lock_exclusive(&file) {
-                    Ok(()) => break,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(20)));
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            if is_current(&file, &path)? {
-                return Ok(Self {
-                    #[cfg(unix)]
-                    path,
-                    _file: file,
-                });
-            }
-        }
-    }
-}
-#[cfg(unix)]
-impl Drop for DownloadLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-/// Whether `file` is still the file at `path`: the previous holder may have removed it
-/// while this process waited for its lock.
-#[cfg(unix)]
-fn is_current(file: &File, path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let held = file.metadata()?;
-    match fs::metadata(path) {
-        Ok(current) => Ok((held.dev(), held.ino()) == (current.dev(), current.ino())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-#[cfg(not(unix))]
-fn is_current(_file: &File, _path: &Path) -> io::Result<bool> {
-    Ok(true)
-}
 fn download_url(
     token: Option<&str>,
     url: &str,
@@ -184,7 +123,7 @@ fn download_url(
         fs::create_dir_all(parent)?;
     }
     // Held until this function returns, through the atomic rename.
-    let _lock = DownloadLock::acquire(sibling(dest, LOCK_SUFFIX), deadline)?;
+    let _lock = super::file_lock::PathLock::acquire(sibling(dest, LOCK_SUFFIX), deadline)?;
     for attempt in 1..=ATTEMPTS {
         let mut request = download_agent().get(url).timeout(remaining(deadline)?);
         if let Some(token) = token {
@@ -425,22 +364,5 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read(dir.file()).unwrap(), b"old");
-    }
-    #[cfg(unix)]
-    #[test]
-    fn a_lock_whose_file_was_removed_is_not_current() {
-        let dir = Directory::new();
-        let path = sibling(&dir.file(), LOCK_SUFFIX);
-        let held = File::create(&path).unwrap();
-        assert!(is_current(&held, &path).unwrap());
-        fs::remove_file(&path).unwrap();
-        assert!(!is_current(&held, &path).unwrap());
-        let _newer = File::create(&path).unwrap();
-        assert!(!is_current(&held, &path).unwrap());
-        let lock =
-            DownloadLock::acquire(path.clone(), Instant::now() + Duration::from_secs(3)).unwrap();
-        assert!(is_current(&lock._file, &path).unwrap());
-        drop(lock);
-        assert!(!path.exists());
     }
 }
