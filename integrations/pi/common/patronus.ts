@@ -8,6 +8,8 @@ import { DEFAULTS, Guard, type Settings } from "./guard.ts";
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
 
+/** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
+const LOAD_AFTER_MS = 1000;
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
@@ -52,7 +54,19 @@ export class Patronus {
       pi.registerFlag(`patronus-no-${flag}`, { type: "boolean", default: false,
         description: flag === "wolf" ? "Do not check likely injections again with Wolf Defender Edge" : "Do not check likely toxic text again with Tiger Guard" });
     }
-    pi.on("session_start", () => void (this.guard = undefined));
+    pi.on("session_start", (_event, ctx) => {
+      this.guard = undefined;
+      // Load the models a second after the session started, once Pi is up, not on the first message.
+      // Ark Core loads them on Node's main thread (about 3 s for Security): Pi answers what comes in
+      // meanwhile when they are loaded. A failure is only logged: the first check tries again and fails closed.
+      setTimeout(() => {
+        try {
+          (this.guard ??= new Guard(this.settings(ctx))).load();
+        } catch (error) {
+          notify(ctx, `Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning");
+        }
+      }, LOAD_AFTER_MS).unref();
+    });
   }
 
   private settings(ctx: ExtensionContext): Partial<Settings> {

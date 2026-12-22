@@ -140,6 +140,12 @@ export class Guard {
     return scanner;
   }
 
+  /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
+  load(): void {
+    for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
+    if (this.settings.shell) this.scanner("shell");
+  }
+
   /** Whether a text check is on and has something to look for. */
   private on(name: "privacy" | "security" | "moderation"): boolean {
     const classes = { privacy: this.settings.privacyCategories, security: this.settings.securityClasses,

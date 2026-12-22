@@ -2,13 +2,14 @@
 // Test helpers of the three packages (not shipped): a stand-in for Pi and one for Ark Core's scanner.
 type Handler = (event: any, ctx: any) => unknown;
 
-/** A stub Ark Core: each scanner reports the words of its configured classes; "BOOM" makes it throw. */
+/** A stub Ark Core: each scanner reports the words of its configured classes; "BOOM" makes it throw (as a class: when it is built). */
 const WORDS: Record<string, string> = { ATTACK: "injection", TOXIC: "toxic_language" };
 /** The configuration of every scanner built, newest last. */
 export const configs: any[] = [];
 class Scanner {
   private readonly config: { categories: string[] };
   constructor(config: { categories: string[] }) {
+    if (config.categories.includes("BOOM")) throw new Error("model missing");
     this.config = config;
     configs.push(config);
   }

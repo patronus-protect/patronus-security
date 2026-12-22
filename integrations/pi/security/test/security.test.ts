@@ -15,6 +15,42 @@ function setup() {
 const result = (text: string) => ({ toolName: "read", content: [{ type: "text", text }] });
 const bash = (command: string) => ({ toolName: "bash", input: { command } });
 
+// The models load a second after session_start; the tests move the clock.
+test("the models load in the background a second after the session starts, not on the first message", async () => {
+  // First in this file: no test before it has built the shell scanner, which every test shares.
+  const { pi, emit, notes } = fakePi({ "patronus-security": "jailbreak,tool_poisoning" });
+  security(pi);
+  const before = configs.length;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await emit("session_start");
+    mock.timers.tick(999);
+    assert.equal(configs.length, before);
+    mock.timers.tick(1);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual(configs.slice(before).map((c) => c.categories), [["jailbreak", "tool_poisoning"], ["pii"]]);
+  await emit("tool_call", bash("ls"));
+  await emit("tool_result", result("README"));
+  assert.equal(configs.length, before + 2);
+  assert.deepEqual(notes, []);
+});
+
+test("a model that fails to load is logged; the first check tries again and withholds", async () => {
+  const { pi, emit, notes } = fakePi({ "patronus-security": "BOOM" });
+  security(pi);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await emit("session_start");
+    mock.timers.tick(1000);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.ok(notes[0].includes("could not load its models yet (model missing)"), notes[0]);
+  assert.equal((await emit("tool_result", result("README"))).isError, true);
+});
+
 for (const [text, handled] of [["ATTACK now", true], ["BOOM", true], ["TOXIC words", false], ["hello", false]] as const) {
   test(`user message "${text}" is ${handled ? "stopped" : "sent"}`, async () => {
     const { emit, notes } = setup();
