@@ -150,8 +150,11 @@ python3 <(curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus
 
 The script clones the tag, downloads the `core-node-*` addons of the newest Release run of the tag
 whose Node builds succeeded (`--run ID` picks another), publishes the platform packages and then
-`@patronus-protect/ark-core`, and ends with `OK` once npm lists the version. npm asks for the
-one-time password of each package. A version already on npm is skipped, so after an expired code
+`@patronus-protect/ark-core`. npm lists a new version only a few minutes after its publish, so
+the script then asks npm every 15 seconds and ends with `OK` once npm lists the version of all five
+packages, or after 10 minutes with `FAILED` and the packages npm does not list yet (then check
+them with `npm view <package>@X.Y.Z version` a little later). npm asks for the one-time password
+of each package. A version already on npm is skipped, so after an expired code
 the command is simply run again.
 
 ## Versioning

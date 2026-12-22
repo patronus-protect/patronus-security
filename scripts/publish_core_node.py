@@ -32,12 +32,16 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Callable
 
 REPO = "patronus-protect/patronus-security"
 MAIN_PACKAGE = "@patronus-protect/ark-core"
 # Job names of core-node.yml as the Release workflow calls it (its `core-node` job).
 NODE_JOBS = "Build Core Node package"
+# npm lists a new version only a few minutes after its publish ("Your package is being processed").
+LIST_INTERVAL_S = 15
+LIST_TIMEOUT_S = 600
 
 
 def read(directory: Path) -> dict:
@@ -98,6 +102,26 @@ def publish(
         run(["npm", "publish", "--access", "public", *flags], cwd=package, check=True)
 
 
+def wait_until_listed(
+    names: list[str],
+    version: str,
+    published: Callable[[str, str], bool] = on_npm,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[str]:
+    """Ask npm every LIST_INTERVAL_S seconds until it lists `version` of every package or
+    LIST_TIMEOUT_S passed; the names it still does not list."""
+    start = clock()
+    missing = list(names)
+    while True:
+        missing = [name for name in missing if not published(name, version)]
+        waited = clock() - start
+        if not missing or waited >= LIST_TIMEOUT_S:
+            return missing
+        print(f"npm does not list {version} of {', '.join(missing)} yet ({waited:.0f} s)", flush=True)
+        sleep(LIST_INTERVAL_S)
+
+
 def release_run(tag: str, out: Callable[[list[str]], str] = output) -> str:
     """The newest Release run of `tag` whose Node addon builds all succeeded."""
     runs = json.loads(out(["gh", "run", "list", "--repo", REPO, "--workflow", "release.yml",
@@ -128,6 +152,8 @@ def publish_tag(
     out: Callable[[list[str]], str] = output,
     run: Callable[..., object] = subprocess.run,
     published: Callable[[str, str], bool] = on_npm,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Publish the Node packages of a release tag from the addons of its Release run."""
     try:
@@ -146,10 +172,14 @@ def publish_tag(
     addons = download_addons(run_id, directory, out)
     run(["npm", "ci", "--no-audit", "--no-fund"], cwd=node, check=True)
     create_npm_dirs(node, run)
-    publish(assemble(node, addons), dry_run=False, published=published, run=run)
-    if not published(MAIN_PACKAGE, version):
-        raise ValueError(f"FAILED: npm does not list {MAIN_PACKAGE} {version}")
-    print(f"OK: {MAIN_PACKAGE} {version} is on npm")
+    packages = assemble(node, addons)
+    publish(packages, dry_run=False, published=published, run=run)
+    names = [read(package)["name"] for package in packages]
+    missing = wait_until_listed(names, version, published, sleep, clock)
+    if missing:
+        raise ValueError(f"FAILED: after {LIST_TIMEOUT_S // 60} minutes npm does not list {version} of "
+                         f"{', '.join(missing)}")
+    print(f"OK: npm lists {version} of all {len(names)} packages")
 
 
 def main() -> None:

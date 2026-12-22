@@ -5,7 +5,7 @@
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/patronus-protect/patronus-security",
+    "url": "git+https://github.com/patronus-protect/patronus-security.git",
     "directory": "ark-core/node"
   },
   "main": "index.js",
