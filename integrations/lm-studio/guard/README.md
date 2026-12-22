@@ -116,7 +116,7 @@ For every chat (LM Studio's plugin settings):
 
 | Setting | Default | |
 |---|---|---|
-| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB) |
+| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB); the first check then uses its fast cuts and hands Wolf only unclear texts |
 | Tiger Guard | on | check likely toxic or harmful text a second time with Tiger Guard (about 310 MB) |
 | Download models | on | off: never download; a missing model is an error |
 | Model folder | empty | where the models are stored; empty: Patronus' default folder |

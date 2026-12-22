@@ -90,14 +90,10 @@ export class Patronus {
   private settings(ctx: ExtensionContext): Partial<Settings> {
     const flag = this.pi.getFlag(`patronus-${this.check}`);
     const list = typeof flag === "string" && flag ? flag.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
-    const wolf = this.pi.getFlag("patronus-no-wolf") !== true;
     return { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: ctx.cwd,
-      wolf, tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
+      wolf: this.pi.getFlag("patronus-no-wolf") !== true, tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
       // An environment variable, not a flag: Pi refuses a flag that two packages register.
-      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx),
-      // Ark L1 at the fast cuts in front of Wolf Edge; they need Wolf behind them.
-      ...(this.check === "security" && wolf && (list as string[]).includes("injection") ? { scannerConfig: JSON.stringify(
-        { security: { cascade: { modules: { injection: { l1_model: { builtin: "instruction_injection", cuts: "fast" } } } } } }) } : {}) };
+      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx) };
   }
 
   run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => T): T {

@@ -173,9 +173,11 @@ export class Guard {
 
   /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
   config(name: Check): Config {
-    const modules = (classes: readonly string[]) =>
-      Object.fromEntries(classes.map((c) => [c, { l1_model: { builtin: L1_MODEL[c] ?? c } }]));
     const { securityClasses: security, moderationClasses: moderation } = this.settings;
+    const wolf = this.settings.wolf && security.includes("injection");
+    // In front of Wolf Edge, the injection model uses its fast cuts and hands Wolf only unclear texts.
+    const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? { cuts: "fast" } : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":
@@ -184,7 +186,7 @@ export class Guard {
       case "security":
         // Wolf Defender checks injections only.
         config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
-          ...(this.settings.wolf && security.includes("injection")
+          ...(wolf
             ? { max_level: "l3", wolf: { model: "edge", ...this.windows() }, download_categories: ["injection"] } : {}) };
         break;
       case "moderation":

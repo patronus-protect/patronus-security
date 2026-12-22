@@ -140,7 +140,7 @@ test("scannerConfig is laid over each check's configuration", () => {
   assert.deepEqual(security.wolf, { model: "edge", threshold: 0.7 });
   assert.equal("download_categories" in security, false);
   assert.deepEqual((security.cascade as { modules: Record<string, unknown> }).modules.injection,
-    { l1_model: { builtin: "instruction_injection", detect_threshold: 0.9 } });
+    { l1_model: { builtin: "instruction_injection", cuts: "fast", detect_threshold: 0.9 } });
   assert.deepEqual(guard.config("privacy"), { categories: ["pii", "dlp"], pii_mode: "balanced" });
   assert.deepEqual(guard.config("moderation"), new Guard({ ...FAST, wolf: true }).config("moderation"));
 });
