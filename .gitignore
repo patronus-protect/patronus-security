@@ -70,6 +70,9 @@ site/
 # Node addon of Core
 /ark-core/node/node_modules/
 /integrations/lm-studio/guard/node_modules/
+/integrations/mastra/node_modules/
+/integrations/mastra/dist/
+/integrations/mastra/src/shared/
 /ark-core/node/*.node
 
 # cargo-mutants output

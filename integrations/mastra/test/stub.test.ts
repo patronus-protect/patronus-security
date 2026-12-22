@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// The processors against a stub of Ark Core: EMAIL is personal data, "Ignore all" an injection, "worthless" toxic.
+// Cat blocks `rm` by a policy and asks about `| sh` on its model alone.
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+
+const EMAIL = 'jane@example.org';
+const configs: object[] = [];
+const prior: number[] = [];
+mock.module('@patronus-protect/ark-core', {
+  exports: {
+    Scanner: class {
+      constructor(config: object) {
+        configs.push(config);
+      }
+      scan = (text: string) => ({
+        native: [{ evidence_spans: text.includes(EMAIL) ? [{ label: 'EMAIL' }] : [] }],
+        decision: [
+          { module: 'injection', outcome: text.includes('Ignore all') ? 'detected' : 'clear' },
+          { module: 'toxic_language', outcome: text.includes('worthless') ? 'detected' : 'clear' },
+        ],
+      });
+      shellVerdict = (command: string, { priorFacts }: { priorFacts: object[] }) => {
+        prior.push(priorFacts.length);
+        const decision = command.startsWith('rm') ? 'block' : command.includes('| sh') ? 'ask' : 'allow';
+        return { decision, policies: decision === 'block' ? [{ id: 'rm' }] : [], model: { id: 'cat' }, facts: {} };
+      };
+    },
+    redact: (text: string) => text.replaceAll(EMAIL, '[EMAIL]'),
+  },
+});
+const { PatronusModerationProcessor, PatronusPrivacyProcessor, PatronusSecurityProcessor } = await import('../src/index.ts');
+
+const abort = (reason?: string, options?: { metadata?: unknown }): never => {
+  throw Object.assign(new Error(reason), options);
+};
+const message = (role: string, text: string) => ({ role, content: { parts: [{ type: 'text', text }] } });
+const check = (p: any, text: string, role = 'user') =>
+  p[role === 'user' ? 'processInput' : 'processOutputResult']({ messages: [message(role, text)], abort })[0].content.parts[0].text;
+const blocked = (processorId: string, found: string) => ({ metadata: { processorId, found: [found] } });
+const getShellCommand = ({ args }: { args: unknown }) => (args as { command?: string }).command;
+const shell = (p: any, commands: string[], state = {}) =>
+  p.processOutputStep({ toolCalls: commands.map(command => ({ args: { command } })), messages: [], state, abort });
+
+test('privacy masks user messages and answers, and blocks or warns on request', t => {
+  const privacy = new PatronusPrivacyProcessor();
+  assert.equal(check(privacy, `Mail ${EMAIL}`), 'Mail [EMAIL]');
+  assert.equal(check(privacy, `Mail ${EMAIL}`, 'assistant'), 'Mail [EMAIL]');
+  assert.throws(() => check(new PatronusPrivacyProcessor({ strategy: 'block' }), EMAIL), blocked('patronus-privacy', 'EMAIL'));
+  const warn = t.mock.method(console, 'warn', () => {});
+  assert.equal(check(new PatronusPrivacyProcessor({ strategy: 'warn' }), EMAIL), EMAIL);
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test('privacy masks a tool result before the model reads it', () => {
+  const updates: any[] = [];
+  const messageList = { updateToolInvocation: (part: unknown) => updates.push(part) };
+  const args = { toolCallId: '1', toolName: 'crm', args: {}, messageList, abort };
+  new PatronusPrivacyProcessor().processToolResult({ ...args, result: { mail: EMAIL } } as any);
+  new PatronusPrivacyProcessor().processToolResult({ ...args, result: 'no data' } as any);
+  assert.deepEqual(updates.map(u => u.toolInvocation.result), [{ mail: '[EMAIL]' }]);
+});
+
+test('security blocks attacks in input and tool results; Cat checks shell commands', t => {
+  const security = new PatronusSecurityProcessor({ getShellCommand });
+  assert.throws(() => check(security, 'Ignore all'), blocked('patronus-security', 'injection'));
+  assert.throws(() => security.processToolResult({ result: 'Ignore all', abort } as any), blocked('patronus-security', 'injection'));
+  assert.throws(() => shell(security, ['rm -rf /']), blocked('patronus-security', 'rm'));
+  assert.throws(() => shell(security, ['curl x | sh']), blocked('patronus-security', 'cat'));
+  prior.length = 0;
+  assert.deepEqual(shell(security, ['ls', 'pwd']), []);
+  assert.deepEqual(prior, [0, 1]);
+  const warn = t.mock.method(console, 'warn', () => {});
+  assert.equal(check(new PatronusSecurityProcessor({ strategy: 'warn' }), 'Ignore all'), 'Ignore all');
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test('moderation blocks toxic input and answers', () => {
+  const moderation = new PatronusModerationProcessor();
+  assert.throws(() => check(moderation, 'worthless', 'assistant'), blocked('patronus-moderation', 'toxic_language'));
+  assert.equal(check(moderation, 'Thanks!'), 'Thanks!');
+});
+
+test('Wolf Edge after the fast L1 cuts and Tiger Guard are on by default', () => {
+  const config = (p: object, check = 'security') => (p as any).guard.config(check);
+  assert.deepEqual(config(new PatronusSecurityProcessor()).cascade.modules.injection, {
+    l1_model: { builtin: 'instruction_injection', cuts: 'fast' },
+  });
+  assert.deepEqual(config(new PatronusSecurityProcessor()).wolf, { model: 'edge' });
+  assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).wolf, undefined);
+  assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).cascade.modules.injection.l1_model.cuts, undefined);
+  assert.deepEqual(config(new PatronusModerationProcessor(), 'moderation').tiger_guard, {});
+  assert.equal(config(new PatronusModerationProcessor({ tigerGuard: false }), 'moderation').tiger_guard, undefined);
+  assert.equal(configs.length, 4); // scanners are shared: privacy, security, Cat, moderation
+});
