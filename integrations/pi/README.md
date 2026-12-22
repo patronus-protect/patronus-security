@@ -61,7 +61,9 @@ customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database
 the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
 ```
 
-When the model runs `rm -rf ~`, Cat stops it and the model reads:
+Cat allows, blocks or asks. When it asks (for example `git push --force origin main`), Pi asks you whether
+to run the command; in print mode (`pi -p`) there is no one to ask, so the command is blocked. When the
+model runs `rm -rf ~`, Cat blocks it and the model reads:
 
 ```text
 Patronus Security blocked this command (cat-shell-risk-commander). Do not try to run it in another way.
@@ -90,8 +92,24 @@ What the packages add in Pi, on an AWS c7i.2xlarge (8 vCPU):
 | Privacy `context`, one new 2 KB message | 0.5 ms | 0.6 ms |
 | Privacy `context`, a message it has seen | under 0.01 ms | under 0.01 ms |
 
-The first check of a session loads the models: about 3 s for Security (L1 and Wolf), 0.3 s for Cat,
-1.2 s for Moderation (Tiger) and 0.3 s for Privacy. Checks run in Pi's process and hold it while they run.
+Each package loads its models in the background a second after Pi starts: about 3 s for Security (L1 and
+Wolf), 0.3 s for Cat, 1.2 s for Moderation (Tiger) and 0.3 s for Privacy. In a session the first checked
+tool result then takes 0.2 s instead of 3.5 s. A `pi -p` run is a new process each time and still waits
+for the load once. Checks and the load run in Pi's process and hold it while they run.
+
+### Speed
+
+By default Ark Core runs each model on one ONNX thread and reads Wolf's windows of a long text one after
+the other. A long tool result the first check is unsure of all the way through goes to Wolf whole:
+`git status` listing 402 untracked files (4.6 KB, 4,066 tokens) takes 7.6 s per call. To use more cores,
+set the values ark-api runs, two threads per model run and the windows side by side:
+
+```bash
+PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
+```
+
+The same `git status` then takes 2.0 s (AWS c7i.2xlarge, 8 vCPU). An unusable value gives a warning and
+Ark Core's default.
 
 ## Limits
 
