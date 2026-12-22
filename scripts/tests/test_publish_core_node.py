@@ -3,6 +3,7 @@
 from pathlib import Path
 import importlib.util
 import json
+import subprocess
 import sys
 
 import pytest
@@ -42,7 +43,7 @@ def test_each_platform_gets_its_addon_and_the_main_package_goes_last(tmp_path):
     assert packages == [node / "npm" / "darwin-arm64", node / "npm" / "linux-x64-gnu", node]
     assert (node / "npm" / "linux-x64-gnu" / "ark-core.linux-x64-gnu.node").read_bytes() == b"addon"
     assert PUBLISH.read(node)["optionalDependencies"] == {name: "1.2.3" for name in PLATFORMS.values()}
-    # npm rejects provenance for a package without the repository it was built from.
+    # napi leaves `repository` out of the platform packages; the npm page links to it.
     assert PUBLISH.read(packages[0])["repository"] == MAIN["repository"]
 
 
@@ -59,7 +60,8 @@ def test_a_platform_package_of_another_version_stops_the_release(tmp_path):
         PUBLISH.assemble(node, addons)
 
 
-def test_versions_already_on_npm_are_skipped(tmp_path):
+def test_versions_already_on_npm_are_skipped_and_the_rest_published_without_provenance(tmp_path):
+    # Provenance needs the OIDC token of a CI run; the release owner publishes from a terminal.
     node, addons = node_package(tmp_path)
     packages = PUBLISH.assemble(node, addons)
     calls = []
@@ -70,8 +72,8 @@ def test_versions_already_on_npm_are_skipped(tmp_path):
         run=lambda command, cwd, check: calls.append((command, cwd)),
     )
     assert calls == [
-        (["npm", "publish", "--access", "public", "--provenance"], node / "npm" / "linux-x64-gnu"),
-        (["npm", "publish", "--access", "public", "--provenance"], node),
+        (["npm", "publish", "--access", "public"], node / "npm" / "linux-x64-gnu"),
+        (["npm", "publish", "--access", "public"], node),
     ]
 
 
@@ -85,6 +87,106 @@ def test_a_dry_run_packs_every_package_without_asking_npm(tmp_path):
 
     PUBLISH.publish(packages, dry_run=True, published=published, run=lambda command, cwd, check: calls.append(cwd))
     assert calls == packages
+
+
+def gh_runs(runs: dict[int, list[tuple[str, str]]]):
+    """A fake `gh` for release_run: run id -> (job name, conclusion), newest first."""
+    def out(command):
+        if command[:3] == ["gh", "run", "list"]:
+            return json.dumps([{"databaseId": run_id} for run_id in runs])
+        jobs = runs[int(command[3])]
+        return json.dumps({"jobs": [{"name": name, "conclusion": conclusion} for name, conclusion in jobs]})
+    return out
+
+
+def test_the_newest_release_run_whose_node_builds_succeeded_is_taken():
+    out = gh_runs({
+        3: [("Build Core Node package / addon (macos-latest, aarch64-apple-darwin, true)", "cancelled"),
+            ("Build Core Node package / addon (ubuntu-24.04, x86_64-unknown-linux-gnu, true)", "success")],
+        2: [("Build Core Node package / addon (macos-latest, aarch64-apple-darwin, true)", "success"),
+            ("Build Core Node package / package", "success"), ("Publish Rust crate", "failure")],
+        1: [("Build Core Node package / package", "success")],
+    })
+    assert PUBLISH.release_run("v1.2.3", out) == "2"
+
+
+def test_a_tag_without_node_builds_stops_before_publishing():
+    out = gh_runs({1: [("Publish Rust crate", "success")]})
+    with pytest.raises(ValueError, match="no Release run of v1.2.3 built the Node addons"):
+        PUBLISH.release_run("v1.2.3", out)
+
+
+def fake_download(command):
+    """`gh run download`: one subdirectory per `core-node-*` artifact, as gh writes them."""
+    artifacts = Path(command[command.index("-D") + 1])
+    for platform in PLATFORMS:
+        (artifacts / f"core-node-{platform}").mkdir(parents=True)
+        (artifacts / f"core-node-{platform}" / f"ark-core.{platform}.node").write_bytes(b"addon")
+    return ""
+
+
+def test_the_addons_of_every_artifact_land_in_one_directory(tmp_path):
+    addons = PUBLISH.download_addons("42", tmp_path, fake_download)
+    assert sorted(path.name for path in addons.iterdir()) == sorted(f"ark-core.{p}.node" for p in PLATFORMS)
+
+
+class FakeTag:
+    """Stands in for npm, git and gh while publish_tag runs; records every command."""
+
+    def __init__(self, logged_in=True, version="1.2.3"):
+        self.logged_in, self.version, self.commands, self.on_npm = logged_in, version, [], set()
+
+    def out(self, command):
+        self.commands.append(command)
+        if command == ["npm", "whoami"]:
+            if not self.logged_in:
+                raise subprocess.CalledProcessError(1, command)
+            return "owner\n"
+        if command[:2] == ["git", "clone"]:
+            node = Path(command[-1]) / "ark-core" / "node"
+            node.mkdir(parents=True)
+            PUBLISH.write(node, {**MAIN, "version": self.version})
+            for platform, name in PLATFORMS.items():  # what `napi create-npm-dir` writes
+                (node / "npm" / platform).mkdir(parents=True)
+                PUBLISH.write(node / "npm" / platform,
+                              {"name": name, "version": self.version, "main": f"ark-core.{platform}.node"})
+            return ""
+        if command[:3] == ["gh", "run", "download"]:
+            return fake_download(command)
+        raise AssertionError(command)
+
+    def run(self, command, cwd, check):
+        self.commands.append(command)
+        if command[:2] == ["npm", "publish"]:
+            self.on_npm.add(PUBLISH.read(cwd)["name"])
+
+    def published(self, name, version):
+        return name in self.on_npm
+
+
+def test_a_tag_is_cloned_downloaded_and_published_without_a_checkout(tmp_path, capsys):
+    fake = FakeTag()
+    PUBLISH.publish_tag("v1.2.3", "42", tmp_path, fake.out, fake.run, fake.published)
+    names = [" ".join(command[:3]) for command in fake.commands]
+    assert names == [
+        "npm whoami", "git clone --quiet", "gh run download", "npm ci --no-audit",
+        "npx napi create-npm-dir", "npm publish --access", "npm publish --access", "npm publish --access",
+    ]
+    assert fake.on_npm == {MAIN["name"], *PLATFORMS.values()}
+    assert "OK: @patronus-protect/ark-core 1.2.3 is on npm" in capsys.readouterr().out
+
+
+def test_publishing_a_tag_needs_an_npm_login(tmp_path):
+    fake = FakeTag(logged_in=False)
+    with pytest.raises(ValueError, match="run npm login first"):
+        PUBLISH.publish_tag("v1.2.3", "42", tmp_path, fake.out, fake.run, fake.published)
+    assert fake.commands == [["npm", "whoami"]]
+
+
+def test_a_tag_that_holds_another_version_is_not_published(tmp_path):
+    fake = FakeTag(version="1.2.2")
+    with pytest.raises(ValueError, match="v1.2.3 holds @patronus-protect/ark-core 1.2.2"):
+        PUBLISH.publish_tag("v1.2.3", "42", tmp_path, fake.out, fake.run, fake.published)
 
 
 def test_the_repository_package_names_every_platform_core_node_builds():
