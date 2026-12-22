@@ -54,7 +54,7 @@ pub struct SharedPin {
 impl SharedPin {
     /// The shared copy below `root`.
     pub fn path(&self, root: &Path) -> PathBuf {
-        root.join(self.cache_path)
+        crate::warmup::join_relative(root, self.cache_path)
     }
 
     /// Check the shared copy below `root` against [`Self::blake3`]; a copy that differs
@@ -181,7 +181,7 @@ impl ModelSpec {
 
     /// The managed cache directory below `root`.
     pub fn cache_dir(&self, root: &Path) -> PathBuf {
-        root.join(self.cache_subdir)
+        crate::warmup::join_relative(root, self.cache_subdir)
     }
 
     /// The directory to load from: the environment override, else the cache directory.
@@ -865,11 +865,13 @@ mod tests {
     #[test]
     fn the_env_override_replaces_the_cache_dir() {
         let root = Path::new("/models");
-        assert_eq!(SPEC.cache_dir(root), root.join("models/test"));
-        assert_eq!(SPEC.dir(root), root.join("models/test"));
+        // Raw strings: `Path` equality would accept a `/` left inside on Windows.
+        let cache_dir = root.join("models").join("test");
+        assert_eq!(SPEC.cache_dir(root).as_os_str(), cache_dir.as_os_str());
+        assert_eq!(SPEC.dir(root), cache_dir);
         std::env::set_var("PATRONUS_MODEL_ASSETS_TEST_DIR", "/local/export");
         assert_eq!(SPEC.dir(root), PathBuf::from("/local/export"));
-        assert_eq!(SPEC.cache_dir(root), root.join("models/test"));
+        assert_eq!(SPEC.cache_dir(root), cache_dir);
         std::env::remove_var("PATRONUS_MODEL_ASSETS_TEST_DIR");
         assert_eq!(SPEC.override_dir(), None);
     }
