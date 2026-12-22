@@ -9,8 +9,11 @@ A version already on npm is skipped, so a release that stopped half way can be r
 npm asks for a one-time password on every publish, so the release owner publishes from a terminal,
 after `npm login`, with one command that needs no checkout (only Python 3, git, Node and `gh`):
 
-    curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus-security/main/scripts/publish_core_node.py \\
-        | python3 - --tag vX.Y.Z [--run ID]
+    python3 <(curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus-security/main/scripts/publish_core_node.py) \\
+        --tag vX.Y.Z [--run ID]
+
+(not `curl ... | python3 -`: npm reads the one-time password from standard input, which must stay
+the terminal).
 
 It clones the tag, downloads the `core-node-*` addons of the tag's Release run (the newest one whose
 Node builds succeeded, or `--run ID`) and publishes; npm prompts for the code of each package.

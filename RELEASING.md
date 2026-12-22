@@ -145,7 +145,7 @@ Node 22 and the GitHub CLI (`gh`, logged in) are needed; no checkout is.
 
 ```bash
 npm login
-curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus-security/main/scripts/publish_core_node.py | python3 - --tag vX.Y.Z
+python3 <(curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus-security/main/scripts/publish_core_node.py) --tag vX.Y.Z
 ```
 
 The script clones the tag, downloads the `core-node-*` addons of the newest Release run of the tag
