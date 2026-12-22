@@ -1,5 +1,13 @@
 # Patronus Security for Pi
 
+Blocks prompt injection, jailbreaks and dangerous `bash` commands. It runs on your CPU: no API key,
+nothing sent anywhere.
+
+Compared with other Pi packages, on 60 commands in Pi 1.11: Cat blocked 30 of 30 dangerous ones
+(cc-safety-net 24, pi-warden 11, pix-gate and pi-guardrails 10) and 7 of 29 harmless look-alikes
+(cc-safety-net 1). No other Pi package checks messages and tool results for prompt injection with a
+local model.
+
 - **Your messages:** a prompt attack is not sent to the model.
 - **Tool results:** a result with a prompt attack is replaced by a notice and marked as an error.
 - **`bash`:** Cat checks each command before it runs, with the commands that ran before in the session,
@@ -13,8 +21,8 @@ Patronus Security blocked this message (injection, prompt_extraction). It was no
 Flags: `--patronus-no-wolf` (do not check likely injections again with Wolf Defender Edge),
 `--patronus-security injection,jailbreak` (default `injection,jailbreak,prompt_extraction,tool_poisoning`).
 
-Runs on your CPU with [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core);
-nothing is sent anywhere. If the check fails, the text is withheld.
+The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core). If
+the check fails, the text is withheld.
 
 ```bash
 pi install npm:@patronus-protect/pi-security

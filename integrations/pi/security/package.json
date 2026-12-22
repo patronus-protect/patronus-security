@@ -1,9 +1,9 @@
 {
   "name": "@patronus-protect/pi-security",
   "version": "0.1.0",
-  "description": "Patronus Security for Pi: blocks prompt attacks in user messages and tool results, and dangerous bash commands, locally on the CPU",
+  "description": "Blocks prompt injection and jailbreaks in your messages and tool results, and dangerous bash commands (rm -rf ~, curl | sh, force push, credential exfiltration) before they run. Local and offline, no API key.",
   "license": "MIT",
-  "keywords": ["pi-package", "pi", "patronus", "guardrails", "security"],
+  "keywords": ["pi-package", "pi-extension", "prompt-injection", "jailbreak", "tool-poisoning", "bash", "dangerous-commands", "security", "guardrails", "offline", "patronus"],
   "repository": { "type": "git", "url": "https://github.com/patronus-protect/patronus-security", "directory": "integrations/pi/security" },
   "type": "module",
   "files": ["src", "README.md"],
