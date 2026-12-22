@@ -96,6 +96,9 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
 
 - `tigerGuard` (Moderation): Tiger Guard decides unclear cases. Default `true`.
 - `download`: `'missing'` (default) downloads missing models on the first check; `'never'` for offline use.
+- `threads`, `parallelWindows` (Security and Moderation): ONNX threads per model run and whether Wolf
+  Defender and Tiger Guard read the windows of a long text side by side. Unset: Ark Core's defaults, one
+  thread and one window after the other. `{ threads: 2, parallelWindows: true }` is what ark-api runs.
 - `getShellCommand` (Security): the command of a tool call. A command Cat would ask about counts as blocked.
 
 Checks run synchronously. With `stream()`, the answer is checked after its text has streamed.

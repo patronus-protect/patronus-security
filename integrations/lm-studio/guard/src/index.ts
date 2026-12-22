@@ -41,6 +41,15 @@ export const globalConfig = createConfigSchematics()
     displayName: "Tiger Guard",
     subtitle: "Check likely toxic or harmful text a second time with Tiger Guard (about 310 MB)",
   }, DEFAULTS.tigerGuard)
+  .field("onnxThreads", "numeric", {
+    displayName: "Model threads",
+    subtitle: "ONNX threads per model run; 0: Patronus Ark Core's default, one. ark-api runs 2",
+    int: true, min: 0,
+  }, 0)
+  .field("parallelWindows", "boolean", {
+    displayName: "Long texts in parallel",
+    subtitle: "Wolf Defender and Tiger Guard read the windows of a long text side by side, on more cores",
+  }, false)
   .field("download", "boolean", {
     displayName: "Download models",
     subtitle: "Off: never download; a missing model is an error",
@@ -100,6 +109,7 @@ export async function main(context: PluginContext): Promise<void> {
       privacy: chat.get("privacy"), security: chat.get("security"), moderation: chat.get("moderation"),
       shell: chat.get("shell"), wolf: global.get("wolf"),
       injectionCuts: global.get("injectionCuts") as InjectionCuts, tigerGuard: global.get("tigerGuard"),
+      onnxThreads: global.get("onnxThreads") || undefined, parallelWindows: global.get("parallelWindows"),
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
       privacyCategories: PRIVACY_CATEGORIES.filter((c) => global.get(`privacyCategories.${c}` as const)),
       securityClasses: SECURITY_CLASSES.filter((c) => global.get(`securityClasses.${c}` as const)),

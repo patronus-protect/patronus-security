@@ -21,7 +21,12 @@ export type PatronusOptions<TCategory, TStrategy> = {
   strategy?: TStrategy;
   /** `'missing'` (default) downloads missing models on the first check; `'never'` is for offline use. */
   download?: 'missing' | 'never';
+  /** ONNX threads per model run, a positive whole number; unset: Ark Core's default, one (ark-api runs 2). */
+  threads?: number;
+  /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
+  parallelWindows?: boolean;
 };
+type Models = Pick<PatronusOptions<never, never>, 'download' | 'threads' | 'parallelWindows'>;
 export type PatronusTripwireMetadata = { processorId: string; found: string[] };
 
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
@@ -30,9 +35,10 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
   abstract readonly id: TId;
   private readonly strategy: Strategy;
   protected readonly guard: Guard;
-  constructor(strategy: Strategy, settings: Partial<Settings>, download?: 'missing' | 'never') {
+  constructor(strategy: Strategy, settings: Partial<Settings>, models: Models = {}) {
     this.strategy = strategy;
-    this.guard = new Guard({ ...OFF, ...settings, download: download !== 'never' });
+    this.guard = new Guard({ ...OFF, ...settings, download: models.download !== 'never',
+      onnxThreads: models.threads, parallelWindows: models.parallelWindows });
   }
   protected flag(found: string[], abort: Abort) {
     const message = `${this.id} found ${found.join(', ')}`;
@@ -68,7 +74,7 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
 /** Masks personal data (`pii`) and secrets (`dlp`) in user messages, tool results and the final answer. */
 export class PatronusPrivacyProcessor extends PatronusProcessor<'patronus-privacy'> {
   readonly id = 'patronus-privacy';
-  constructor(options: Omit<PatronusOptions<PrivacyCategory, Strategy>, 'download'> = {}) {
+  constructor(options: Omit<PatronusOptions<PrivacyCategory, Strategy>, keyof Models> = {}) {
     super(options.strategy ?? 'redact', { privacy: true, ...(options.categories && { privacyCategories: options.categories }) });
   }
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
@@ -97,7 +103,7 @@ export class PatronusSecurityProcessor extends PatronusProcessor<'patronus-secur
       security: true, shell: !!options.getShellCommand, wolf: options.wolf ?? true,
       ...(options.cuts && { injectionCuts: options.cuts }),
       ...(options.categories && { securityClasses: options.categories }),
-    }, options.download);
+    }, options);
     this.getShellCommand = options.getShellCommand;
   }
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
@@ -128,7 +134,7 @@ export class PatronusModerationProcessor extends PatronusProcessor<'patronus-mod
     super(options.strategy ?? 'block', {
       moderation: true, tigerGuard: options.tigerGuard ?? true,
       ...(options.categories && { moderationClasses: options.categories }),
-    }, options.download);
+    }, options);
   }
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
   processOutputResult = (args: MessageArgs) => this.checkMessages(args, 'assistant');
