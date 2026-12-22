@@ -173,7 +173,62 @@ def test_a_tag_is_cloned_downloaded_and_published_without_a_checkout(tmp_path, c
         "npx napi create-npm-dir", "npm publish --access", "npm publish --access", "npm publish --access",
     ]
     assert fake.on_npm == {MAIN["name"], *PLATFORMS.values()}
-    assert "OK: @patronus-protect/ark-core 1.2.3 is on npm" in capsys.readouterr().out
+    assert "OK: npm lists 1.2.3 of all 3 packages" in capsys.readouterr().out
+
+
+class FakeClock:
+    """A clock that only moves when the script sleeps."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def clock(self):
+        return self.now
+
+
+def test_the_final_check_waits_until_npm_lists_every_package(capsys):
+    # npm lists a new version a few minutes after its publish: here each package after its third look-up.
+    asked = {}
+
+    def published(name, version):
+        asked[name] = asked.get(name, 0) + 1
+        return asked[name] >= 3
+
+    time = FakeClock()
+    names = [*PLATFORMS.values(), MAIN["name"]]
+    assert PUBLISH.wait_until_listed(names, "1.2.3", published, time.sleep, time.clock) == []
+    assert time.sleeps == [15, 15]
+    assert "npm does not list 1.2.3 of " + ", ".join(names) + " yet (15 s)" in capsys.readouterr().out
+
+
+def test_the_final_check_gives_up_after_ten_minutes_with_the_missing_names():
+    time = FakeClock()
+    names = [*PLATFORMS.values(), MAIN["name"]]
+    missing = PUBLISH.wait_until_listed(
+        names, "1.2.3", lambda name, version: name != PLATFORMS["darwin-arm64"], time.sleep, time.clock)
+    assert missing == [PLATFORMS["darwin-arm64"]]
+    assert time.now == 600 and time.sleeps == [15] * 40
+
+
+def test_a_tag_fails_when_npm_never_lists_a_published_package(tmp_path):
+    fake, time = FakeTag(), FakeClock()
+
+    def published(name, version):
+        return fake.published(name, version) and name != PLATFORMS["linux-x64-gnu"]
+
+    with pytest.raises(ValueError, match="after 10 minutes npm does not list 1.2.3 of @patronus-protect/ark-core-linux-x64-gnu$"):
+        PUBLISH.publish_tag("v1.2.3", "42", tmp_path, fake.out, fake.run, published, time.sleep, time.clock)
+    assert time.now == 600
+
+
+def test_the_repository_url_is_in_the_form_npm_publishes_without_a_warning():
+    # npm normalizes any other form and warns on every package it publishes.
+    repository = json.loads((ROOT / "ark-core" / "node" / "package.json").read_text())["repository"]
+    assert repository["url"] == "git+https://github.com/patronus-protect/patronus-security.git"
 
 
 def test_publishing_a_tag_needs_an_npm_login(tmp_path):
