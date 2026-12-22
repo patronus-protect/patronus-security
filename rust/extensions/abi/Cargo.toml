@@ -1,6 +1,6 @@
 [package]
 name = "patronus-ark-extension-abi"
-version = "0.1.21"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.91"
 authors = ["Casdo Labs GmbH <team@patronus.studio>"]
