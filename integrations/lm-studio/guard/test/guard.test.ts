@@ -100,6 +100,15 @@ test("ONNX threads and parallel windows are Ark Core's defaults unless set", () 
   }
 });
 
+test("the injection model runs at injectionCuts in front of Wolf, at its own cuts without Wolf", () => {
+  type Modules = { modules: { injection: { l1_model: { cuts?: string } } } };
+  const cuts = (settings: object) => (new Guard({ ...FAST, securityClasses: ["injection"], ...settings })
+    .config("security").cascade as Modules).modules.injection.l1_model.cuts;
+  assert.equal(cuts({ wolf: true }), "fast");
+  assert.equal(cuts({ wolf: true, injectionCuts: "wolf" }), "wolf");
+  assert.equal(cuts({ wolf: false, injectionCuts: "wolf" }), undefined);
+});
+
 test("only the chosen classes block", () => {
   assert.equal(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC).blocked, false);
   assert.deepEqual(new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK).found, ["prompt_extraction"]);

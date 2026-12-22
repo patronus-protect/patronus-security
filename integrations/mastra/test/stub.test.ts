@@ -89,6 +89,8 @@ test('Wolf Edge after the fast L1 cuts and Tiger Guard are on by default', () =>
   assert.deepEqual(config(new PatronusSecurityProcessor()).wolf, { model: 'edge' });
   assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).wolf, undefined);
   assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).cascade.modules.injection.l1_model.cuts, undefined);
+  assert.equal(config(new PatronusSecurityProcessor({ cuts: 'wolf' })).cascade.modules.injection.l1_model.cuts, 'wolf');
+  assert.equal(config(new PatronusSecurityProcessor({ cuts: 'wolf', wolf: false })).cascade.modules.injection.l1_model.cuts, undefined);
   assert.deepEqual(config(new PatronusModerationProcessor(), 'moderation').tiger_guard, {});
   assert.equal(config(new PatronusModerationProcessor({ tigerGuard: false }), 'moderation').tiger_guard, undefined);
   assert.equal(configs.length, 4); // scanners are shared: privacy, security, Cat, moderation

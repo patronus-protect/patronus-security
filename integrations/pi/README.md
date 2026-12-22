@@ -37,10 +37,22 @@ Everything is on. These flags change it:
 | Flag | Effect |
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
+| `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
 | `--patronus-security injection,jailbreak` | What Security blocks (default `injection,jailbreak,prompt_extraction,tool_poisoning`) |
 | `--patronus-moderation toxic_language` | What Moderation blocks (default `toxic_language,harmful_content`) |
+
+With Wolf on, `--patronus-cuts` trades speed for detection:
+
+| `--patronus-cuts` | Public EN F1 | False alarms | p50 / p95 ms, ≤ 256 tokens, 4 vCPU |
+|---|---:|---:|---:|
+| `fast` (default) | 63.7 % | 0.78 % | 2.7 / 7.5 |
+| `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
+
+`fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
+and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+and "Ark L1 (wolf) -> Wolf Edge").
 
 Set `PATRONUS_OFFLINE=1` to never download models; a missing model then makes the check fail, and the
 text is withheld.
@@ -77,7 +89,7 @@ Patronus Moderation removed this answer (toxic_language).
 
 ## How well and how fast it works
 
-- Injection runs as "Ark L1 (fast) -> Wolf Edge": its quality is in
+- Injection runs as "Ark L1 (fast) -> Wolf Edge" by default: its quality is in
   [quality.md](../../evaluations/guardrail-benchmark/reports/quality.md) and its speed in
   [speed.md](../../evaluations/guardrail-benchmark/reports/speed.md) (texts up to 4,096 tokens on 4 vCPU:
   p50 2.7–9 ms, p95 7.5–145 ms per text, by length).

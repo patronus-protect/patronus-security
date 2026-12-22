@@ -8,7 +8,7 @@ import type {
   ProcessToolResultArgs,
   ToolCallInfo,
 } from '@mastra/core/processors';
-import { Guard, type ModerationClass, type PrivacyCategory, type SecurityClass, type Settings } from './shared/guard.ts';
+import { Guard, type InjectionCuts, type ModerationClass, type PrivacyCategory, type SecurityClass, type Settings } from './shared/guard.ts';
 
 type Message = ProcessInputArgs['messages'][number];
 type Abort = ProcessInputArgs<PatronusTripwireMetadata>['abort'];
@@ -79,6 +79,8 @@ export class PatronusPrivacyProcessor extends PatronusProcessor<'patronus-privac
 type SecurityOptions = PatronusOptions<SecurityClass, 'block' | 'warn'> & {
   /** Wolf Defender Edge decides unclear injection cases, behind Ark L1 at its fast cuts. Default `true`. */
   wolf?: boolean;
+  /** How many texts Ark L1 hands to Wolf: `'fast'` (default) the fewest, `'wolf'` most of them. Used only with Wolf. */
+  cuts?: InjectionCuts;
   /** The command of a tool call that runs one: Cat checks it before the tool runs. */
   getShellCommand?: (call: ToolCallInfo) => string | undefined;
 };
@@ -93,6 +95,7 @@ export class PatronusSecurityProcessor extends PatronusProcessor<'patronus-secur
   constructor(options: SecurityOptions = {}) {
     super(options.strategy ?? 'block', {
       security: true, shell: !!options.getShellCommand, wolf: options.wolf ?? true,
+      ...(options.cuts && { injectionCuts: options.cuts }),
       ...(options.categories && { securityClasses: options.categories }),
     }, options.download);
     this.getShellCommand = options.getShellCommand;

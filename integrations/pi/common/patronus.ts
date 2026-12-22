@@ -3,7 +3,7 @@
 // (guard.ts), into each package's src/shared, so every package carries its own copy.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULTS, Guard, type Settings } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, type InjectionCuts, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
@@ -54,6 +54,10 @@ export class Patronus {
       pi.registerFlag(`patronus-no-${flag}`, { type: "boolean", default: false,
         description: flag === "wolf" ? "Do not check likely injections again with Wolf Defender Edge" : "Do not check likely toxic text again with Tiger Guard" });
     }
+    if (flags.includes("wolf")) {
+      pi.registerFlag("patronus-cuts", { type: "string",
+        description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")} (default ${DEFAULTS.injectionCuts})` });
+    }
     pi.on("session_start", (_event, ctx) => {
       this.guard = undefined;
       // Load the models a second after the session started, once Pi is up, not on the first message.
@@ -87,11 +91,21 @@ export class Patronus {
     return speed;
   }
 
+  /** The `--patronus-cuts` value; an unknown one gives a warning and the default. */
+  private cuts(ctx: ExtensionContext): InjectionCuts {
+    const flag = this.pi.getFlag("patronus-cuts");
+    if (flag === undefined || flag === "") return DEFAULTS.injectionCuts;
+    if ((INJECTION_CUTS as readonly unknown[]).includes(flag)) return flag as InjectionCuts;
+    notify(ctx, `Patronus ${this.name}: --patronus-cuts ${String(flag)} is not one of ${INJECTION_CUTS.join(", ")}; ` +
+      `using ${DEFAULTS.injectionCuts}.`, "warning");
+    return DEFAULTS.injectionCuts;
+  }
+
   private settings(ctx: ExtensionContext): Partial<Settings> {
     const flag = this.pi.getFlag(`patronus-${this.check}`);
     const list = typeof flag === "string" && flag ? flag.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
     return { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: ctx.cwd,
-      wolf: this.pi.getFlag("patronus-no-wolf") !== true, tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
+      wolf: this.pi.getFlag("patronus-no-wolf") !== true, injectionCuts: this.cuts(ctx), tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
       // An environment variable, not a flag: Pi refuses a flag that two packages register.
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx) };
   }

@@ -9,6 +9,11 @@ export interface Settings {
   shell: boolean;
   /** Check Wolf Defender Edge a second time on likely injections. */
   wolf: boolean;
+  /**
+   * The cuts of the injection model in front of Wolf Edge, used only with `wolf` and `injection` on:
+   * `fast` hands Wolf the fewest texts, `wolf` most of them (see Ark Core's `L1Cuts`).
+   */
+  injectionCuts: InjectionCuts;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -42,16 +47,18 @@ export interface Settings {
 export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
+export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard", "calibrated"] as const;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
+export type InjectionCuts = (typeof INJECTION_CUTS)[number];
 const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
 /** Cat's decision on a shell command. */
 export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
-  privacy: true, security: true, moderation: true, shell: true, wolf: true, tigerGuard: true,
+  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
   modelDir: "", download: true, cwd: "",
   privacyCategories: [...PRIVACY_CATEGORIES],
   // Exfiltration is off by default, as in Ark Core's presets: its model reports ordinary messages with an address too often.
@@ -175,9 +182,9 @@ export class Guard {
   config(name: Check): Config {
     const { securityClasses: security, moderationClasses: moderation } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
-    // In front of Wolf Edge, the injection model uses its fast cuts and hands Wolf only unclear texts.
+    // In front of Wolf Edge, the injection model uses `injectionCuts`; without Wolf, its own cuts.
     const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
-      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? { cuts: "fast" } : {}) } }]));
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? { cuts: this.settings.injectionCuts } : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":

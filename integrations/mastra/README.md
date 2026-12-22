@@ -83,6 +83,17 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
 - `strategy`: `'block'` aborts with a tripwire whose metadata holds `processorId` and `found`;
   `'warn'` only logs.
 - `wolf` (Security): Wolf Defender Edge decides unclear injection cases. Default `true`.
+- `cuts` (Security, with Wolf): how many texts Ark L1 hands to Wolf Defender Edge. Default `'fast'`:
+
+  | `cuts` | Public EN F1 | False alarms | p50 / p95 ms, ≤ 256 tokens, 4 vCPU |
+  |---|---:|---:|---:|
+  | `fast` (default) | 63.7 % | 0.78 % | 2.7 / 7.5 |
+  | `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
+
+  `fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
+  and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+  and "Ark L1 (wolf) -> Wolf Edge").
+
 - `tigerGuard` (Moderation): Tiger Guard decides unclear cases. Default `true`.
 - `download`: `'missing'` (default) downloads missing models on the first check; `'never'` for offline use.
 - `getShellCommand` (Security): the command of a tool call. A command Cat would ask about counts as blocked.

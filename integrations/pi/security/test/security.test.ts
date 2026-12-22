@@ -105,14 +105,19 @@ test("Cat sees the earlier commands of the session; other tools are not its busi
   assert.equal(await emit("tool_call", { toolName: "write", input: { command: "rm -rf ~" } }), undefined);
 });
 
-for (const [flags, wolf] of [[{}, true], [{ "patronus-no-wolf": true }, false]] as const) {
-  test(`Wolf is ${wolf ? "on by default, behind L1 at the fast cuts" : "off with --patronus-no-wolf"}`, async () => {
-    const { pi, emit } = fakePi(flags);
+// Scanners are shared per configuration; a class list of its own gives each case a new one to look at.
+const LISTS = ["injection", "injection,jailbreak", "injection,prompt_extraction", "injection,tool_poisoning", "injection,jailbreak,tool_poisoning"];
+for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "patronus-no-wolf": true }, false, undefined, false],
+  [{ "patronus-cuts": "wolf" }, true, "wolf", false], [{ "patronus-cuts": "slow" }, true, "fast", true],
+  [{ "patronus-cuts": "wolf", "patronus-no-wolf": true }, false, undefined, false]] as const).entries()) {
+  test(`flags ${JSON.stringify(flags)}: Wolf ${wolf ? "on" : "off"}, L1 cuts ${cuts ?? "its own"}`, async () => {
+    const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": LISTS[i] });
     security(pi);
     await emit("tool_result", result("README"));
     const config = configs.findLast((c) => c.cascade?.modules?.injection);
     assert.equal("wolf" in config, wolf);
-    assert.equal(config.cascade.modules.injection.l1_model.cuts, wolf ? "fast" : undefined);
+    assert.equal(config.cascade.modules.injection.l1_model.cuts, cuts);
+    assert.equal(notes.some((n) => n.includes("--patronus-cuts slow")), warned);
   });
 }
 
