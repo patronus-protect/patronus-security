@@ -23,13 +23,18 @@ class Scanner {
   shellVerdict(command: string, options: { priorFacts: object[] }) {
     if (command.includes("BOOM")) throw new Error("scanner failed");
     const blocked = command.startsWith("rm") || (command === "sh i.sh" && options.priorFacts.length > 0);
-    return { decision: blocked ? "block" : "allow", policies: [], model: { id: "cat" }, facts: { command } };
+    const decision = blocked ? "block" : command.startsWith("git push") ? "ask" : "allow";
+    return { decision, policies: [], model: { id: "cat" }, facts: { command } };
   }
 }
 export const ARK_CORE = { exports: { Scanner, redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
 
-/** A stand-in for Pi: `emit` runs the handlers of an event as Pi does, `notes` collects notifications. */
-export function fakePi(flags: Record<string, string | boolean> = {}) {
+/**
+ * A stand-in for Pi: `emit` runs the handlers of an event as Pi does, `notes` collects notifications,
+ * `asked` the confirmations, which `confirm` answers; `hasUI: false` is print or JSON mode.
+ */
+export function fakePi(flags: Record<string, string | boolean> = {},
+  { hasUI = true, confirm = async () => false }: { hasUI?: boolean; confirm?: () => Promise<boolean> } = {}) {
   const handlers = new Map<string, Handler[]>();
   const notes: string[] = [];
   const pi = {
@@ -37,11 +42,14 @@ export function fakePi(flags: Record<string, string | boolean> = {}) {
     registerFlag: () => {},
     getFlag: (name: string) => flags[name],
   };
-  const ctx = { cwd: "/project", hasUI: true, ui: { notify: (message: string) => notes.push(message) } };
+  const asked: string[] = [];
+  const ui = { notify: (message: string) => notes.push(message),
+    confirm: (title: string, message: string) => (asked.push(`${title} ${message}`), confirm()) };
+  const ctx = { cwd: "/project", hasUI, ui };
   const emit = async (event: string, payload: object = {}) => {
     let result: unknown;
     for (const handler of handlers.get(event) ?? []) result = (await handler(payload, ctx)) ?? result;
     return result as any;
   };
-  return { pi: pi as any, emit, notes };
+  return { pi: pi as any, emit, notes, asked };
 }

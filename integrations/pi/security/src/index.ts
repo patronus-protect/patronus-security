@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Patronus Security for Pi: blocks prompt attacks in user messages and tool results, and dangerous
-// bash commands before they run.
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+// bash commands before they run (or asks the user first, where Cat asks).
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import type { Guard } from "./shared/guard.ts";
 import { NOTE, Patronus, textOf } from "./shared/patronus.ts";
 
 // Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together.
@@ -20,13 +21,26 @@ export default function (pi: ExtensionAPI) {
     return checked.blocked ? withheld(NOTE.tool(checked.found)) : undefined;
   }, withheld));
 
-  pi.on("tool_call", (event, ctx) => {
+  // Cat's `ask` asks the user when Pi has a UI; without one (print and JSON mode) it blocks.
+  const allowed = async (ctx: ExtensionContext, command: string, policies: string[]) => {
+    if (!ctx.hasUI) return false;
+    try {
+      return await ctx.ui.confirm("Patronus Security: run this command?", `${command}\n\nCat asks first (${policies.join(", ")}).`);
+    } catch {
+      return false;
+    }
+  };
+  pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
-    return patronus.run(ctx, (guard) => {
-      const { policies, facts } = guard.command(String(event.input.command), ran);
-      if (policies.length) return { block: true, reason: NOTE.command(policies) };
-      if (facts) ran = [...ran, facts].slice(-PRIOR);
-      return undefined;
-    }, (reason) => ({ block: true, reason }));
+    const command = String(event.input.command);
+    const verdict = patronus.run<ReturnType<Guard["command"]> | string>(ctx, (guard) => guard.command(command, ran), (reason) => reason);
+    if (typeof verdict === "string") return { block: true, reason: verdict };
+    const { decision, policies, facts } = verdict;
+    if (decision === "block") return { block: true, reason: NOTE.command(policies) };
+    if (decision === "ask" && !(await allowed(ctx, command, policies))) {
+      return { block: true, reason: ctx.hasUI ? NOTE.declined(policies) : NOTE.command(policies) };
+    }
+    if (facts) ran = [...ran, facts].slice(-PRIOR);
+    return undefined;
   });
 }

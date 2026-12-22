@@ -40,6 +40,8 @@ export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
 const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
+/** Cat's decision on a shell command. */
+export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
   privacy: true, security: true, moderation: true, shell: true, wolf: true, tigerGuard: true,
@@ -212,19 +214,21 @@ export class Guard {
   }
 
   /**
-   * What blocks a shell command: the policies that fired, else Cat's model alone; none if it may run.
-   * Cat's `ask` counts as a block. `prior` holds the `facts` of the commands that already ran in this
-   * session, oldest first, so a download and its execution in two calls are seen together; `facts`
-   * are this command's, for the next one if it runs.
+   * Cat's decision on a shell command (`allow`, `ask` or `block`) and what made it: the policies that
+   * fired, else Cat's model alone; none if it may run. LM Studio and Mastra count `ask` as a block.
+   * `prior` holds the `facts` of the commands that already ran in this session, oldest first, so a
+   * download and its execution in two calls are seen together; `facts` are this command's, for the
+   * next one if it runs.
    */
-  command(command: string, prior: object[] = []): { policies: string[]; facts?: object } {
-    if (!this.settings.shell) return { policies: [] };
-    const verdict: { decision: string; policies: { id: string }[]; model: { id: string }; facts: object } =
+  command(command: string, prior: object[] = []): { decision: ShellDecision; policies: string[]; facts?: object } {
+    if (!this.settings.shell) return { decision: "allow", policies: [] };
+    const verdict: { decision: ShellDecision; policies: { id: string }[]; model: { id: string }; facts: object } =
       this.scanner("shell").shellVerdict(command, {
         ...(this.settings.cwd ? { cwd: this.settings.cwd } : {}), priorFacts: prior, withFacts: true,
       });
-    if (verdict.decision === "allow") return { policies: [], facts: verdict.facts };
+    const { decision, facts } = verdict;
+    if (decision === "allow") return { decision, policies: [], facts };
     const policies = verdict.policies.map((p) => p.id);
-    return { policies: policies.length ? policies : [verdict.model.id], facts: verdict.facts };
+    return { decision, policies: policies.length ? policies : [verdict.model.id], facts };
   }
 }

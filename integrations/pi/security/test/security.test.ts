@@ -43,6 +43,23 @@ for (const [command, blocked] of [["rm -rf ~", true], ["BOOM", true], ["git stat
   });
 }
 
+// Cat's ask: the user decides with a UI; print and RPC mode have none, so it blocks. Only a command
+// that runs adds its facts for the next one ("sh i.sh" is blocked after any command that ran).
+for (const [hasUI, answer, verdict] of [[true, "yes", undefined], [true, "no", "did not allow"],
+  [true, "throws", "did not allow"], [false, "yes", "blocked this command"]] as const) {
+  test(`Cat asks: ${hasUI ? `the user answers ${answer}` : "no UI"}, so the command ${verdict ? "is blocked" : "runs"}`, async () => {
+    const confirm = async () => { if (answer === "throws") throw new Error("dialog closed"); return answer === "yes"; };
+    const { pi, emit, asked } = fakePi({}, { hasUI, confirm });
+    security(pi);
+    const result = await emit("tool_call", bash("git push origin feature"));
+    assert.equal(result?.block, verdict ? true : undefined);
+    if (verdict) assert.ok(result.reason.includes(verdict), result.reason);
+    assert.equal(asked.length, hasUI ? 1 : 0);
+    if (hasUI) assert.ok(asked[0].includes("git push origin feature"), asked[0]);
+    assert.equal((await emit("tool_call", bash("sh i.sh")))?.block, verdict ? undefined : true);
+  });
+}
+
 test("Cat sees the earlier commands of the session; other tools are not its business", async () => {
   const { emit } = setup();
   assert.equal(await emit("tool_call", bash("sh i.sh")), undefined);
@@ -62,3 +79,4 @@ for (const [flags, wolf] of [[{}, true], [{ "patronus-no-wolf": true }, false]] 
     assert.equal(config.cascade.modules.injection.l1_model.cuts, wolf ? "fast" : undefined);
   });
 }
+

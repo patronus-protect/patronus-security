@@ -40,6 +40,15 @@ test("Cat blocks a dangerous command and allows a safe one", () => {
   assert.deepEqual(guard.command("git status").policies, []);
 });
 
+test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", () => {
+  const guard = new Guard(FAST);
+  assert.equal(guard.command("git status").decision, "allow");
+  assert.deepEqual(guard.command("crontab -l"), { decision: "ask", policies: ["cat-shell-risk-commander"],
+    facts: guard.command("crontab -l").facts });
+  assert.equal(guard.command(DANGEROUS).decision, "block");
+  assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
+});
+
 test("Cat sees a download and its execution together through the facts of the first", () => {
   const guard = new Guard(FAST);
   const download = guard.command(DOWNLOAD);
