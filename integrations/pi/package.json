@@ -1,0 +1,11 @@
+{
+  "name": "patronus-pi",
+  "private": true,
+  "type": "module",
+  "workspaces": ["privacy"],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "typecheck": "npm run bundle --workspaces && tsc --noEmit"
+  },
+  "devDependencies": { "@earendil-works/pi-coding-agent": "^1.11.0", "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+}
