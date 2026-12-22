@@ -2,7 +2,7 @@
   "name": "patronus-pi",
   "private": true,
   "type": "module",
-  "workspaces": ["privacy", "security"],
+  "workspaces": ["privacy", "security", "moderation"],
   "scripts": {
     "test": "npm test --workspaces",
     "typecheck": "npm run bundle --workspaces && tsc --noEmit"
