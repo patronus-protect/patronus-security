@@ -140,43 +140,19 @@ maturin build --manifest-path python/Cargo.toml --release --out dist
 
 npm asks for a one-time password on every publish, so no workflow publishes to npm. After the
 production run of the Release workflow is green, the release owner publishes the five npm packages
-from a terminal, with an npm account of the `patronus-protect` organization and its authenticator
-app. Node 22, Python 3 and the GitHub CLI (`gh`) are needed.
+from a terminal, with an npm account of the `patronus-protect` organization. Python 3, git,
+Node 22 and the GitHub CLI (`gh`, logged in) are needed; no checkout is.
 
-1. Note the id of the production run on the tag (the number in its URL):
-   ```bash
-   gh run list --workflow release.yml --branch vX.Y.Z
-   ```
-2. Check out the tag in a clean directory and install the Node tooling:
-   ```bash
-   git clone --branch vX.Y.Z --depth 1 https://github.com/patronus-protect/patronus-security.git ark-npm
-   cd ark-npm
-   (cd ark-core/node && npm ci)
-   ```
-3. Download the four `core-node-*` artifacts of the run and put the `.node` files into one
-   directory (`gh` puts each artifact into its own subdirectory):
-   ```bash
-   gh run download <run-id> --repo patronus-protect/patronus-security -p 'core-node-*' -D "$PWD/../addons"
-   mv ../addons/core-node-*/*.node ../addons/
-   ls ../addons/*.node   # four files: ark-core.<platform>.node
-   ```
-4. Log in to npm:
-   ```bash
-   npm login
-   ```
-5. Publish. The script assembles the platform packages, publishes them and then
-   `@patronus-protect/ark-core`; npm asks for a one-time password for each package. A version
-   already on npm is skipped, so the step can be repeated after an expired code:
-   ```bash
-   python3 scripts/publish_core_node.py --addons "$PWD/../addons"
-   ```
-6. Check that npm has the new version:
-   ```bash
-   npm view @patronus-protect/ark-core version
-   ```
+```bash
+npm login
+curl -fsSL https://raw.githubusercontent.com/patronus-protect/patronus-security/main/scripts/publish_core_node.py | python3 - --tag vX.Y.Z
+```
 
-`--dry-run` instead assembles and packs everything without uploading; every Release run does this
-in `core-node.yml`.
+The script clones the tag, downloads the `core-node-*` addons of the newest Release run of the tag
+whose Node builds succeeded (`--run ID` picks another), publishes the platform packages and then
+`@patronus-protect/ark-core`, and ends with `OK` once npm lists the version. npm asks for the
+one-time password of each package. A version already on npm is skipped, so after an expired code
+the command is simply run again.
 
 ## Versioning
 
