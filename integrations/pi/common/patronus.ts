@@ -69,6 +69,24 @@ export class Patronus {
     });
   }
 
+  /**
+   * `PATRONUS_THREADS` (ONNX threads per model run) and `PATRONUS_PARALLEL_WINDOWS=1` (a long text's
+   * windows side by side); unset: Ark Core's defaults. An unusable value gives a warning and the default.
+   */
+  private speed(ctx: ExtensionContext): Pick<Settings, "onnxThreads" | "parallelWindows"> {
+    const { PATRONUS_THREADS: threads, PATRONUS_PARALLEL_WINDOWS: windows } = process.env;
+    const speed: Pick<Settings, "onnxThreads" | "parallelWindows"> = {};
+    const warn = (name: string, value: string, wanted: string) =>
+      notify(ctx, `Patronus ${this.name}: ${name}=${value} is not ${wanted}; using Ark Core's default.`, "warning");
+    if (threads) {
+      if (/^[1-9][0-9]*$/.test(threads)) speed.onnxThreads = Number(threads);
+      else warn("PATRONUS_THREADS", threads, "a positive whole number");
+    }
+    if (windows === "1") speed.parallelWindows = true;
+    else if (windows && windows !== "0") warn("PATRONUS_PARALLEL_WINDOWS", windows, "1 or 0");
+    return speed;
+  }
+
   private settings(ctx: ExtensionContext): Partial<Settings> {
     const flag = this.pi.getFlag(`patronus-${this.check}`);
     const list = typeof flag === "string" && flag ? flag.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
@@ -76,7 +94,7 @@ export class Patronus {
     return { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: ctx.cwd,
       wolf, tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
       // An environment variable, not a flag: Pi refuses a flag that two packages register.
-      download: process.env.PATRONUS_OFFLINE !== "1",
+      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx),
       // Ark L1 at the fast cuts in front of Wolf Edge; they need Wolf behind them.
       ...(this.check === "security" && wolf && (list as string[]).includes("injection") ? { scannerConfig: JSON.stringify(
         { security: { cascade: { modules: { injection: { l1_model: { builtin: "instruction_injection", cuts: "fast" } } } } } }) } : {}) };

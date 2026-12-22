@@ -116,3 +116,27 @@ for (const [flags, wolf] of [[{}, true], [{ "patronus-no-wolf": true }, false]] 
   });
 }
 
+
+// Environment variables, not flags: Pi refuses a flag that two packages register.
+for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {}, 0], ["2", "1", { threads: 2, windows: true }, 0],
+  ["0", "yes", {}, 2], ["-3", "0", {}, 1], ["two", undefined, {}, 1]] as const).entries()) {
+  test(`PATRONUS_THREADS=${threads} PATRONUS_PARALLEL_WINDOWS=${windows}: ${JSON.stringify(config)}`, async () => {
+    const env = { PATRONUS_THREADS: process.env.PATRONUS_THREADS, PATRONUS_PARALLEL_WINDOWS: process.env.PATRONUS_PARALLEL_WINDOWS };
+    const set = (name: keyof typeof env, value?: string) => value === undefined ? delete process.env[name] : (process.env[name] = value);
+    set("PATRONUS_THREADS", threads);
+    set("PATRONUS_PARALLEL_WINDOWS", windows);
+    try {
+      // A class of its own gives each case a scanner of its own to look at (the stub takes any class).
+      const { pi, emit, notes } = fakePi({ "patronus-security": `injection,speed${i}` });
+      security(pi);
+      await emit("tool_result", result("README"));
+      const built = configs.findLast((c) => c.cascade?.modules?.injection);
+      assert.deepEqual(built.onnx_runtime, "threads" in config ? { intra_threads: config.threads } : undefined);
+      assert.deepEqual(built.wolf.execution, "windows" in config ? { parallel_windows: true } : undefined);
+      assert.equal(notes.length, warned, notes.join("\n"));
+    } finally {
+      set("PATRONUS_THREADS", env.PATRONUS_THREADS);
+      set("PATRONUS_PARALLEL_WINDOWS", env.PATRONUS_PARALLEL_WINDOWS);
+    }
+  });
+}

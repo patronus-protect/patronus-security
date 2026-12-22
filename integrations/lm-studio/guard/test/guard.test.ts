@@ -84,6 +84,22 @@ test("security leaves exfiltration out by default; the chosen classes reach the 
   assert.deepEqual(new Guard({ ...FAST, privacyCategories: ["dlp"] }).config("privacy").categories, ["dlp"]);
 });
 
+test("ONNX threads and parallel windows are Ark Core's defaults unless set", () => {
+  const unset = new Guard({ ...FAST, wolf: true, tigerGuard: true, securityClasses: ["injection"] });
+  for (const check of ["security", "moderation", "shell"] as const) assert.equal("onnx_runtime" in unset.config(check), false);
+  assert.deepEqual(unset.config("security").wolf, { model: "edge" });
+  assert.deepEqual(unset.config("moderation").tiger_guard, {});
+  const set = new Guard({ ...FAST, wolf: true, tigerGuard: true, securityClasses: ["injection"], onnxThreads: 2, parallelWindows: true });
+  for (const check of ["security", "moderation", "shell"] as const) {
+    assert.deepEqual(set.config(check).onnx_runtime, { intra_threads: 2 });
+  }
+  assert.deepEqual(set.config("security").wolf, { model: "edge", execution: { parallel_windows: true } });
+  assert.deepEqual(set.config("moderation").tiger_guard, { execution: { parallel_windows: true } });
+  for (const onnxThreads of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => new Guard({ ...FAST, onnxThreads }), /onnxThreads must be a positive whole number/);
+  }
+});
+
 test("only the chosen classes block", () => {
   assert.equal(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC).blocked, false);
   assert.deepEqual(new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK).found, ["prompt_extraction"]);
