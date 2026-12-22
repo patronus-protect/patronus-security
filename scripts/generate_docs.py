@@ -168,6 +168,13 @@ def _wolf_default_assets() -> list[Asset]:
     ]
 
 
+def _block_destination(constants: str, path_fn: str) -> str:
+    """The cache directory `path_fn` in `ark-core/src/warmup.rs` lays a block out in."""
+    return re.search(
+        rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*join_relative\(root, "([^"]+)"\)', constants
+    ).group(1)
+
+
 def _core_block_assets(category: str, prefix: str, path_fn: str) -> list[Asset]:
     """A block release (`block.safetensors` and its `config.json`), pinned and laid out by
     `ark-core/src/warmup.rs`."""
@@ -176,9 +183,7 @@ def _core_block_assets(category: str, prefix: str, path_fn: str) -> list[Asset]:
         re.search(rf'pub const {prefix}_{name}: &str = "([^"]+)";', constants).group(1)
         for name in ("REPOSITORY", "REVISION")
     )
-    destination = re.search(
-        rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*root\.join\("([^"]+)"\)', constants
-    ).group(1)
+    destination = _block_destination(constants, path_fn)
     files = [
         re.search(rf'pub const {name}: &str = "([^"]+)";', constants).group(1)
         for name in ("BLOCK_CONFIG_FILE", "BLOCK_FILE")
@@ -1112,9 +1117,7 @@ def block_pin_lines() -> list[str]:
         "| Category | Repository | Revision | Block SHA-256 | Cache path |", "| --- | --- | --- | --- | --- |",
     ]
     for category, prefix, path_fn in (("shell_command", "SHELL", "shell_block_path"), ("tool_call", "TOOL", "tool_block_path")):
-        destination = re.search(
-            rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*root\.join\("([^"]+)"\)', constants
-        ).group(1)
+        destination = _block_destination(constants, path_fn)
         lines.append(f"| `{category}` | `{const(prefix + '_REPOSITORY')}` | `{const(prefix + '_REVISION')}` | "
                      f"`{const(prefix + '_BLOCK_SHA256')}` | `{destination}/{const('BLOCK_FILE')}` |")
     return lines + [""]
