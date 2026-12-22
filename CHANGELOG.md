@@ -9,6 +9,63 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
+This release makes Ark Core's cascade the one way a text is decided, in Ark Core and in Ark, and
+moves Ark to the AGPL. In short:
+
+- **One decision per category.** The cascade always runs: L1 decides what it can, and only what
+  L1 leaves undecided goes on to L2 and L3 (Wolf, Tiger Guard, the NTDB packages). Every report
+  carries one final `decision` per category, and the HTTP API's `allow`/`block` follows it. Ark
+  and the coordinator decide exactly as Ark Core does, also for a text split into chunks.
+- **Wolf as its model card says, and faster.** Wolf reads 2048-token windows at its published
+  threshold, the injection L1 model in front of it hands it only the texts it is unsure about, and
+  Wolf, Adaptive Inference and the HTTP API use every CPU core. The HTTP API image is smaller and
+  runs Wolf in fp16 out of the box; ONNX Runtime is 1.31 everywhere.
+- **More in Ark and over HTTP.** Tiger Guard works in Ark; Cat and Husky verdicts have their own
+  HTTP routes; a request can carry a deadline and limit its L3 categories; API keys of the worker
+  and the coordinator take ceilings; every HTTP error is JSON with a stable `code`.
+- **Licensed extensions.** Ark loads signed extensions that a licence unlocks; `ark-api licence`
+  and `ark-api extensions` install a licence and update or roll back extensions.
+- **Python matches Ark Core.** `SecurityGateway.scan` takes Ark Core's arguments; there is one
+  error hierarchy, typed results, asset preparation for offline start-up, `close()` and a context
+  manager, async helpers and pickling.
+- **One name per thing.** Many config keys, values and methods get one name; the old names keep
+  working with a deprecation warning until 0.3.0 at the earliest (see Deprecated).
+- **Fixes:** the Linux wheels load on glibc 2.28 again, long documents no longer time out in L3,
+  a request can no longer turn on what its API key turns off, and Triton runs the models the
+  workers ask for.
+
+Breaking changes, each with what to do (details under **Breaking**):
+
+- **Licence:** Ark (`patronus-ark`, `ark-api`, `ark-coordinator`, `ark-distributed-protocol`) is
+  AGPL-3.0-only or commercial, instead of GPL-3.0-only. Ark Core stays MIT OR Apache-2.0. If you
+  offer a changed Ark over a network, offer its source or take the commercial licence.
+- **The cascade always runs.** A `cascade: {}` that switched it on can go. To send texts the rules
+  detect on to later layers, raise `cascade.modules.<category>.detect_threshold`.
+- **Wolf's windows and threshold.** To keep the old behaviour set
+  `wolf: {threshold: 0.93, execution: {window_tokens: 256, overlap_tokens: 0}}`. With Wolf behind
+  it, the injection L1 model uses cuts made for Wolf; `cuts: "calibrated"` keeps the old ones.
+- **Triton:** rebuild the model repository (`prepare.sh`, `prepare_wolf.sh`) before you update the
+  workers; the models have new names. Adaptive Inference reads only its new package format.
+- **Removed keys and values are refused at start** with a message that says what to use:
+  `l3_policy.enabled` (use `l3: false`), `l3_policy.degraded_factor` (drop it),
+  `dynamic_pii.execution_gate` (use a conditional gate on `dynamic-pii`),
+  `ntdb_decision_threshold_point` (use `ntdb_operating_point`; `best_f1` keeps the old
+  thresholds), `early_exit: request_wide_positive` (use a `cancel_l3` gate), and the operating
+  points `ark_api_short_injection_utility`, `best_fpr` and `best_fnr` (use `best_promote`,
+  `best_f1`, `best_fpr_in_f1` or `best_fnr_in_f1`).
+- **HTTP API:** `/healthz` reports `licence` as an object; a job's `allow`/`block` follows the
+  cascade decision; a request's `cascade` is laid over the configured one instead of replacing
+  it; `max_level` lowers the deepest layer instead of switching gates; a split text is decided as
+  Ark Core decides the whole text; a job that did not complete but already holds a finding
+  answers `block`, not `review`.
+- **Ark Core:** with `l1: false`, or with the Cat or Husky model turned off, `shell_verdict` and
+  `tool_verdict` raise `GatedOffError` instead of answering.
+- **Rust API:** `Scanner::scan_with_control` takes the request's metadata, `Cascade::decide` and
+  some structs have new arguments and fields, the distributed-scan methods are removed, and Ark
+  Core and Ark need Rust 1.92 and `ort = "=2.0.0-rc.15"`.
+
 ### Added
 - `extensions` in the gateway config (Rust, Python, HTTP API): signed shared libraries that warmup
   fetches from a pinned Hugging Face repository, verifies and loads through one fixed C interface
@@ -27,137 +84,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   stays as it is.
 - `auth.keys[].key_env` in the `ark-api` config: the key comes from an environment variable (for
   example the container's `--env-file`) instead of a `key_hash` in the file.
-  they are pinned in `extensions.lock.json` next to the licence, and back; the config stays as it
-  is.
 - Guide: Run ark-api with a licence (the public image with your own API key in an `--env-file`,
   the licence and config from Patronus, renewal, extension updates, what happens when the licence
   ends).
-
-### Changed
-- **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
-  `days_left`, `state`) instead of the customer's name, next to `extensions` and `warnings`.
-- Ark runs on ONNX Runtime 1.31 (was 1.28) in every build: the Python wheels, the `ark-api` image
-  and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
-  ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself
-  must pin the same version. Ark Core and Ark need Rust 1.92 or newer (was 1.91), as `ort` does.
-- The macOS Intel wheel keeps its older ONNX Runtime (there is no 1.31 build for Intel Macs) and
-  comes without Adaptive Inference, whose engine needs the newer one. Its release build had
-  stopped compiling since 0.1.21.
-- Adaptive Inference runs the new release of its model package (format 7): at each exit a small
-  model reads every token of a chunk, not only their average, and more chunks leave at an early
-  exit. Ark reads only this format now; it refuses an older package with a message that names
-  the release to use. The Triton engine model is rebuilt for it (`layered_triton_export`).
-
-### Deprecated
-- `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
-  configured strategy, so a switch after it left L3 without the models it needs. Set the config's
-  `l3_strategy` instead.
-- `SecurityGateway::set_ntdb_operating_point` (Rust and Python): it duplicates the config's
-  `ntdb_operating_point` and the per-request `ntdb_operating_point` (Python
-  `enqueue(ntdb_operating_point=...)`). Use those instead.
-- Python: `SecurityGateway.scan_categories(categories, text)` takes the categories before the
-  text, as the deprecated Rust `scan_categories` does. Use
-  `SecurityGateway.scan(text, categories=categories)`, which it calls.
-- Rust: Ark's three-argument `SecurityGateway::scan_with_control(text, categories, control)`
-  differs from Ark Core's `Scanner::scan_with_control(text, categories, metadata, control)`. Use
-  `SecurityGateway::scan_with_metadata(text, categories, None, control)`, which takes Core's
-  arguments.
-- `SecurityGateway::set_queue_worker_count` (Rust and Python): it takes effect only before the
-  first queued request. Set the config's `queue_workers` instead.
-- These five keep working, warn (Rust logs once, Python raises a `DeprecationWarning`), and are
-  removed in 0.3.0 at the earliest.
-- `onnx_batch_mode` (config key), `SecurityGateway::set_onnx_batch_mode` /
-  `SecurityGateway::onnx_batch_mode` (Rust and Python) and `ScanExecution::set_onnx_batch_mode` /
-  `ScanExecution::onnx_batch_mode`. No execution ever read the value, though the docs said
-  `tensor_batch` batched L3 texts; `execution_backend` alone decides how L3 runs. They keep
-  working (the value is still reported as an L3 pending layer's `batch_mode`), warn, and are
-  removed in 0.3.0 at the earliest.
-- Rust: `patronus_ark_core::wolf::TritonClient::from_env()`; use `TritonClient::new(&config)`
-  with Wolf's `wolf.triton` (`TritonClient::new(&Default::default())` reads the same variables).
-  It logs a warning once and is removed in 0.3.0 at the earliest.
-- HTTP API and coordinator: an API key's `categories`. Use `allowed_categories`, the name it has
-  in the code; `categories` keeps working and logs a deprecation warning once. A key that sets
-  both is refused at start.
-- Coordinator: the `gateway` section of the config. Use `fleet`, which says what it holds (the
-  cube fleet, not a gateway's settings); `gateway` keeps working and logs a deprecation warning
-  once. A config that sets both is refused at start.
-- HTTP: the text `decision` of a gateway or coordinator job (`GET /v1/scan/{job_id}`). Read
-  `verdict`, which has the same value; `decision` stays until 0.3.0. The `decision` list of a
-  `/v1/scan/sync` job is not deprecated.
-- Rust: `SecurityGateway::scan_categories(categories, text)` takes its arguments in the reverse
-  order of Ark Core's `Scanner::scan_categories(text, categories)`. Use
-  `SecurityGateway::try_scan_categories(text, categories)`, which takes them in Core's order and
-  returns a `Result`. The old method keeps working and logs a deprecation warning once.
-- Python: passing the arguments of `SecurityGateway.enqueue` after `categories`
-  (`execution_gates`, `metadata`, `ntdb_operating_point`, `chunk_overlap_tokens`) by position.
-  Pass them by name. Positional calls keep working and raise a `DeprecationWarning`.
-- Python: Ark Core's `Scanner.tool_verdict(call, prior=...)`. Use `prior_facts=`, the name
-  `shell_verdict` uses; `prior` keeps working and raises a `DeprecationWarning`.
-- Python: the extra step names of `normalize_text` configs (`html`, `decode_html_entities`,
-  `unicode_nfkc`, `unicode_normalization`, `homoglyphs`, `unicode_format_characters`,
-  `zero_width`, `collapse_whitespace`). Use the one name per step (`html_entities`, `nfkc`,
-  `confusables`, `format_characters`, `whitespace`, `trim`); the old names keep working and raise
-  a `DeprecationWarning`.
-- Python: `SecurityGateway.reset_cache(until_ts)`, which guesses seconds or milliseconds from the
-  size. Use `reset_cache(until_unix_ms=...)`; `until_ts` keeps its rule and raises a
-  `DeprecationWarning`.
-- One name per value: the older spellings of `l3_strategy` (`single`, `single_model`,
-  `multitask`, `multi_task`), `onnx_batch_mode` (`lazy`, `lazybatches`, `tensor`, `tensorbatch`)
-  and `execution_backend` (`core_ml`, `direct_ml`, `tensor_rt`). Use `dedicated`/`multi`,
-  `lazy_batches`/`tensor_batch` and `coreml`/`directml`/`tensorrt`; the old spellings keep working
-  and log a deprecation warning once. The Python type of `execution_backend` lists only the
-  canonical names.
-- `dynamic_pii.conditional_labels[].when.results`. Use `when.classes`, the name a gate's result
-  condition uses; `results` keeps working and logs a deprecation warning once. The Python type
-  `DynamicPiiResultCondition` names `classes`.
-- The window options of Wolf and Tiger Guard (`execution`) are named `L3WindowOptions` in Rust
-  and Python; `WolfExecutionOptions` was a misleading name, since Tiger Guard uses the type too.
-  The old name keeps working (a Rust type alias; Python raises a `DeprecationWarning`).
-- Rust: the public field `execution_gate` of `DynamicPiiConfig` and `DynamicPiiRequestConfig`
-  and its type `RemovedExecutionGate` (both hidden from the docs). The key stays refused with its
-  migration; code that builds these structs by hand may set the field to its `Default` until it
-  goes in 0.3.0.
-- Rust: internals that were public are hidden from the docs and become internal in 0.3.0. They
-  keep working until then. In Ark: the modules `ml`, `assets` and `gliner_onnx_engine`; the
-  re-exports `pipeline::{degraded_result, error_layer, has_l3_pending, l3_metadata_layer,
-  l3_pending_layer, timeout_layer, L3_ERROR, L3_TIMEOUT, priority_index}`;
-  `SecurityGateway::distributed_execution`, `scan_distributed_l1` and
-  `should_download_assets_for`; and the setters of `ScanExecution` (`set_wolf`,
-  `set_ntdb_operating_point`, `set_l3_strategy`, `set_defer_l3`, `set_chunk_overlap_tokens`,
-  `set_onnx_batch_mode`), which the gateway fills from its config. In Ark Core: the modules
-  `l3`, `shared_models`, `post_prediction`, `onnx` and `model_assets`, and
-  `WolfRunner::set_threshold` (set `wolf.threshold` instead).
-- How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
-  once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
-- The older injection NTDB package format (runtime contract
-  `raw_text_to_joint_v3_chunk_promoter_union_v1`) and its Union decision, for injection only: a
-  layered-exit package replaces it. It still loads and runs unchanged; Ark logs a notice at
-  start-up. Other categories keep using it.
-- The cache key `cache.entry_ttl_seconds`, the only cache time in seconds. Use `entry_ttl_ms`;
-  the old key keeps working and logs a deprecation warning once. Setting both is refused.
-- The environment variables `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` and `PATRONUS_NTDB_THREAT_DIR`.
-  Use `PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR` and `PATRONUS_NTDB_UNSAFE_ACTION_DIR`, named after the
-  category they serve; the old names still work when the new ones are unset and log a deprecation
-  warning once.
-- `PATRONUS_L3_PRECISION` as the source of Wolf's precision when `wolf.precision` is `auto`. The
-  variable has two meanings: Ark's own L3 models and GLiNER know only `fp16` (config key
-  `l3_precision`), while Wolf takes any precision. Set `wolf.precision` instead. Wolf still takes
-  the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
-
-### Added
 - Python: `SecurityGateway.l3_threads` reads back the configured number of L3 threads, as the
   Rust `SecurityGateway::l3_threads()` does.
-- **More than one L3 thread:** Ark's config key `l3_threads` sets how many threads run L3 jobs
-  (default 1). Wolf documents now scan without
-  holding the model slot, so several documents run at once on Wolf's shared ONNX sessions.
-- **HTTP API:** `gateway.max_inflight_per_worker` takes up to `16` (was `2`). Unset, the gateway
-  sends each worker as many submissions at once as it has L3 threads, which workers now report as
-  `l3_threads` in `GET /internal/status`; a worker that does not report it gets one.
 - **More than one L3 thread:** Ark's config key `l3_threads` (default 1) sets how many threads
   run L3 jobs. Wolf documents now scan without holding the model slot, so with two or more threads
   several documents run at once on Wolf's shared ONNX sessions.
-- **HTTP API:** `gateway.max_inflight_per_worker` takes up to `16` (was `2`), so one worker with
-  several L3 threads gets as many submissions at once.
+- **HTTP API:** `gateway.max_inflight_per_worker` takes up to `16` (was `2`). Unset, the gateway
+  sends each worker as many submissions at once as it has L3 threads, which workers now report as
+  `l3_threads` in `GET /internal/status`; a worker that does not report it gets one.
 - **Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`):** the most
   in-process sessions of the model's graph, a positive integer. Until now only the variable
   `PATRONUS_WOLF_MAX_SESSIONS` set it; it is still read when the key is unset, and the key wins.
@@ -319,10 +256,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and `SecurityGateway::try_scan_input` return `ScanError::Config` for a category the gateway is
   not configured for, as Python raises `ValueError`, instead of panicking like `scan_category`,
   `scan_input` and the deprecated `scan_categories`.
-- Rust: `SecurityGateway::try_scan_categories` and `SecurityGateway::try_scan_input` return
-  `ScanError::Config` for a category the gateway is not configured for, as Python raises
-  `ValueError`, instead of panicking like `scan_categories`, `scan_category` and `scan_input`.
-  Those keep working unchanged.
 - Ark can run Wolf, plain or cut into Adaptive Inference segments, on an ONNX Runtime plugin
   execution provider library on the CPU, such as the Patronus Runtime Engine (licensed
   separately): set `PATRONUS_ORT_EP_LIBRARY` to the library. Off by default; nodes the library
@@ -348,7 +281,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   only the chunks it is unsure of go to L3, which runs them through the deeper exits and the rest
   of Wolf and pools them with L2's answers into one document answer. With L2 on and L3 off, L2
   decides alone with the package's document threshold (not measured yet). Ark picks this up when
-  the injection package is a layered-exit package; with today's package nothing changes. The
+  the injection package is a layered-exit package (Adaptive Inference); with a package of the
+  older format nothing changes. The
   Cargo feature `l3-early-exit` is now on by default.
   The package holds only its own small models and names the Wolf model and layer count it was
   trained on; Ark cuts the Wolf export it loads (fp32, fp16, mixed or int8/int4) at the
@@ -415,9 +349,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   this report from a request's results.
 - **Coordinator:** `POST /v1/scan/sync` scans over the cube fleet and waits, with the same answer
   as a worker's `/v1/scan/sync`; each job is merged over its chunks. Coordinator API keys take
-  `categories`, `default_categories` and `gates` like a worker's keys, and the new required
-  `gateway.categories` lists the categories the cubes serve: a request or key that names another
-  category gets `422`, as on a worker. When chunk results of one category disagree, Ark Core's
+  `allowed_categories` (see Deprecated), `default_categories` and `gates` like a worker's keys,
+  and the new required `fleet.categories` lists the categories the cubes serve: a request or key
+  that names another category gets `422`, as on a worker. When chunk results of one category disagree, Ark Core's
   document decision picks the merged result (see Breaking).
   The gateway's compact category results keep the classifier `decision` envelope, so each
   coordinator sync result carries it as a worker's does, from the winning chunk with its evidence
@@ -433,8 +367,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   hand, `wolf` and `wolf_hard` need Wolf to run (`wolf` configured, `max_level` `l3` and `l3`
   not off); otherwise the configuration is refused. When a conditional gate keeps Wolf from a
   text, the L1 model's own detect cut decides it. The Python
-  preset takes it as `security_config(..., l1_cuts="hard")`. Measurement:
-  `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`.
+  preset takes it as `security_config(..., l1_cuts="hard")`.
 - **Ark Core: one cascade run for every host.** The cascade decision comes in steps a host can
   drive: `Cascade::start` says whether a category is decided or which layer runs next (L2 or L3,
   with the escalation it reads), and `Cascade::after_l2` and `Cascade::after_l3` take that layer's
@@ -462,142 +395,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. Ark runs these gates
   too (see Breaking).
 
-### Fixed
-- **Cube bootstrap:** a self-chosen API or worker key that is not 32 random bytes written as 64
-  lowercase hex characters is refused with a message that says so (`openssl rand -hex 32`); the
-  bootstrap printed only a generic "invalid private runtime configuration" line before.
-- **Docs:** `warmup()` loads the configured L3 sessions (dedicated models or Lion Warden, GLiNER,
-  Tiger Guard); only Wolf behind a layered-exit NTDB package loads on its first L3 job. The docs
-  said all L3 sessions load on first use. `run_local_benchmark` runs other gate sets on separate
-  gateways and leaves the caller's gates alone (its docstring said it replaced and reset them).
-  The request-wide `l3_policy.early_exit` is each pipeline's default, not a master switch; a
-  pipeline's own `early_exit` wins. Ark Core accepts `l3_policy` and ignores it. The coordinator
-  keys `fleet.redis_prefix` and `fleet.chunks_per_batch` are documented, and that the coordinator
-  reads its Redis URL only from `fleet.redis_url_file`.
-- **The decision cache no longer keys on `onnx_batch_mode`:** the value changes no execution,
-  so two gateways that differ only in it now share cache entries.
-- **Rust: a request queued with `SecurityGateway::enqueue` under a `ScanControl` deadline
-  finishes when the deadline passes:** it was dropped without a `finished` event, so a consumer
-  waited for it forever, and a deadline passing while it waited for L3 did not stop it. It now
-  ends with a `timeout` failure of stage `queue`, keeping the results already sent.
-- **Conditional gates: a gate that can never hold is refused:** a gate whose `all` asks one
-  metadata path to exist (`exists: true`) and not to exist (`exists: false`) loaded, though it
-  never matches. Such a config is now refused at start with a message naming the path. The
-  HTTP API's worker deploy template no longer uses one to keep unsafe_action from L3: its
-  `l3_categories` (`injection`, `dynamic-pii`) already does, so the worker plans the same L3
-  work as before.
-- **HTTP API and coordinator: a request cannot turn on what its API key's gates turn off:** a
-  request's `gates` replaced the key's as a whole, so a client could switch on a level
-  (`l3: true`), rule or model its key switches off. What a key's own `gates` turn off (`l1`, `l2`
-  or `l3: false`, `rules` and `models` entries set to `false`) now stays off; a request can
-  still turn more off, and the pipeline's gates stay defaults.
-- **Ark: L1-only requests decide as in Ark Core:** once Wolf was loaded, Ark ran the injection L1
-  model at its cuts in front of Wolf for every request, also for one Wolf does not answer
-  (`max_level` L1 or L2, `l3: false`, or an API key's ceiling without `injection`'s L3); long texts
-  then scored differently than in Ark Core. Ark now takes those cuts only for requests Wolf
-  answers, as Ark Core does, and the model's own cuts otherwise.
-- **`PATRONUS_PHASE_METRICS` reads the same in Python:** the Python binding's scan timing
-  (`L1_BINDING_PROFILE`) now turns on for any value, as Core's phase metrics do; it needed `1`.
-- **Configuration reference:** a table of the four window and overlap settings and the unit each
-  counts in (model tokens, 4-byte estimated tokens, tokens up to 64, words); the default
-  `categories`, the 1–768 range of `dynamic_pii.chunk_size_words`, what `l3_policy.ttl_ms: 0` and
-  `max_wait_ms: 0` do, the cache's memory defaults, and the variables only the tests read.
-- **Python config types match what Rust accepts:** the `GatewayConfig` docstring of
-  `patronus_ark` no longer claims that Ark refuses Core's `tiger_guard` key (Ark accepts and
-  validates it) and lists it with the other Core keys. `GatewayConfig` now types
-  `l3_categories`, and Ark Core's `L1ModelConfig` types `languages` with the new exported
-  `LanguageCuts` (`detect_threshold`, `clear_threshold`), as `docs/reference/configuration.md`
-  documents them.
-- **Silent fallbacks now speak up:** an invalid `PATRONUS_L3_TTL_SECS` (neither whole seconds nor
-  `-1`) is a config error when the L3 models load, instead of silently using 300 seconds. A
-  `PATRONUS_L3_PRECISION` value other than `fp16` or `auto` changes only Wolf; Ark now logs a
-  warning once that the other L3 models and GLiNER keep their quantized graphs. Ark Core:
-  `l3_policy.enabled: null` is refused with the migration hint like any other value of the
-  removed key, instead of being accepted silently.
-- **HTTP failures and coordinator sync answers match the documented shape:** `ark-api` now spells
-  a failure's `stage` and `kind` in snake case (`worker`, `not_ready`), as
-  `docs/reference/result-schema.md` and the Python binding do; they used to go out as Rust variant
-  names (`Worker`, `NotReady`). The coordinator's `/v1/scan/sync` jobs now always carry
-  `decision`, as an empty list when no category has an answer, instead of leaving the field out.
-- **Gates match every spelling of a category name:** a conditional gate's `pipeline`, a `result`
-  predicate's `pipeline`, `l3_policy.priority` and the keys of `l3_policy.ttl_ms`,
-  `estimated_cost_ms` and `pipelines` are rewritten to the canonical category name when the gates
-  are read. A gate on `dynamic_pii` (instead of `dynamic-pii`) or `shell-command` used to never
-  match, without an error. Model names stay as written; two keys that name the same category are
-  refused.
-- **Typos in the HTTP API config no longer lift a key's limits:** `ark-api` and
-  `ark-api-entrypoint` refuse unknown keys under `server`, `auth` and `auth.keys[]` at start
-  instead of dropping them. A misspelt `max_levl:` or `l3_categorie:` used to leave the API key
-  without its ceiling, and a `categories` limit copied into the gateway config was ignored. The
-  gateway still accepts `name` on its keys as a label. The coordinator was already strict.
-- **Long documents no longer time out in L3:** the default L3 time budget for `injection` (Wolf)
-  and the unified model is now 180 s instead of 15 s. Wolf needs well over 15 s for a 100 KiB
-  document on a CPU, so such documents never finished and fell back to L1 (`degraded_timeout`).
-  A configured `l3_policy.ttl_ms` still wins.
-- **HTTP API example config:** `ark-api/config.example.yaml` no longer lists `tool_call`. The image
-  from `ark-api/Dockerfile` ships no Husky model, so the example did not start with it.
-- Wolf now runs in parallel when several threads of one process scan, each with its own
-  `Scanner` (or Rust runner). Before, every scanner of a process that loaded the same Wolf model
-  waited for one shared model session, so a thread pool used a single CPU core for Wolf. Now a
-  scan that finds the model busy gets a session of its own, up to one per CPU core divided by
-  `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Further sessions load
-  only when scans overlap and share the weights ONNX Runtime prepacks; each still adds most of
-  the model's memory (about 0.65 GiB for Wolf Edge fp16), and `PATRONUS_WOLF_MAX_SESSIONS` caps
-  their number. On a 16-vCPU c7i.4xlarge, 16 threads with Wolf Edge fp16 scanned about 7.7 times
-  as many long texts per second as before (8 threads: 6.8 times). Ark's gateway runs one Wolf job
-  at a time per process and is unchanged.
-- Ark refuses a layered-exit NTDB package that was made for a Wolf model of another size, when
-  it starts. Before, such a package loaded and then failed on every request or scored with
-  heads that did not fit the model. Ark compares the model's number of layers and its hidden
-  width with the package's (not the model's name), in process and with Triton, and the error
-  names both.
-- An injection family key such as `native:instruction_override: false` now switches that family
-  off completely. Before, it stopped only the family's own detector: the structural detector and
-  the rule-catalog rules of the same family still reported it, so a scan could still return
-  `instruction_override`. Now no detector reports the family, in `injection` or in any other
-  attack category; the other families keep running.
-- Ark refuses a `dynamic-pii` `chunk_size_words` larger than the GLiNER bundle's `max_len`, at
-  load and at scan time. Before, GLiNER read only the first `max_len` words of such a chunk and
-  silently skipped the rest, so names or other PII there could be missed.
-- **Lion on Triton:** a worker with `PATRONUS_UNIFIED_TRITON_URL` asked Triton for the Lion model
-  of the bundle revision Ark pins, but the Triton deployment (`prepare.sh`, `config.pbtxt`,
-  `verify.py`, the fleet canary) still built and checked the model of the previous revision, so
-  the worker never found its model. The deployment now serves the pinned revision; its files are
-  byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`
-  (see "Triton deployment" under Breaking).
-- **Wolf on Triton under load:** Wolf's Triton model rejected a request after 250 ms in its queue
-  ("Request timeout expired"), but a full batch of 2048-token windows takes about 1.5 s on an
-  NVIDIA L4, so when two workers sent full batches at once, one scan failed. Every Triton model
-  of the deployment that queues requests (Wolf, the layered engine and Lion; Lion had 250 ms
-  too) now holds a request for up to 30 s, the longest any of Ark's Triton timeouts
-  allows, so only the client's own timeout ends a wait. The new `wolf-config.pbtxt` and
-  `config.pbtxt` come with the rebuilt models (see "Triton deployment" under Breaking).
-- **Ark Core: copying an ONNX graph within its directory** (`onnx::copy_graph`) truncated its
-  external data file to nothing. The data file stays as it is now, and copying a graph onto
-  itself is refused.
-- **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
-  layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
-  as a model that is not ready or a request that waited too long in Triton's queue. Before, it
-  said only "status code 503".
-- **L3 timeouts and cost estimates:** `l3_policy.ttl_ms` and `l3_policy.estimated_cost_ms` now
-  resolve every L3 job in one order: a value set for the model, then a value set for the category,
-  then the built-in default, then the global default. Before, a built-in model default won over a
-  configured category value, so `ttl_ms.injection` never reached Wolf. `l3_policy.pipelines`
-  overrides follow the same order: an entry for the model name now wins over one for the category.
-- **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
-  newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
-  and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
-  The release now installs and runs the wheels on glibc 2.28 and 2.35 before publishing.
-- **HTTP API image:** the image downloads the models of its own release when it is built. Before,
-  it reused the model files of the 0.1.18 image, which lack the 0.1.21 shell command model file
-  (`shell_command`) and still held the removed tool call classifiers.
-- **HTTP API and coordinator keys:** `auth.keys[].key_hash` takes the same format in the worker,
-  gateway (`ark-api-entrypoint`) and coordinator configs: the 64-character SHA-256 hex digest of
-  the key, bare or with a `sha256:` prefix, in either case. Before, the gateway only matched a bare
-  lowercase digest and the coordinator refused the prefix. The gateway now refuses an invalid hash
-  at start instead of never matching it.
-
 ### Changed
+- Ark runs on ONNX Runtime 1.31 (was 1.28) in every build: the Python wheels, the `ark-api` image
+  and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
+  ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself
+  must pin the same version. Ark Core and Ark need Rust 1.92 or newer (was 1.91), as `ort` does.
+- The macOS Intel wheel keeps its older ONNX Runtime (there is no 1.31 build for Intel Macs) and
+  comes without Adaptive Inference, whose engine needs the newer one. Its release build had
+  stopped compiling since 0.1.21.
+- Adaptive Inference runs the new release of its model package (format 7): at each exit a small
+  model reads every token of a chunk, not only their average, and more chunks leave at an early
+  exit. Ark reads only this format now; it refuses an older package with a message that names
+  the release to use. The Triton engine model is rebuilt for it (`layered_triton_export`).
 - **HTTP API: L1/L2 on every core and two ONNX threads per session:** a worker now runs one L1/L2
   queue worker per CPU core it may use (at most 16; was one) and, unless
   `onnx_runtime.intra_threads` is set, two ONNX Runtime threads per model session (was one), so
@@ -615,17 +424,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   documents at once, the slowest of them take longer. Set `l3_threads` and
   `gateway.max_inflight_per_worker` to keep the old behaviour; the HTTP API guide's section "Use
   all cores of one machine" shows each step.
-- **Faster long documents on the CPU:** a local Wolf scan runs its window batches on several ONNX
-  sessions at once (up to one per core with `intra_threads: 1`), so one document uses all the cores
-  instead of one. Results are the same; Triton and accelerators are unchanged.
 - Rust: `WolfRunner::scan`, `scan_with_control`, `scan_with_progress` and
   `scan_with_progress_and_control` take `&self`, so threads share one runner (for example through
   an `Arc`) and scan at the same time. Callers that held a `mut` binding only for these can drop it.
 - **Faster long documents on the CPU, opt-in:** with `wolf.execution.parallel_windows: true` a
   local Wolf scan runs its window batches on several ONNX sessions at once (up to one per core with
   `intra_threads: 1`), so one document uses all the cores instead of one. Results are the same.
-  Off by default: one document keeps one session and its memory. Triton and accelerators are
-  unchanged.
+  Off by default in the library: one document keeps one session and its memory; the HTTP API
+  worker turns it on (see above). Triton and accelerators are unchanged.
 - Wolf, GLiNER and Lion Warden read their Triton server through one check
   (`patronus_ark_core::wolf::TritonConfig`): an empty `PATRONUS_UNIFIED_TRITON_URL` now runs Lion
   Warden in process like the other two instead of failing, and the errors name the key or
@@ -707,6 +513,102 @@ result shapes may be breaking for downstream users, and is called out explicitly
   already do; before it evicted them after 300 idle seconds. Set a number of seconds on hosts
   short of memory.
 
+### Deprecated
+
+A deprecated name keeps working and warns (Rust logs a warning once per process, Python raises a
+`DeprecationWarning`). It is removed in 0.3.0 at the earliest.
+
+- `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
+  configured strategy, so a switch after it left L3 without the models it needs. Set the config's
+  `l3_strategy` instead.
+- `SecurityGateway::set_ntdb_operating_point` (Rust and Python): it duplicates the config's
+  `ntdb_operating_point` and the per-request `ntdb_operating_point` (Python
+  `enqueue(ntdb_operating_point=...)`). Use those instead.
+- Python: `SecurityGateway.scan_categories(categories, text)` takes the categories before the
+  text, as the deprecated Rust `scan_categories` does. Use
+  `SecurityGateway.scan(text, categories=categories)`, which it calls.
+- Rust: Ark's three-argument `SecurityGateway::scan_with_control(text, categories, control)`
+  differs from Ark Core's `Scanner::scan_with_control(text, categories, metadata, control)`. Use
+  `SecurityGateway::scan_with_metadata(text, categories, None, control)`, which takes Core's
+  arguments.
+- `SecurityGateway::set_queue_worker_count` (Rust and Python): it takes effect only before the
+  first queued request. Set the config's `queue_workers` instead.
+- `onnx_batch_mode` (config key), `SecurityGateway::set_onnx_batch_mode` /
+  `SecurityGateway::onnx_batch_mode` (Rust and Python) and `ScanExecution::set_onnx_batch_mode` /
+  `ScanExecution::onnx_batch_mode`. No execution ever read the value, though the docs said
+  `tensor_batch` batched L3 texts; `execution_backend` alone decides how L3 runs. They keep
+  working (the value is still reported as an L3 pending layer's `batch_mode`), warn, and are
+  removed in 0.3.0 at the earliest.
+- Rust: `patronus_ark_core::wolf::TritonClient::from_env()`; use `TritonClient::new(&config)`
+  with Wolf's `wolf.triton` (`TritonClient::new(&Default::default())` reads the same variables).
+  It logs a warning once and is removed in 0.3.0 at the earliest.
+- HTTP API and coordinator: an API key's `categories`. Use `allowed_categories`, the name it has
+  in the code; `categories` keeps working and logs a deprecation warning once. A key that sets
+  both is refused at start.
+- Coordinator: the `gateway` section of the config. Use `fleet`, which says what it holds (the
+  cube fleet, not a gateway's settings); `gateway` keeps working and logs a deprecation warning
+  once. A config that sets both is refused at start.
+- HTTP: the text `decision` of a gateway or coordinator job (`GET /v1/scan/{job_id}`). Read
+  `verdict`, which has the same value; `decision` stays until 0.3.0. The `decision` list of a
+  `/v1/scan/sync` job is not deprecated.
+- Rust: `SecurityGateway::scan_categories(categories, text)` takes its arguments in the reverse
+  order of Ark Core's `Scanner::scan_categories(text, categories)`. Use
+  `SecurityGateway::try_scan_categories(text, categories)`, which takes them in Core's order and
+  returns a `Result`. The old method keeps working and logs a deprecation warning once.
+- Python: passing the arguments of `SecurityGateway.enqueue` after `categories`
+  (`execution_gates`, `metadata`, `ntdb_operating_point`, `chunk_overlap_tokens`) by position.
+  Pass them by name. Positional calls keep working and raise a `DeprecationWarning`.
+- Python: Ark Core's `Scanner.tool_verdict(call, prior=...)`. Use `prior_facts=`, the name
+  `shell_verdict` uses; `prior` keeps working and raises a `DeprecationWarning`.
+- Python: the extra step names of `normalize_text` configs (`html`, `decode_html_entities`,
+  `unicode_nfkc`, `unicode_normalization`, `homoglyphs`, `unicode_format_characters`,
+  `zero_width`, `collapse_whitespace`). Use the one name per step (`html_entities`, `nfkc`,
+  `confusables`, `format_characters`, `whitespace`, `trim`); the old names keep working and raise
+  a `DeprecationWarning`.
+- Python: `SecurityGateway.reset_cache(until_ts)`, which guesses seconds or milliseconds from the
+  size. Use `reset_cache(until_unix_ms=...)`; `until_ts` keeps its rule and raises a
+  `DeprecationWarning`.
+- One name per value: the older spellings of `l3_strategy` (`single`, `single_model`,
+  `multitask`, `multi_task`), `onnx_batch_mode` (`lazy`, `lazybatches`, `tensor`, `tensorbatch`)
+  and `execution_backend` (`core_ml`, `direct_ml`, `tensor_rt`). Use `dedicated`/`multi`,
+  `lazy_batches`/`tensor_batch` and `coreml`/`directml`/`tensorrt`; the old spellings keep working
+  and log a deprecation warning once. The Python type of `execution_backend` lists only the
+  canonical names.
+- `dynamic_pii.conditional_labels[].when.results`. Use `when.classes`, the name a gate's result
+  condition uses; `results` keeps working and logs a deprecation warning once. The Python type
+  `DynamicPiiResultCondition` names `classes`.
+- The window options of Wolf and Tiger Guard (`execution`) are named `L3WindowOptions` in Rust
+  and Python; `WolfExecutionOptions` was a misleading name, since Tiger Guard uses the type too.
+  The old name keeps working (a Rust type alias; Python raises a `DeprecationWarning`).
+- Rust: the public field `execution_gate` of `DynamicPiiConfig` and `DynamicPiiRequestConfig`
+  and its type `RemovedExecutionGate` (both hidden from the docs). The key stays refused with its
+  migration; code that builds these structs by hand may set the field to its `Default` until it
+  goes in 0.3.0.
+- Rust: internals that were public are hidden from the docs and become internal in 0.3.0. They
+  keep working until then. In Ark: the modules `ml`, `assets` and `gliner_onnx_engine`; the
+  re-exports `pipeline::{degraded_result, error_layer, has_l3_pending, l3_metadata_layer,
+  l3_pending_layer, timeout_layer, L3_ERROR, L3_TIMEOUT, priority_index}`;
+  `SecurityGateway::distributed_execution`, `scan_distributed_l1` and
+  `should_download_assets_for`; and the setters of `ScanExecution` (`set_wolf`,
+  `set_ntdb_operating_point`, `set_l3_strategy`, `set_defer_l3`, `set_chunk_overlap_tokens`,
+  `set_onnx_batch_mode`), which the gateway fills from its config. In Ark Core: the modules
+  `l3`, `shared_models`, `post_prediction`, `onnx` and `model_assets`, and
+  `WolfRunner::set_threshold` (set `wolf.threshold` instead).
+- The older injection NTDB package format (runtime contract
+  `raw_text_to_joint_v3_chunk_promoter_union_v1`) and its Union decision, for injection only: a
+  layered-exit package replaces it. It still loads and runs unchanged; Ark logs a notice at
+  start-up. Other categories keep using it.
+- The cache key `cache.entry_ttl_seconds`, the only cache time in seconds. Use `entry_ttl_ms`;
+  the old key keeps working and logs a deprecation warning once. Setting both is refused.
+- The environment variables `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` and `PATRONUS_NTDB_THREAT_DIR`.
+  Use `PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR` and `PATRONUS_NTDB_UNSAFE_ACTION_DIR`, named after the
+  category they serve; the old names still work when the new ones are unset and log a deprecation
+  warning once.
+- `PATRONUS_L3_PRECISION` as the source of Wolf's precision when `wolf.precision` is `auto`. The
+  variable has two meanings: Ark's own L3 models and GLiNER know only `fp16` (config key
+  `l3_precision`), while Wolf takes any precision. Set `wolf.precision` instead. Wolf still takes
+  the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
+
 ### Removed
 - Ark Core: `normalization::canonical_security_text_v1`. Call
   `normalize_text(text, &TextNormalizationConfig::default())`, which it only forwarded to.
@@ -730,6 +632,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Breaking
 
+- **HTTP API: `/healthz` reports `licence` as an object** (`customer`, `expires`, `days_left`,
+  `state`) instead of the customer's name, next to `extensions` and `warnings`. Migration: read
+  the name from `licence.customer`.
 - **Ark Core API.** `Scanner::scan_with_control` takes the request's metadata
   (`Option<&serde_json::Value>`) before the control; pass `None` for none. `Cascade::decide` takes
   the request's metadata and its gate results so far (`&mut Vec<GateResult>`, which it extends)
@@ -946,8 +851,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   switches the `l2`/`l3` gates: it lowers the deepest layer that may run, and the lowest of the
   pipeline's, the key's (new `auth.keys[].max_level`) and the request's holds. A key's new
   `l3_categories` lowers the pipeline's `l3_categories` ceiling for its requests (the API
-  refuses to start with a key category outside the pipeline's or a duplicate). No request gate lifts either; these are Ark API key
-  settings, the coordinator's keys do not take them. Rust: `ScanRequestOptions` has the new
+  refuses to start with a key category outside the pipeline's or a duplicate). No request gate lifts either; coordinator
+  keys take both too (see Added). Rust: `ScanRequestOptions` has the new
   fields `max_level` (the request's) and `ceiling` (`ScanCeiling`, a key's `max_level` and
   `L3Categories`); struct literals without `..Default::default()` must set them. Migration: none for configs; a request that relied on
   `max_level` turning only the gates off sees the same layers run.
@@ -972,6 +877,141 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (or with the request) with a message that names the `l3` switch. Migration: replace
   `l3_policy: {enabled: false}` with `l3: false`, and drop `enabled: true`. Rust:
   `L3SchedulerPolicy` no longer has the `enabled` field.
+
+### Fixed
+- **Cube bootstrap:** a self-chosen API or worker key that is not 32 random bytes written as 64
+  lowercase hex characters is refused with a message that says so (`openssl rand -hex 32`); the
+  bootstrap printed only a generic "invalid private runtime configuration" line before.
+- **Docs:** `warmup()` loads the configured L3 sessions (dedicated models or Lion Warden, GLiNER,
+  Tiger Guard); only Wolf behind a layered-exit NTDB package loads on its first L3 job. The docs
+  said all L3 sessions load on first use. `run_local_benchmark` runs other gate sets on separate
+  gateways and leaves the caller's gates alone (its docstring said it replaced and reset them).
+  The request-wide `l3_policy.early_exit` is each pipeline's default, not a master switch; a
+  pipeline's own `early_exit` wins. Ark Core accepts `l3_policy` and ignores it. The coordinator
+  keys `fleet.redis_prefix` and `fleet.chunks_per_batch` are documented, and that the coordinator
+  reads its Redis URL only from `fleet.redis_url_file`.
+- **The decision cache no longer keys on `onnx_batch_mode`:** the value changes no execution,
+  so two gateways that differ only in it now share cache entries.
+- **Rust: a request queued with `SecurityGateway::enqueue` under a `ScanControl` deadline
+  finishes when the deadline passes:** it was dropped without a `finished` event, so a consumer
+  waited for it forever, and a deadline passing while it waited for L3 did not stop it. It now
+  ends with a `timeout` failure of stage `queue`, keeping the results already sent.
+- **Conditional gates: a gate that can never hold is refused:** a gate whose `all` asks one
+  metadata path to exist (`exists: true`) and not to exist (`exists: false`) loaded, though it
+  never matches. Such a config is now refused at start with a message naming the path. The
+  HTTP API's worker deploy template no longer uses one to keep unsafe_action from L3: its
+  `l3_categories` (`injection`, `dynamic-pii`) already does, so the worker plans the same L3
+  work as before.
+- **HTTP API and coordinator: a request cannot turn on what its API key's gates turn off:** a
+  request's `gates` replaced the key's as a whole, so a client could switch on a level
+  (`l3: true`), rule or model its key switches off. What a key's own `gates` turn off (`l1`, `l2`
+  or `l3: false`, `rules` and `models` entries set to `false`) now stays off; a request can
+  still turn more off, and the pipeline's gates stay defaults.
+- **Ark: L1-only requests decide as in Ark Core:** once Wolf was loaded, Ark ran the injection L1
+  model at its cuts in front of Wolf for every request, also for one Wolf does not answer
+  (`max_level` L1 or L2, `l3: false`, or an API key's ceiling without `injection`'s L3); long texts
+  then scored differently than in Ark Core. Ark now takes those cuts only for requests Wolf
+  answers, as Ark Core does, and the model's own cuts otherwise.
+- **`PATRONUS_PHASE_METRICS` reads the same in Python:** the Python binding's scan timing
+  (`L1_BINDING_PROFILE`) now turns on for any value, as Core's phase metrics do; it needed `1`.
+- **Configuration reference:** a table of the four window and overlap settings and the unit each
+  counts in (model tokens, 4-byte estimated tokens, tokens up to 64, words); the default
+  `categories`, the 1–768 range of `dynamic_pii.chunk_size_words`, what `l3_policy.ttl_ms: 0` and
+  `max_wait_ms: 0` do, the cache's memory defaults, and the variables only the tests read.
+- **Python config types match what Rust accepts:** the `GatewayConfig` docstring of
+  `patronus_ark` no longer claims that Ark refuses Core's `tiger_guard` key (Ark accepts and
+  validates it) and lists it with the other Core keys. `GatewayConfig` now types
+  `l3_categories`, and Ark Core's `L1ModelConfig` types `languages` with the new exported
+  `LanguageCuts` (`detect_threshold`, `clear_threshold`), as `docs/reference/configuration.md`
+  documents them.
+- **Silent fallbacks now speak up:** an invalid `PATRONUS_L3_TTL_SECS` (neither whole seconds nor
+  `-1`) is a config error when the L3 models load, instead of silently using 300 seconds. A
+  `PATRONUS_L3_PRECISION` value other than `fp16` or `auto` changes only Wolf; Ark now logs a
+  warning once that the other L3 models and GLiNER keep their quantized graphs. Ark Core:
+  `l3_policy.enabled: null` is refused with the migration hint like any other value of the
+  removed key, instead of being accepted silently.
+- **HTTP failures and coordinator sync answers match the documented shape:** `ark-api` now spells
+  a failure's `stage` and `kind` in snake case (`worker`, `not_ready`), as
+  `docs/reference/result-schema.md` and the Python binding do; they used to go out as Rust variant
+  names (`Worker`, `NotReady`). The coordinator's `/v1/scan/sync` jobs now always carry
+  `decision`, as an empty list when no category has an answer, instead of leaving the field out.
+- **Gates match every spelling of a category name:** a conditional gate's `pipeline`, a `result`
+  predicate's `pipeline`, `l3_policy.priority` and the keys of `l3_policy.ttl_ms`,
+  `estimated_cost_ms` and `pipelines` are rewritten to the canonical category name when the gates
+  are read. A gate on `dynamic_pii` (instead of `dynamic-pii`) or `shell-command` used to never
+  match, without an error. Model names stay as written; two keys that name the same category are
+  refused.
+- **Typos in the HTTP API config no longer lift a key's limits:** `ark-api` and
+  `ark-api-entrypoint` refuse unknown keys under `server`, `auth` and `auth.keys[]` at start
+  instead of dropping them. A misspelt `max_levl:` or `l3_categorie:` used to leave the API key
+  without its ceiling, and a `categories` limit copied into the gateway config was ignored. The
+  gateway still accepts `name` on its keys as a label. The coordinator was already strict.
+- **Long documents no longer time out in L3:** the default L3 time budget for `injection` (Wolf)
+  and the unified model is now 180 s instead of 15 s. Wolf needs well over 15 s for a 100 KiB
+  document on a CPU, so such documents never finished and fell back to L1 (`degraded_timeout`).
+  A configured `l3_policy.ttl_ms` still wins.
+- **HTTP API example config:** `ark-api/config.example.yaml` no longer lists `tool_call`. The image
+  from `ark-api/Dockerfile` ships no Husky model, so the example did not start with it.
+- Wolf now runs in parallel when several threads of one process scan, each with its own
+  `Scanner` (or Rust runner). Before, every scanner of a process that loaded the same Wolf model
+  waited for one shared model session, so a thread pool used a single CPU core for Wolf. Now a
+  scan that finds the model busy gets a session of its own, up to one per CPU core divided by
+  `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Further sessions load
+  only when scans overlap and share the weights ONNX Runtime prepacks; each still adds most of
+  the model's memory (about 0.65 GiB for Wolf Edge fp16), and `PATRONUS_WOLF_MAX_SESSIONS` caps
+  their number. On a 16-vCPU c7i.4xlarge, 16 threads with Wolf Edge fp16 scanned about 7.7 times
+  as many long texts per second as before (8 threads: 6.8 times). Ark's gateway runs one Wolf job
+  at a time per process and is unchanged.
+- Ark refuses a layered-exit NTDB package that was made for a Wolf model of another size, when
+  it starts. Before, such a package loaded and then failed on every request or scored with
+  heads that did not fit the model. Ark compares the model's number of layers and its hidden
+  width with the package's (not the model's name), in process and with Triton, and the error
+  names both.
+- An injection family key such as `native:instruction_override: false` now switches that family
+  off completely. Before, it stopped only the family's own detector: the structural detector and
+  the rule-catalog rules of the same family still reported it, so a scan could still return
+  `instruction_override`. Now no detector reports the family, in `injection` or in any other
+  attack category; the other families keep running.
+- Ark refuses a `dynamic-pii` `chunk_size_words` larger than the GLiNER bundle's `max_len`, at
+  load and at scan time. Before, GLiNER read only the first `max_len` words of such a chunk and
+  silently skipped the rest, so names or other PII there could be missed.
+- **Lion on Triton:** a worker with `PATRONUS_UNIFIED_TRITON_URL` asked Triton for the Lion model
+  of the bundle revision Ark pins, but the Triton deployment (`prepare.sh`, `config.pbtxt`,
+  `verify.py`, the fleet canary) still built and checked the model of the previous revision, so
+  the worker never found its model. The deployment now serves the pinned revision; its files are
+  byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`
+  (see "Triton deployment" under Breaking).
+- **Wolf on Triton under load:** Wolf's Triton model rejected a request after 250 ms in its queue
+  ("Request timeout expired"), but a full batch of 2048-token windows takes about 1.5 s on an
+  NVIDIA L4, so when two workers sent full batches at once, one scan failed. Every Triton model
+  of the deployment that queues requests (Wolf, the layered engine and Lion; Lion had 250 ms
+  too) now holds a request for up to 30 s, the longest any of Ark's Triton timeouts
+  allows, so only the client's own timeout ends a wait. The new `wolf-config.pbtxt` and
+  `config.pbtxt` come with the rebuilt models (see "Triton deployment" under Breaking).
+- **Ark Core: copying an ONNX graph within its directory** (`onnx::copy_graph`) truncated its
+  external data file to nothing. The data file stays as it is now, and copying a graph onto
+  itself is refused.
+- **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
+  layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
+  as a model that is not ready or a request that waited too long in Triton's queue. Before, it
+  said only "status code 503".
+- **L3 timeouts and cost estimates:** `l3_policy.ttl_ms` and `l3_policy.estimated_cost_ms` now
+  resolve every L3 job in one order: a value set for the model, then a value set for the category,
+  then the built-in default, then the global default. Before, a built-in model default won over a
+  configured category value, so `ttl_ms.injection` never reached Wolf. `l3_policy.pipelines`
+  overrides follow the same order: an entry for the model name now wins over one for the category.
+- **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
+  newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
+  and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
+  The release now installs and runs the wheels on glibc 2.28 and 2.35 before publishing.
+- **HTTP API image:** the image downloads the models of its own release when it is built. Before,
+  it reused the model files of the 0.1.18 image, which lack the 0.1.21 shell command model file
+  (`shell_command`) and still held the removed tool call classifiers.
+- **HTTP API and coordinator keys:** `auth.keys[].key_hash` takes the same format in the worker,
+  gateway (`ark-api-entrypoint`) and coordinator configs: the 64-character SHA-256 hex digest of
+  the key, bare or with a `sha256:` prefix, in either case. Before, the gateway only matched a bare
+  lowercase digest and the coordinator refused the prefix. The gateway now refuses an invalid hash
+  at start instead of never matching it.
 
 ## [0.1.21] - 2026-12-10
 
