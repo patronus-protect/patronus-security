@@ -1,5 +1,8 @@
 # Patronus Moderation for Pi
 
+Content moderation for Pi: blocks toxic, hateful or harmful messages and answers. It runs on your CPU:
+no API key, nothing sent anywhere. No other Pi package moderates content (pi.dev, December 2026).
+
 - **Your messages:** a toxic or harmful message is not sent to the model.
 - **Answers:** a toxic or harmful answer is replaced in the session. It has already streamed to your
   screen; the model and the session see only the notice.
@@ -12,8 +15,8 @@ Patronus Moderation blocked this message (toxic_language). It was not sent to th
 Flags: `--patronus-no-tiger` (do not check likely toxic text again with Tiger Guard),
 `--patronus-moderation toxic_language` (default `toxic_language,harmful_content`).
 
-Runs on your CPU with [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core);
-nothing is sent anywhere. If the check fails, the text is withheld.
+The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core). If
+the check fails, the text is withheld.
 
 ```bash
 pi install npm:@patronus-protect/pi-moderation
