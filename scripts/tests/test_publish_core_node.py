@@ -42,7 +42,7 @@ def test_each_platform_gets_its_addon_and_the_main_package_goes_last(tmp_path):
     assert packages == [node / "npm" / "darwin-arm64", node / "npm" / "linux-x64-gnu", node]
     assert (node / "npm" / "linux-x64-gnu" / "ark-core.linux-x64-gnu.node").read_bytes() == b"addon"
     assert PUBLISH.read(node)["optionalDependencies"] == {name: "1.2.3" for name in PLATFORMS.values()}
-    # npm rejects provenance for a package without the repository it was built from.
+    # napi leaves `repository` out of the platform packages; the npm page links to it.
     assert PUBLISH.read(packages[0])["repository"] == MAIN["repository"]
 
 
@@ -59,7 +59,8 @@ def test_a_platform_package_of_another_version_stops_the_release(tmp_path):
         PUBLISH.assemble(node, addons)
 
 
-def test_versions_already_on_npm_are_skipped(tmp_path):
+def test_versions_already_on_npm_are_skipped_and_the_rest_published_without_provenance(tmp_path):
+    # Provenance needs the OIDC token of a CI run; the release owner publishes from a terminal.
     node, addons = node_package(tmp_path)
     packages = PUBLISH.assemble(node, addons)
     calls = []
@@ -70,8 +71,8 @@ def test_versions_already_on_npm_are_skipped(tmp_path):
         run=lambda command, cwd, check: calls.append((command, cwd)),
     )
     assert calls == [
-        (["npm", "publish", "--access", "public", "--provenance"], node / "npm" / "linux-x64-gnu"),
-        (["npm", "publish", "--access", "public", "--provenance"], node),
+        (["npm", "publish", "--access", "public"], node / "npm" / "linux-x64-gnu"),
+        (["npm", "publish", "--access", "public"], node),
     ]
 
 

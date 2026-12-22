@@ -9,7 +9,9 @@ A version already on npm is skipped, so a release that stopped half way can be r
     python scripts/publish_core_node.py --addons DIR [--dry-run]
 
 DIR holds the `ark-core.<platform>.node` files of every platform build (core-node.yml uploads
-them). `--dry-run` assembles and packs everything without uploading.
+them). `--dry-run` assembles and packs everything without uploading; CI runs it on every Release
+run. npm asks for a one-time password on every publish, so the release owner runs the script by
+hand after `npm login` and npm prompts for the code of each package (RELEASING.md).
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ def assemble(node: Path, addons: Path) -> list[Path]:
         if not addon.is_file():
             raise ValueError(f"{manifest['name']}: {addon.name} was not built")
         shutil.copy2(addon, platform / addon.name)
-        # npm checks provenance against `repository`; napi does not copy it into the platform packages.
+        # napi does not copy `repository` and `license` into the platform packages.
         write(platform, {**manifest, "repository": main["repository"], "license": main["license"]})
     write(node, {**main, "optionalDependencies": {read(p)["name"]: main["version"] for p in platforms}})
     return [*platforms, node]
@@ -69,7 +71,8 @@ def publish(
         if not dry_run and published(manifest["name"], manifest["version"]):
             print(f"{manifest['name']} {manifest['version']} is already on npm")
             continue
-        flags = ["--dry-run"] if dry_run else ["--provenance"]
+        flags = ["--dry-run"] if dry_run else []
+        # Not captured: npm prompts on the terminal for the one-time password of each package.
         run(["npm", "publish", "--access", "public", *flags], cwd=package, check=True)
 
 

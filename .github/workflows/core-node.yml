@@ -61,7 +61,8 @@ jobs:
           path: ark-core/node/*.node
 
   # Manual and Release runs assemble the npm packages from every platform build and pack them
-  # without uploading; the Release workflow publishes them with the same script.
+  # without uploading. npm asks for a one-time password on every publish, so the release owner
+  # publishes by hand with the same script and the `core-node-*` artifacts (RELEASING.md).
   package:
     if: github.event_name != 'pull_request'
     needs: addon

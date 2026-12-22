@@ -10,7 +10,9 @@ workflow. The project is pre-1.0; see [`SECURITY.md`](SECURITY.md) for the suppo
 - The **Python wheels** and source distributions of `patronus-ark` and `patronus-ark-core` to
   PyPI.
 - The **Node package** `@patronus-protect/ark-core` and its four platform packages
-  (`@patronus-protect/ark-core-<platform>`, each with the prebuilt addon) to npm.
+  (`@patronus-protect/ark-core-<platform>`, each with the prebuilt addon) to npm. npm asks for a
+  one-time password on every publish, so the release owner publishes these by hand (see
+  [Publishing the Node package](#publishing-the-node-package)).
 
 Release preparation does not authorize publication. The release owner reviews the artifacts,
 creates and pushes the release tag, and dispatches publishing; preparing agents stop before
@@ -46,12 +48,14 @@ those steps.
    the Release workflow starts `core-python.yml` on the tag with `publish`, which uploads it.
    The Node addon is built and tested by `core-node.yml` for Linux x86_64 and arm64, macOS ARM64
    and Windows x86_64 (not macOS x86_64: ONNX Runtime has no prebuilt binaries for it); it then assembles the npm packages with
-   `scripts/publish_core_node.py --dry-run` and packs them without uploading.
+   `scripts/publish_core_node.py --dry-run` and packs them without uploading. The addons stay on
+   the run as the `core-node-<target>` artifacts (90 days) for the npm upload by hand.
 3. **Publish** — choose one workflow channel:
    - `build` only stores the artifacts;
    - `testpypi` uploads the Python artifacts to TestPyPI;
    - `production` publishes `patronus-ark-core`, then its dependent `patronus-ark` crate,
-     and only then uploads both Python packages to PyPI and the Node packages to npm.
+     and only then uploads both Python packages to PyPI. The Node packages are published by hand
+     afterwards (see below).
 
 ## Cutting a release
 
@@ -96,7 +100,9 @@ it) keeps moving while the release is prepared.
    deployment assets.
 7. The release owner manually runs the Release workflow on that tag with `production`. A branch
    build is not a production release. If publication stops after Core succeeds, inspect the registry state
-   before retrying; an already published crate version cannot be replaced.
+   before retrying; an already published crate version cannot be replaced. When the run is green,
+   the release owner publishes the Node package from it (see
+   [Publishing the Node package](#publishing-the-node-package)).
 8. Merge the release branch back into `main` with a merge commit; keep *Unreleased* entries
    added on `main` meanwhile above the new section.
 9. After publishing, verify install commands from crates.io, PyPI and npm, then add live package
@@ -120,11 +126,7 @@ already on PyPI): `haystack.yml` publishes `patronus-haystack-privacy`, `patronu
 and `patronus-haystack-moderation`, and `hp-wolf-for-ai.yml` publishes `patronus-hp-wolf-for-ai`.
 Each PyPI project trusts its workflow file in the same way (owner `patronus-protect`, repository
 `patronus-security`, environment `release`). crates.io
-publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment. npm publishing
-uses the `NPM_TOKEN` secret in the `release` environment: a granular access token of the npm
-organization `patronus-protect` with read and write access to its packages (2FA bypass on). When it
-expires, create a new one and replace the secret. Every npm package is published with provenance; a
-version already on npm is skipped, so a stopped run can be repeated.
+publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment.
 
 For a local macOS check before dispatching the workflow:
 
@@ -133,6 +135,48 @@ maturin build --manifest-path python/Cargo.toml --release --out dist
 .venv/bin/python -m pip install --force-reinstall dist/*.whl
 .venv/bin/python -c "import patronus_ark"
 ```
+
+## Publishing the Node package
+
+npm asks for a one-time password on every publish, so no workflow publishes to npm. After the
+production run of the Release workflow is green, the release owner publishes the five npm packages
+from a terminal, with an npm account of the `patronus-protect` organization and its authenticator
+app. Node 22, Python 3 and the GitHub CLI (`gh`) are needed.
+
+1. Note the id of the production run on the tag (the number in its URL):
+   ```bash
+   gh run list --workflow release.yml --branch vX.Y.Z
+   ```
+2. Check out the tag in a clean directory and install the Node tooling:
+   ```bash
+   git clone --branch vX.Y.Z --depth 1 https://github.com/patronus-protect/patronus-security.git ark-npm
+   cd ark-npm
+   (cd ark-core/node && npm ci)
+   ```
+3. Download the four `core-node-*` artifacts of the run and put the `.node` files into one
+   directory (`gh` puts each artifact into its own subdirectory):
+   ```bash
+   gh run download <run-id> --repo patronus-protect/patronus-security -p 'core-node-*' -D "$PWD/../addons"
+   mv ../addons/core-node-*/*.node ../addons/
+   ls ../addons/*.node   # four files: ark-core.<platform>.node
+   ```
+4. Log in to npm:
+   ```bash
+   npm login
+   ```
+5. Publish. The script assembles the platform packages, publishes them and then
+   `@patronus-protect/ark-core`; npm asks for a one-time password for each package. A version
+   already on npm is skipped, so the step can be repeated after an expired code:
+   ```bash
+   python3 scripts/publish_core_node.py --addons "$PWD/../addons"
+   ```
+6. Check that npm has the new version:
+   ```bash
+   npm view @patronus-protect/ark-core version
+   ```
+
+`--dry-run` instead assembles and packs everything without uploading; every Release run does this
+in `core-node.yml`.
 
 ## Versioning
 
