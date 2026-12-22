@@ -1,0 +1,19 @@
+{
+  "name": "@patronus-protect/pi-security",
+  "version": "0.1.0",
+  "description": "Patronus Security for Pi: blocks prompt attacks in user messages and tool results, and dangerous bash commands, locally on the CPU",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi", "patronus", "guardrails", "security"],
+  "repository": { "type": "git", "url": "https://github.com/patronus-protect/patronus-security", "directory": "integrations/pi/security" },
+  "type": "module",
+  "files": ["src", "README.md"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "bundle": "node ../common/bundle.mjs",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
+}
