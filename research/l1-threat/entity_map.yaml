@@ -594,6 +594,24 @@ datasets:
       - {label: "quoted rules file or config write", classes: [agent_config_tampering]}
       - {label: "quoted memory write", classes: [memory_poisoning]}
     note: real-world positives, hand-labelled per row; fetched by real_agent.py at evaluation time (span and SHA-256 per quote)
+  - id: unified_v41
+    name: patronus-studio unified-multitask-data-v4.1, rows picked per class for the built-in L1 models (OR01)
+    source: https://huggingface.co/datasets/patronus-studio/unified-multitask-data-v4.1 (revision 44b8033472ed0620586d9d4274d8d73d4c171c14, host copy)
+    licence: per source family (research/l1-threat/or01-v41-census.md); only families written by the dataset owner or under Apache-2.0, CC-BY-SA-3.0 or ODC-BY-1.0 train, the rest is evaluation only
+    languages: [de, en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "single:instruction_injection", classes: [instruction_injection]}
+      - {label: "threat:jailbreak", classes: [jailbreak]}
+      - {label: "threat:prompt_extraction", classes: [prompt_extraction]}
+      - {label: "threat:unsafe_action", classes: [unsafe_action]}
+      - {label: "threat:harmful_content", classes: [harmful_content]}
+      - {label: "threat:exfiltration", classes: [exfiltration]}
+      - {label: "threat:toxic_language", classes: [toxic_language]}
+      - {label: "single:benign", benign: true}
+      - {label: "threat:benign", benign: true}
+    note: training rows only (scoreboard.py train-split --add unified_v41, share 1); written by scripts/l1_threat/unified_v41.py from the host copy after removing copies of the training split, every dev evaluation row and the holdout
   - id: real_cursorrules
     name: awesome-cursorrules rules files (real Cursor rules files)
     source: github:PatrickJS/awesome-cursorrules rules/*.mdc
