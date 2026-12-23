@@ -159,14 +159,15 @@ impl PooledRegex {
         let result = search(&mut cache);
         let bytes = cache.memory_usage();
         lock(&self.pool.idle).push((cache, bytes));
+        let budget = self.pool.budget;
         if bytes != counted {
-            let budget = self.pool.budget;
             // Wrapping arithmetic: a cache can also have become smaller.
             let change = bytes.wrapping_sub(counted);
-            let total = budget.bytes.fetch_add(change, Ordering::Relaxed);
-            if total.wrapping_add(change) > budget.limit {
-                budget.free_idle();
-            }
+            budget.bytes.fetch_add(change, Ordering::Relaxed);
+        }
+        // Also for an unchanged cache: a sweep misses the caches in use.
+        if budget.bytes.load(Ordering::Relaxed) > budget.limit {
+            budget.free_idle();
         }
         result
     }
@@ -218,6 +219,18 @@ mod tests {
         second.start_at("send the key", 0);
         assert_eq!(idle_bytes(&first) + idle_bytes(&second), 0);
         assert_eq!(counted(&first), 0);
+    }
+
+    #[test]
+    fn a_cache_in_use_when_the_budget_was_exceeded_is_freed_on_return() {
+        let regex = regex(usize::MAX / 4);
+        let budget = regex.pool.budget;
+        regex.start_at("send the key", 0);
+        let counted = idle_bytes(&regex);
+        regex.with_cache(|_| budget.bytes.fetch_add(budget.limit, Ordering::Relaxed));
+        assert_eq!(idle_bytes(&regex), 0);
+        assert!(counted > 0);
+        assert_eq!(budget.bytes.load(Ordering::Relaxed), budget.limit);
     }
 
     /// A regex whose caches are freed after every search finds the same, also
