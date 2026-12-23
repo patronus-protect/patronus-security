@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="400" viewBox="0 0 1050 400"><style>
+text{font-family:-apple-system,system-ui,Helvetica,Arial,sans-serif;font-size:13px;fill:#1d1d1f}
+.s{font-size:11px;fill:#555}.t{font-weight:600}
+.b{stroke-width:1.5}
+.core{fill:#e6f0ff;stroke:#3b6fd8}.ark{fill:#fff1e0;stroke:#d98a1e}.new{fill:#e7f6ea;stroke:#3f9a4a}
+.gate{fill:#fff8d6;stroke:#c9a227}.user{fill:#fdf3e1;stroke:#c77a00}
+.l{stroke:#444;stroke-width:1.5;fill:none}.d{stroke:#c77a00;stroke-width:1.5;fill:none;stroke-dasharray:5 4}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+<rect x="0" y="0" width="100%" height="100%" fill="#fff"/>
+<rect x="10" y="160" width="70" height="50" rx="8" class="b" fill="#f4f4f4" stroke="#888"/><text x="45" y="190" text-anchor="middle" class="t">Text</text>
+<path d="M80,185 L108,185" class="l" marker-end="url(#a)"/>
+<rect x="110" y="20" width="650" height="360" rx="12" fill="#f7faff" stroke="#3b6fd8" stroke-width="2"/>
+<text x="128" y="44" class="t" fill="#3b6fd8">L1 (Ark Core)</text>
+<rect x="130" y="58" width="610" height="48" rx="8" class="b core"/><text x="435" y="78" text-anchor="middle" class="t">Rules: DLP, PII, secrets, heuristics</text><text x="435" y="95" text-anchor="middle" class="s">unchanged; Orca does not affect them</text>
+<rect x="130" y="130" width="180" height="120" rx="8" class="b new"/><text x="220" y="154" text-anchor="middle" class="t">Orca Sonar Commander</text><text x="220" y="173" text-anchor="middle" class="s">first L1 model</text><text x="220" y="190" text-anchor="middle" class="s">surface · form · topics</text><text x="220" y="207" text-anchor="middle" class="s">format · contains_document</text><text x="220" y="234" text-anchor="middle" class="s">routing: on / off (default off)</text>
+<path d="M310,190 L338,190" class="l" marker-end="url(#a)"/>
+<rect x="340" y="130" width="170" height="120" rx="8" class="b gate"/><text x="425" y="154" text-anchor="middle" class="t">L1 gates</text><text x="425" y="175" text-anchor="middle" class="s">pick a profile:</text><text x="425" y="192" text-anchor="middle" class="s">module, cuts,</text><text x="425" y="209" text-anchor="middle" class="s">which models run</text>
+<path d="M510,190 L538,190" class="l" marker-end="url(#a)"/>
+<rect x="540" y="130" width="200" height="120" rx="8" class="b core"/><text x="640" y="154" text-anchor="middle" class="t">L1 models</text><text x="640" y="175" text-anchor="middle" class="s">injection, jailbreak, …</text><text x="640" y="192" text-anchor="middle" class="s">module per text kind</text><text x="640" y="209" text-anchor="middle" class="s">(same features, other weights)</text><text x="640" y="226" text-anchor="middle" class="s">Cat, Husky</text>
+<rect x="340" y="290" width="400" height="60" rx="8" class="b user"/><text x="540" y="314" text-anchor="middle" class="t">User overrides: config → API key (ceiling) → request</text><text x="540" y="333" text-anchor="middle" class="s">routing off, change a profile, give the text kind</text>
+<path d="M425,290 L425,252" class="d" marker-end="url(#a)"/>
+<path d="M760,160 L788,130" class="l" marker-end="url(#a)"/>
+<rect x="790" y="95" width="110" height="55" rx="8" class="b ark"/><text x="845" y="118" text-anchor="middle" class="t">L2</text><text x="845" y="136" text-anchor="middle" class="s">Ark only</text>
+<path d="M900,122 L918,122" class="l" marker-end="url(#a)"/>
+<rect x="920" y="95" width="115" height="55" rx="8" class="b core"/><text x="977" y="118" text-anchor="middle" class="t">L3</text><text x="977" y="136" text-anchor="middle" class="s">Wolf, Tiger Guard</text>
+<path d="M760,215 L788,250" class="l" marker-end="url(#a)"/>
+<rect x="790" y="225" width="245" height="80" rx="8" class="b new"/><text x="912" y="249" text-anchor="middle" class="t">mGLiNERx · PII L3</text><text x="912" y="268" text-anchor="middle" class="s">same mmBERT tokenizer as all models</text><text x="912" y="285" text-anchor="middle" class="s">experts and labels set by the user</text>
+</svg>
