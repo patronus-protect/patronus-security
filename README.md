@@ -108,14 +108,52 @@ later without changing your rules or results.
 Ready-made guardrails for AI agents and chat apps. All of them run Ark Core on the local CPU: they redact
 personal data and secrets, stop prompt injection and moderate content, without an API key.
 
-| Works with | What you get | Get it |
-| --- | --- | --- |
-| [**Haystack**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack) | Components and Agent hooks for pipelines: privacy, security with shell commands, moderation | PyPI: [privacy](https://pypi.org/project/patronus-haystack-privacy/) · [security](https://pypi.org/project/patronus-haystack-security/) · [moderation](https://pypi.org/project/patronus-haystack-moderation/) |
-| [**Open WebUI**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui) | Three filters for a self-hosted chat: privacy, security, moderation | openwebui.com: [privacy](https://openwebui.com/posts/d019818c-4bbc-4754-a28c-918815f936c6) · [security](https://openwebui.com/posts/3b7418a7-1b47-47b7-9cbd-cddd34a4a9f0) · [moderation](https://openwebui.com/posts/ad366787-4c51-4aad-a987-d8f48009a908) |
-| [**LM Studio**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard) | One plugin that checks every chat with a local model | [LM Studio Hub](https://lmstudio.ai/patronus-protect/guard) |
-| [**HP Wolf for AI**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai) | Guardrails for HP's agent firewall on Windows: privacy, security, moderation, shell commands | [PyPI](https://pypi.org/project/patronus-hp-wolf-for-ai/) |
-| [**Pi**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi) | Three packages for the Pi coding agent: privacy, security with `bash` commands, moderation | From source; npm release planned |
-| [**Mastra**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra) | Processors for TypeScript agents: privacy, security with shell commands, moderation | From source; npm release planned |
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><img src="https://avatars.githubusercontent.com/u/51827949?s=96&amp;v=4" width="44" height="44" alt="Haystack"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><b>Haystack</b></a><br>
+      <sub>Components and Agent hooks<br>for pipelines</sub><br><br>
+      <a href="https://pypi.org/project/patronus-haystack-privacy/"><img src="https://img.shields.io/pypi/v/patronus-haystack-privacy?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=privacy" alt="privacy on PyPI"></a><br>
+      <a href="https://pypi.org/project/patronus-haystack-security/"><img src="https://img.shields.io/pypi/v/patronus-haystack-security?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=security" alt="security on PyPI"></a><br>
+      <a href="https://pypi.org/project/patronus-haystack-moderation/"><img src="https://img.shields.io/pypi/v/patronus-haystack-moderation?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=moderation" alt="moderation on PyPI"></a>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui"><img src="https://avatars.githubusercontent.com/u/158137808?s=96&amp;v=4" width="44" height="44" alt="Open WebUI"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui"><b>Open WebUI</b></a><br>
+      <sub>Filters for your<br>self-hosted chat</sub><br><br>
+      <a href="https://openwebui.com/posts/d019818c-4bbc-4754-a28c-918815f936c6"><img src="https://img.shields.io/badge/privacy-openwebui.com-38bdf8?style=flat-square" alt="privacy on openwebui.com"></a><br>
+      <a href="https://openwebui.com/posts/3b7418a7-1b47-47b7-9cbd-cddd34a4a9f0"><img src="https://img.shields.io/badge/security-openwebui.com-38bdf8?style=flat-square" alt="security on openwebui.com"></a><br>
+      <a href="https://openwebui.com/posts/ad366787-4c51-4aad-a987-d8f48009a908"><img src="https://img.shields.io/badge/moderation-openwebui.com-38bdf8?style=flat-square" alt="moderation on openwebui.com"></a>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard"><img src="https://avatars.githubusercontent.com/u/133744619?s=96&amp;v=4" width="44" height="44" alt="LM Studio"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard"><b>LM Studio</b></a><br>
+      <sub>One plugin that checks<br>every local chat</sub><br><br>
+      <a href="https://lmstudio.ai/patronus-protect/guard"><img src="https://img.shields.io/badge/guard-LM%20Studio%20Hub-38bdf8?style=flat-square" alt="guard on LM Studio Hub"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai"><img src="https://avatars.githubusercontent.com/u/9728779?s=96&amp;v=4" width="44" height="44" alt="HP Wolf for AI"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai"><b>HP Wolf for AI</b></a><br>
+      <sub>Guardrails for HP's agent<br>firewall on Windows</sub><br><br>
+      <a href="https://pypi.org/project/patronus-hp-wolf-for-ai/"><img src="https://img.shields.io/pypi/v/patronus-hp-wolf-for-ai?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=guardrails" alt="guardrails on PyPI"></a>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><img src="https://avatars.githubusercontent.com/u/207902832?s=96&amp;v=4" width="44" height="44" alt="Pi"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><b>Pi</b></a><br>
+      <sub>Packages for the<br>Pi coding agent</sub><br><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><img src="https://img.shields.io/badge/from%20source-npm%20planned-64748b?style=flat-square&amp;logo=npm&amp;logoColor=white" alt="from source, npm release planned"></a>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><img src="https://avatars.githubusercontent.com/u/149120496?s=96&amp;v=4" width="44" height="44" alt="Mastra"></a><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><b>Mastra</b></a><br>
+      <sub>Processors for<br>TypeScript agents</sub><br><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><img src="https://img.shields.io/badge/from%20source-npm%20planned-64748b?style=flat-square&amp;logo=npm&amp;logoColor=white" alt="from source, npm release planned"></a>
+    </td>
+  </tr>
+</table>
 
 ## How it works
 
