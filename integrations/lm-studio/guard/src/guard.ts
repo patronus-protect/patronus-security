@@ -11,6 +11,13 @@ export interface Settings {
   wolf: boolean;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
+  /**
+   * ONNX threads per model run (Ark Core's `onnx_runtime.intra_threads`), a positive whole number;
+   * unset: Ark Core's default, one. ark-api runs 2.
+   */
+  onnxThreads?: number;
+  /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
+  parallelWindows?: boolean;
   /** Where models are stored; empty: Ark Core's default folder. */
   modelDir: string;
   /** `false`: never download, fail when a model is missing. */
@@ -40,6 +47,8 @@ export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
 const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
+/** Cat's decision on a shell command. */
+export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
   privacy: true, security: true, moderation: true, shell: true, wolf: true, tigerGuard: true,
@@ -116,14 +125,25 @@ export class Guard {
 
   constructor(settings: Partial<Settings> = {}) {
     this.settings = { ...DEFAULTS, ...settings };
+    const threads = this.settings.onnxThreads;
+    if (threads !== undefined && !(Number.isInteger(threads) && threads > 0)) {
+      throw new Error(`onnxThreads must be a positive whole number, not ${threads}`);
+    }
     const { overrides, error } = parseScannerConfig(this.settings.scannerConfig);
     this.overrides = overrides;
     this.configError = error;
   }
 
   private models(): Config {
+    const threads = this.settings.onnxThreads;
     return { download: this.settings.download ? "missing" : "never",
+      ...(threads !== undefined ? { onnx_runtime: { intra_threads: threads } } : {}),
       ...(this.settings.modelDir ? { cache_root: this.settings.modelDir } : {}) };
+  }
+
+  /** Wolf's and Tiger Guard's `execution`: the windows of one text side by side, if `parallelWindows`. */
+  private windows(): Config {
+    return this.settings.parallelWindows ? { execution: { parallel_windows: true } } : {};
   }
 
   /** The scanner of one check; built on first use (loading its models), then shared. */
@@ -136,6 +156,12 @@ export class Guard {
       scanners.set(key, scanner);
     }
     return scanner;
+  }
+
+  /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
+  load(): void {
+    for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
+    if (this.settings.shell) this.scanner("shell");
   }
 
   /** Whether a text check is on and has something to look for. */
@@ -159,12 +185,12 @@ export class Guard {
         // Wolf Defender checks injections only.
         config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
           ...(this.settings.wolf && security.includes("injection")
-            ? { max_level: "l3", wolf: { model: "edge" }, download_categories: ["injection"] } : {}) };
+            ? { max_level: "l3", wolf: { model: "edge", ...this.windows() }, download_categories: ["injection"] } : {}) };
         break;
       case "moderation":
         config = { categories: moderation, cascade: { modules: modules(moderation) }, ...this.models(),
           ...(this.settings.tigerGuard
-            ? { max_level: "l3", tiger_guard: {}, download_categories: moderation } : {}) };
+            ? { max_level: "l3", tiger_guard: this.windows(), download_categories: moderation } : {}) };
         break;
       default:
         // Core accepts a shell scanner only together with a text category; pii is the cheapest.
@@ -212,19 +238,21 @@ export class Guard {
   }
 
   /**
-   * What blocks a shell command: the policies that fired, else Cat's model alone; none if it may run.
-   * Cat's `ask` counts as a block. `prior` holds the `facts` of the commands that already ran in this
-   * session, oldest first, so a download and its execution in two calls are seen together; `facts`
-   * are this command's, for the next one if it runs.
+   * Cat's decision on a shell command (`allow`, `ask` or `block`) and what made it: the policies that
+   * fired, else Cat's model alone; none if it may run. LM Studio and Mastra count `ask` as a block.
+   * `prior` holds the `facts` of the commands that already ran in this session, oldest first, so a
+   * download and its execution in two calls are seen together; `facts` are this command's, for the
+   * next one if it runs.
    */
-  command(command: string, prior: object[] = []): { policies: string[]; facts?: object } {
-    if (!this.settings.shell) return { policies: [] };
-    const verdict: { decision: string; policies: { id: string }[]; model: { id: string }; facts: object } =
+  command(command: string, prior: object[] = []): { decision: ShellDecision; policies: string[]; facts?: object } {
+    if (!this.settings.shell) return { decision: "allow", policies: [] };
+    const verdict: { decision: ShellDecision; policies: { id: string }[]; model: { id: string }; facts: object } =
       this.scanner("shell").shellVerdict(command, {
         ...(this.settings.cwd ? { cwd: this.settings.cwd } : {}), priorFacts: prior, withFacts: true,
       });
-    if (verdict.decision === "allow") return { policies: [], facts: verdict.facts };
+    const { decision, facts } = verdict;
+    if (decision === "allow") return { decision, policies: [], facts };
     const policies = verdict.policies.map((p) => p.id);
-    return { policies: policies.length ? policies : [verdict.model.id], facts: verdict.facts };
+    return { decision, policies: policies.length ? policies : [verdict.model.id], facts };
   }
 }

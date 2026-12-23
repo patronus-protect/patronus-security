@@ -231,7 +231,8 @@ test("Cat gets the facts of the commands that ran earlier in the turn, not of de
   const guard = new (class extends Guard {
     override command(command: string, prior: object[] = []) {
       given.push(prior.map((f) => (f as { command: string }).command));
-      return { policies: command === DANGEROUS ? ["CMD-PIPE-CURL"] : [], facts: { command } };
+      const blocked = command === DANGEROUS;
+      return { decision: blocked ? "block" as const : "allow" as const, policies: blocked ? ["CMD-PIPE-CURL"] : [], facts: { command } };
     }
   })(FAST);
   const { shown } = await turn([["user", "Set it up."]], [

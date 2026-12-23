@@ -40,6 +40,15 @@ test("Cat blocks a dangerous command and allows a safe one", () => {
   assert.deepEqual(guard.command("git status").policies, []);
 });
 
+test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", () => {
+  const guard = new Guard(FAST);
+  assert.equal(guard.command("git status").decision, "allow");
+  assert.deepEqual(guard.command("crontab -l"), { decision: "ask", policies: ["cat-shell-risk-commander"],
+    facts: guard.command("crontab -l").facts });
+  assert.equal(guard.command(DANGEROUS).decision, "block");
+  assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
+});
+
 test("Cat sees a download and its execution together through the facts of the first", () => {
   const guard = new Guard(FAST);
   const download = guard.command(DOWNLOAD);
@@ -73,6 +82,22 @@ test("security leaves exfiltration out by default; the chosen classes reach the 
   assert.deepEqual(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).config("moderation").categories,
     ["harmful_content"]);
   assert.deepEqual(new Guard({ ...FAST, privacyCategories: ["dlp"] }).config("privacy").categories, ["dlp"]);
+});
+
+test("ONNX threads and parallel windows are Ark Core's defaults unless set", () => {
+  const unset = new Guard({ ...FAST, wolf: true, tigerGuard: true, securityClasses: ["injection"] });
+  for (const check of ["security", "moderation", "shell"] as const) assert.equal("onnx_runtime" in unset.config(check), false);
+  assert.deepEqual(unset.config("security").wolf, { model: "edge" });
+  assert.deepEqual(unset.config("moderation").tiger_guard, {});
+  const set = new Guard({ ...FAST, wolf: true, tigerGuard: true, securityClasses: ["injection"], onnxThreads: 2, parallelWindows: true });
+  for (const check of ["security", "moderation", "shell"] as const) {
+    assert.deepEqual(set.config(check).onnx_runtime, { intra_threads: 2 });
+  }
+  assert.deepEqual(set.config("security").wolf, { model: "edge", execution: { parallel_windows: true } });
+  assert.deepEqual(set.config("moderation").tiger_guard, { execution: { parallel_windows: true } });
+  for (const onnxThreads of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => new Guard({ ...FAST, onnxThreads }), /onnxThreads must be a positive whole number/);
+  }
 });
 
 test("only the chosen classes block", () => {
