@@ -1,8 +1,8 @@
 # Patronus Privacy: PII redaction and secret masking for OpenCode
 
 Masks PII and secrets before the model reads them: emails, phone numbers, card numbers, IBANs, API
-keys, passwords and private keys, in your messages, tool results and answers. It runs on your CPU: no
-API key, nothing sent anywhere. Findings become placeholders such as
+keys, passwords and private keys, in your messages, `AGENTS.md`, tool results and answers. It runs on your
+CPU: no API key, nothing sent anywhere. Findings become placeholders such as
 `[EMAIL_kfqt]`. Your session keeps the originals. Works with OpenCode 1 and 2.
 
 ## Install
@@ -50,7 +50,6 @@ In OpenCode 2:
 
 ## Limits
 
-- Masking covers messages and tool results, not OpenCode's system prompt with your `AGENTS.md`.
 - Images and other attached files are not read.
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
