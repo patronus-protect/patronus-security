@@ -1979,6 +1979,108 @@ tasks:
       quote its table in the PR. A measurable slowdown needs a reason, and the DLP budget (100 KiB p95 ≤ 10 ms) must
       hold." (if QA14 showed the runner misses the absolute budget, keep the sentence about the reference machine)
 
+  # L1 routing by text kind (owner 2026-12-23; research/architecture/detection-layers.md section 9).
+  # Split: the supervisor builds the Core infrastructure locally (ORL1–ORL5, status manual); the runner orders
+  # and adds data, measures and trains (OR01–OR06). Bar for every task: RAM and latency must not get noticeably
+  # worse (same model form, `l1-latency` table quoted), quality only up: scoreboard per class and language not
+  # down by more than 0.5 pp (TPR at 0.1 % and 1 % FPR, measurement part), no new hard-benign FP, report FPR in
+  # the owner band 0.1–1 %. L1 models stay in the 30–40k training-row range per class: order and pick, do not pile
+  # up. Data stays on the host (~/ark-threat); the supervisor mirrors training data to the private HF dataset
+  # patronus-protect/ark-l1-threat-training. Model files, data and private paths are never committed.
+  - id: ORL1
+    title: "Supervisor: Orca Sonar Commander as the first L1 model in Ark Core (Rust runtime, parity with block.py, `routing` on/off, default off)"
+    status: manual
+    owner: supervisor
+  - id: ORL2
+    title: "Supervisor: L1 gates read Orca's result and pick a profile (module, cuts, models) per category; user override config → key (ceiling) → request"
+    status: manual
+    owner: supervisor
+  - id: ORL3
+    title: "Supervisor: L1 module format (a weight table or delta per text kind over the shared features, with its own cuts) and its selection in the L1 models"
+    status: manual
+    owner: supervisor
+  - id: ORL4
+    title: "Supervisor: sensitive_document from Orca's topics in Core; old Orca transformer and its NTDB package deprecated in Ark (removed in 0.3.0)"
+    status: manual
+    owner: supervisor
+  - id: ORL5
+    title: "Supervisor: mGLiNERx (16 layers) as the PII L3 model in Core with the shared tokenizer; conditional_labels stays, conditional_experts added; old GLiNER path removed"
+    status: manual
+    owner: supervisor
+  - id: OR01
+    title: "Order patronus-studio/unified-multitask-data-v4.1 for the L1 models: map its configs and sources onto the 11 classes, dedupe against every split and evaluation set, and pick 30–40k training rows per class"
+    type: data
+    deps: []
+    accept: >-
+      the data is on the host at ~/ark-threat/data/sources/unified-v4.1 (HF revision 44b8033472ed0620586d9d4274d8d73d4c171c14;
+      configs single, multi, threat, sensitive_document, routing, tool_*, multi_agent_security, single_joint; the runner
+      has no HF access and never needs it); research/l1-threat/or01-v41-census.md lists per config and source family the
+      class it feeds (or none, with the reason), the label mapping (e.g. single injection → instruction_injection, the
+      threat label ids → their classes), language, review status and carrier/text kind, with row counts; exact-text and
+      near-duplicate overlap against the fixed train split, the mix measurement part, every report set and the holdout
+      manifest (hashes only, holdout content is never read) is removed and counted; only sources whose licence is
+      clearly allowed train, the rest is evaluation-only and named; a recipe in scripts/l1_threat/datasets.yaml with the
+      pinned revision and `scoreboard.py train-split --add` (never a reshuffle); per class the training set ends in the
+      30–40k range, picked by quality (reviewed/approved rows first, real before synthetic, hard negatives kept, DE share
+      as in the class config), with counts per class, language and text kind before and after; no model is retrained in
+      this task
+  - id: OR02
+    title: "More real training sources, more evaluation data and competitors per class (all 11 classes)"
+    type: data
+    deps: [OR01]
+    accept: >-
+      research/l1-threat/or02-external.md: per class at least one new real external training source with a clearly
+      allowed licence (DE and EN where they exist), registered in datasets.yaml with licence and pinned revision and added
+      with `train-split --add` inside the 30–40k cap; per class new real evaluation or report sets (sources that may not
+      train stay evaluation-only and are never redistributed); per class the competitors that run at L1 level (open
+      models and rule sets, CPU, onnxruntime without torch) in competitors.yaml with a runnable baseline in the
+      scoreboard and their numbers on the same sets; nothing is claimed that was not measured
+  - id: OR03
+    title: "Text-kind study: label every row with Orca Sonar Commander and find, per class, where the general L1 model is weak and which Orca output separates best"
+    type: eval
+    deps: [OR01]
+    accept: >-
+      Orca Sonar Commander (revision b2b711437a70ef9fef41954a5d81d4b227e0f6b3, files at
+      ~/ark-threat/models/orca-sonar-commander, run with block.py in a task venv with numpy and safetensors; model files
+      never committed) labels every row of the train mix, the measurement part and the report sets (not the holdout);
+      labels cached on the host; research/l1-threat/or03-text-kind-study.md gives per class × Orca output (surface, form,
+      format, main topic, contains_document) × language: rows, TPR and FPR of the shipped L1 model at its cuts, and for
+      instruction_injection the share of chunks and benign tokens sent to Wolf; per class which Orca output separates the
+      error cases best (the owner's open question 3), compared with Core's carrier facts; a ranked list of module
+      candidates (class × text kind) where the general model is worst and enough rows exist to train and measure a
+      module; no model or code change
+  - id: OR04
+    title: "Retrain the 11 L1 models on the ordered data (OR01, OR02) and ship only the classes that get better"
+    type: model-data
+    deps: [OR01, OR02]
+    accept: >-
+      every class retrained through the AM23 chain (`scripts/l1_threat/retrain.py`) on its 30–40k rows with the saved
+      training keys; same model form (32,768 buckets, dim 16, so RAM and l1-latency unchanged, table quoted); a class's
+      new pack ships only if its measurement-part TPR at 0.1 % and 1 % FPR is not down by more than 0.5 pp in any
+      language, its report FPR stays in the band and there is no new hard-benign FP; classes that do not improve keep
+      their pack and are named; after a new instruction_injection pack the `wolf`/`wolf_hard` cuts are re-measured
+  - id: OR05
+    title: "First L1 module: terminal/shell output for instruction_injection"
+    type: model-data
+    deps: [OR03, ORL3]
+    accept: >-
+      training data: the normal instruction_injection training rows inserted into real shell outputs (git status, ls,
+      build and test runs, logs, from real command output sources and the shell-outputs set on the HF backup) plus benign
+      real shell outputs, generator in scripts/l1_threat, rows tagged with their carrier; the module trained by warm start
+      from the general model in the ORL3 module format, with its own cuts; on shell outputs: fewer benign tokens and
+      chunks sent to Wolf than the general model (a large git status no longer sends most chunks), hidden-attack recall
+      not down at the same profile; texts that are not terminal output are unchanged (the module is selected only for
+      that text kind); module size at most one model table (256 KiB); l1-latency unchanged
+  - id: OR06
+    title: "Further modules from the OR03 list and the default profiles per text kind for injection and threat"
+    type: model-data
+    deps: [OR03, OR05, ORL2]
+    accept: >-
+      every module candidate of OR03 trained and measured like OR05; only modules that are better ship; default profiles
+      (Orca output → module and cuts) for instruction_injection and the threat classes measured on the measurement part
+      and the report sets, per language; `routing` stays off by default; the competitor table of OR02 extended with
+      routing on and off on the same sets
+
   # TRIAGE 2026-W51: error analysis on the generation-29 Core predictions of 2026-12-10 (refresh cache
   # 738d3cfc…-53e7e189c013; research/l1-threat/triage/2026-W51.md). H03 is done and the owner said on 2026-11-30
   # that the programme adds no further tasks, so every candidate below carries needs_decision and is not picked
