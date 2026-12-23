@@ -3,7 +3,7 @@
 cargo-fuzz targets for untrusted text. The crate is its own workspace, outside the published crate.
 
 - `l1_scan`: the L1 scan of every native category never fails or panics, and every evidence span lies
-  inside the text on char boundaries.
+  inside the text on char boundaries, also with every space replaced by a non-breaking one.
 - `text_views_decode`: fragments are slices of the text, hex and base64 decoding never panic, ROT13
   twice is the identity.
 - `shell_segments`: the shell facts of any command (segment parser, heredocs, deobfuscation) never
@@ -15,7 +15,7 @@ The Ark crates have their own fuzz crates with the same layout: `ark-distributed
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
 (`api_config`: the worker's and the entrypoint's config files from any YAML).
 
-The nightly `Fuzz` workflow runs each target for 5 minutes and the property tests with
+Files in `seeds/<target>/` join the corpus of that target. The nightly `Fuzz` workflow runs each target for 5 minutes and the property tests with
 `PROPTEST_CASES=10000`. To run one locally (nightly toolchain and
 `cargo install cargo-fuzz --locked`), from `ark-core/`:
 

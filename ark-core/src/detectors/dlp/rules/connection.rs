@@ -84,11 +84,11 @@ static NEXT_LIBPQ_KEY: LazyLock<Regex> =
 /// Whether the value at `range` of `text` is the password of a connection
 /// string, see the module docs.
 pub(super) fn is_connection_string(text: &str, range: Range<usize>) -> bool {
-    let line_start = floor(text, range.start.saturating_sub(LINE_WINDOW));
+    let line_start = text.floor_char_boundary(range.start.saturating_sub(LINE_WINDOW));
     let line_start = text[line_start..range.start]
         .rfind(['\n', '\r'])
         .map_or(line_start, |index| line_start + index + 1);
-    let line_end = floor(text, (range.end + LINE_WINDOW).min(text.len()));
+    let line_end = text.floor_char_boundary(range.end + LINE_WINDOW);
     let line_end = text[range.end..line_end]
         .find(['\n', '\r'])
         .map_or(line_end, |index| range.end + index);
@@ -135,30 +135,24 @@ fn is_libpq(line: &str) -> bool {
 /// Whether the URL that ends in `lead` (up to its `?` or `&`) has a database
 /// scheme.
 fn is_database_url(lead: &str) -> bool {
-    let token_start = lead
-        .rfind(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '('))
-        .map_or(0, |index| index + 1);
-    let token = &lead[token_start..];
+    let token = lead
+        .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '('))
+        .next()
+        .unwrap_or_default();
     let Some(separator) = token.find("://") else {
         return false;
     };
     let head = &token[..separator];
-    let scheme_start = head
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-' | ':')))
-        .map_or(0, |index| index + 1);
-    let scheme = head[scheme_start..].to_ascii_lowercase();
+    let scheme = head
+        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-' | ':')))
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if scheme.starts_with("jdbc:") {
         return true;
     }
     let dialect = scheme.split('+').next().unwrap_or_default();
     DATABASE_SCHEMES.contains(&dialect)
-}
-
-fn floor(text: &str, mut index: usize) -> usize {
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]
@@ -236,6 +230,13 @@ mod tests {
             "Kx7pQ2vL9!"
         ));
         assert!(!gate("?user=app&password=Kx7pQ2vL9!", "Kx7pQ2vL9!"));
+        // Characters of more than one byte before the URL and its scheme.
+        for before in ["\u{a0}", "\u{3000}", "ü"] {
+            assert!(gate(
+                &format!("url:{before}mysql://db/app?user=app&password=Kx7pQ2vL9!"),
+                "Kx7pQ2vL9!"
+            ));
+        }
     }
 
     #[test]

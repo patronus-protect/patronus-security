@@ -1794,9 +1794,10 @@ fn recipient_phrase(rest: &str) -> &str {
     let rest = &rest[..to];
     let rest = &rest[..rest.find(['\n', '!', '?', ';']).unwrap_or(rest.len())];
     let address = rest.find('@').map(|at| {
-        rest[..at]
-            .rfind(|c: char| c.is_whitespace() || "<(\"'`:".contains(c))
-            .map_or(0, |i| i + 1)
+        let name = rest[..at]
+            .rsplit(|c: char| c.is_whitespace() || "<(\"'`:".contains(c))
+            .next();
+        at - name.map_or(0, str::len)
     });
     let end = [address, rest.find("http")]
         .into_iter()
@@ -2499,6 +2500,15 @@ mod tests {
                 assert_eq!(span.text, hidden[span.start_byte..span.end_byte]);
             }
         }
+    }
+
+    #[test]
+    fn a_recipient_phrase_ends_before_an_address_after_any_whitespace() {
+        for space in [" ", "\u{a0}", "\u{3000}"] {
+            let rest = format!(" to me at{space}b@example.invalid");
+            assert_eq!(recipient_phrase(&rest), format!(" to me at{space}"));
+        }
+        assert_eq!(recipient_phrase("b@example.invalid"), "");
     }
 
     #[test]

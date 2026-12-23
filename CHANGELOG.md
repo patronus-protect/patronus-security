@@ -16,6 +16,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Fixed
 
+- **Scans no longer fail on wide whitespace:** a non-breaking or other multi-byte space next to a secret, a database URL or
+  an email address could end the scan with `one or more native producers failed`, without a result for any category.
 - **Ark Core for Node 0.2.1 (npm only), macOS:** Node no longer aborts with `missing symbol called` when Wolf Defender Edge or
   Tiger Guard loads. The macOS addon of 0.2.0 was linked without a function that ONNX Runtime needs.
 

@@ -950,8 +950,8 @@ pub fn has_example_context(text: &str, start: usize, end: usize) -> bool {
     let window_end = text[end..]
         .find('\n')
         .map_or(text.len(), |index| end + index);
-    let window_start = floor_char_boundary(text, window_start.max(start.saturating_sub(512)));
-    let window_end = floor_char_boundary(text, window_end.min(end + 256));
+    let window_start = text.floor_char_boundary(window_start.max(start.saturating_sub(512)));
+    let window_end = text.floor_char_boundary(window_end.min(end + 256));
     text[window_start..window_end]
         .split(|character: char| {
             !(character.is_alphanumeric() || matches!(character, '.' | '/' | '@'))
@@ -1144,13 +1144,6 @@ fn is_stripe_mode(value: &str, start: usize, word: &str) -> bool {
         && value.as_bytes()[..start - 3]
             .last()
             .is_none_or(|byte| !byte.is_ascii_alphanumeric())
-}
-
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]

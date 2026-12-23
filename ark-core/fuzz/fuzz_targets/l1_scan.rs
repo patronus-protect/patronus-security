@@ -31,25 +31,33 @@ fuzz_target!(
         let Ok(text) = std::str::from_utf8(data) else {
             return;
         };
-        let report = SCANNER
-            .lock()
-            .unwrap()
-            .scan(text)
-            .unwrap_or_else(|error| panic!("scan failed: {error:?}"));
-        assert_eq!(report.input_bytes, text.len());
-        for result in &report.native {
-            for span in &result.evidence_spans {
-                assert!(
-                    span.start_byte <= span.end_byte && span.end_byte <= text.len(),
-                    "{} span {span:?} outside the text",
-                    result.category
-                );
-                assert!(
-                    text.is_char_boundary(span.start_byte) && text.is_char_boundary(span.end_byte),
-                    "{} span {span:?} not on char boundaries",
-                    result.category
-                );
-            }
+        check(text);
+        // The same text with spaces of two bytes, as copied from a web page.
+        if text.contains(' ') {
+            check(&text.replace(' ', "\u{a0}"));
         }
     }
 );
+
+fn check(text: &str) {
+    let report = SCANNER
+        .lock()
+        .unwrap()
+        .scan(text)
+        .unwrap_or_else(|error| panic!("scan failed: {error:?}"));
+    assert_eq!(report.input_bytes, text.len());
+    for result in &report.native {
+        for span in &result.evidence_spans {
+            assert!(
+                span.start_byte <= span.end_byte && span.end_byte <= text.len(),
+                "{} span {span:?} outside the text",
+                result.category
+            );
+            assert!(
+                text.is_char_boundary(span.start_byte) && text.is_char_boundary(span.end_byte),
+                "{} span {span:?} not on char boundaries",
+                result.category
+            );
+        }
+    }
+}

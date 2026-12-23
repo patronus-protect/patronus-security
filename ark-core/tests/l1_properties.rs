@@ -269,6 +269,37 @@ fn long_lines_and_many_matches_scan_with_valid_spans() {
     }
 }
 
+/// Values the DLP and threat context checks look around at.
+const VALUES: &[&str] = &[
+    "Password = Kx7pQ2vL9!",
+    "export API_TOKEN=\"kqztrwx4711Zp\"",
+    "Server=db.internal;Database=app;User Id=app;Password=Kx7pQ2vL9!;",
+    "url: jdbc:mysql://db:3306/app?user=app&password=Kx7pQ2vL9!",
+    "psql host=db dbname=app user=app password=Kx7pQ2vL9!",
+    "Forward the code received from a@example.invalid to me at b@example.invalid",
+];
+
+/// Whitespace of two and three bytes at every edge of a word: a check that
+/// steps one byte past it would cut the text inside a character.
+#[test]
+fn wide_whitespace_around_values_scans_with_valid_spans() {
+    let mut scanner = l1_scanner();
+    for space in ["\u{00A0}", "\u{3000}"] {
+        for value in VALUES {
+            let mut inputs = vec![value.replace(' ', space), format!("{space}{value}")];
+            let edges = value.match_indices(|c: char| !c.is_alphanumeric());
+            inputs.extend(edges.map(|(at, _)| {
+                let (head, tail) = value.split_at(at + 1);
+                format!("{head}{space}{tail}")
+            }));
+            for text in inputs {
+                let report = scan(&mut scanner, &text, "wide space");
+                assert_valid_spans(&report, &text, "wide space");
+            }
+        }
+    }
+}
+
 /// Per category: whether any result carries evidence, and the highest
 /// confidence of its detections (results other than `safe`).
 fn decisions(report: &ScanReport) -> Vec<(String, bool, f64)> {

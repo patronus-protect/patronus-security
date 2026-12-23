@@ -43,6 +43,10 @@ jobs:
         run: |
           for crate in ark-core ark-distributed-protocol ark-api; do
             for target in $(cd "$crate" && cargo fuzz list); do
+              if [ -d "$crate/fuzz/seeds/$target" ]; then
+                mkdir -p "$crate/fuzz/corpus/$target"
+                cp "$crate/fuzz/seeds/$target"/* "$crate/fuzz/corpus/$target/"
+              fi
               (cd "$crate" && cargo fuzz run -O --sanitizer none "$target" -- -max_total_time=300 -timeout=2)
             done
           done
