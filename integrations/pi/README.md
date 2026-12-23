@@ -201,8 +201,6 @@ reach Wolf, so this happens less often, but it can happen.
 
 ## Limits
 
-- Privacy masks only what goes to the model in a turn. Compaction and branch summaries are written by
-  the model from the stored session, which keeps the originals.
 - Moderation replaces an answer after it streamed: you have already seen it on the screen.
 - Cat checks Pi's `bash` tool, not commands you run yourself with `!`.
 
