@@ -3,7 +3,7 @@ title: Patronus Moderation
 author: Patronus
 author_url: https://github.com/patronus-protect/patronus-security
 funding_url: https://github.com/patronus-protect/patronus-security
-version: 0.1.1
+version: 0.1.2
 license: MIT
 description: Stops toxic language and harmful content in user messages and removes it from the model's saved answers. Local CPU, no external API.
 requirements: patronus-ark-core>=0.2.0
@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from patronus_ark_core import ScanControl, Scanner
 from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
-from patronus_ark_core.presets import detected, moderation_config
+from patronus_ark_core.presets import detected, merge_config, moderation_config
 
 # Texts seen recently and the classes found in them. Every request sends the whole history again;
 # the cache scans each text once.
@@ -193,6 +193,10 @@ class Filter:
             description="Check unclear cases with Tiger Guard, a local model (about 150 MB, "
             "downloaded once into model_dir).",
         )
+        threads: int = Field(default=1, ge=1, description="ONNX threads per model run. More "
+                             "threads answer faster and use more cores.")
+        parallel_windows: bool = Field(default=False, description="Tiger Guard reads the parts of a "
+                                       "long text side by side: faster, on more cores.")
         model_dir: str = Field(default="", description="Where the models are stored; empty: "
                                "patronus-models in Open WebUI's data folder.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
@@ -220,11 +224,16 @@ class Filter:
             pass  # logged; the next request reports it
 
     def _scanner_config(self):
-        return moderation_config(
-            [c for c in CLASSES if getattr(self.valves, c)], tiger_guard=self.valves.tiger_guard,
-            cache_root=self.valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
-            overrides=_overrides("Patronus Moderation", self.valves.scanner_config),
+        valves = self.valves
+        config = moderation_config(
+            [c for c in CLASSES if getattr(valves, c)], tiger_guard=valves.tiger_guard,
+            cache_root=valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
         )
+        if valves.threads > 1:
+            config["onnx_runtime"] = {"intra_threads": valves.threads}
+        if valves.parallel_windows and "tiger_guard" in config:
+            config["tiger_guard"]["execution"] = {"parallel_windows": True}
+        return merge_config(config, _overrides("Patronus Moderation", valves.scanner_config))
 
     def _prepare(self):
         """The scanner for the current valves, built (and its models downloaded) on first use."""

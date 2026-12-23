@@ -3,7 +3,7 @@ title: Patronus Security
 author: Patronus
 author_url: https://github.com/patronus-protect/patronus-security
 funding_url: https://github.com/patronus-protect/patronus-security
-version: 0.1.1
+version: 0.1.2
 license: MIT
 description: Stops prompt injection, jailbreaks, prompt extraction and tool poisoning (data exfiltration optional) in user messages, files and tool results before the model acts on them. Local CPU, no external API.
 requirements: patronus-ark-core>=0.2.0
@@ -24,11 +24,13 @@ from pydantic import BaseModel, Field
 
 from patronus_ark_core import ScanControl, Scanner
 from patronus_ark_core.presets import SECURITY_CLASSES as CLASSES
-from patronus_ark_core.presets import detected, security_config
+from patronus_ark_core.presets import detected, merge_config, security_config
 
 # Texts seen recently and the classes found in them. A tool loop sends the same history again
 # before every model call; the cache scans each text once.
 CACHE_SIZE = 2048
+# The values of the `cuts` valve and their names in the Core preset.
+L1_CUTS = {"wolf": "default", "wolf_hard": "hard", "fast": "fast"}
 # Retrieved sources inside a system prompt. The rest of a system prompt is the admin's own
 # instructions, which read like the attacks this filter looks for.
 CONTEXT = re.compile(r"<context>(.*?)</context>", re.S)
@@ -190,6 +192,16 @@ class Filter:
             description="Check unclear injection cases with Wolf Defender Edge, a local model "
             "(about 120 MB, downloaded once into model_dir).",
         )
+        cuts: Literal["wolf", "wolf_hard", "fast"] = Field(
+            default="wolf",
+            description="How many texts the built-in injection model hands to Wolf Defender Edge. "
+            "wolf: all unclear ones; wolf_hard: fewer, at more false alarms; fast: the fewest, "
+            "which misses most attacks. Used only with wolf.",
+        )
+        threads: int = Field(default=1, ge=1, description="ONNX threads per model run. More "
+                             "threads answer faster and use more cores.")
+        parallel_windows: bool = Field(default=False, description="Wolf Defender Edge reads the parts of a "
+                                       "long text side by side: faster, on more cores.")
         model_dir: str = Field(default="", description="Where the models are stored; empty: "
                                "patronus-models in Open WebUI's data folder.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
@@ -217,11 +229,18 @@ class Filter:
             pass  # logged; the next request reports it
 
     def _scanner_config(self):
-        return security_config(
-            [c for c in CLASSES if getattr(self.valves, c)], wolf=self.valves.wolf,
-            cache_root=self.valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
-            overrides=_overrides("Patronus Security", self.valves.scanner_config),
+        valves = self.valves
+        in_front = valves.wolf and valves.injection
+        config = security_config(
+            [c for c in CLASSES if getattr(valves, c)], wolf=valves.wolf,
+            l1_cuts=L1_CUTS[valves.cuts] if in_front else "default",
+            cache_root=valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
         )
+        if valves.threads > 1:
+            config["onnx_runtime"] = {"intra_threads": valves.threads}
+        if in_front and valves.parallel_windows:
+            config["wolf"]["execution"] = {"parallel_windows": True}
+        return merge_config(config, _overrides("Patronus Security", valves.scanner_config))
 
     def _prepare(self):
         """The scanner for the current valves, built (and its models downloaded) on first use."""

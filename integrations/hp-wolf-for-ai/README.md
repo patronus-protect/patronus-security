@@ -72,7 +72,7 @@ Every setting, with its default, is in the guardrail's template under [`template
 Each of the four guardrails takes the setting `scanner-config`: any
 [Patronus Ark Core configuration keys](../../docs/reference/configuration.md), laid over the guardrail's own
 scanner configuration. Use it for keys that have no setting of their own, such as the Wolf Defender threshold,
-the L1 cuts of a class, `max_level`, `pii_mode` or single rules.
+the thresholds of a class, `max_level`, `pii_mode` or single rules.
 
 - A mapping merges key by key into the guardrail's mapping of the same name.
 - An empty value (`null`) removes the key.

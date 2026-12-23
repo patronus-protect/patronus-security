@@ -52,6 +52,8 @@ class PatronusModerationHook(DetectorHook):
         classes: Sequence[str] = CLASSES,
         action: ModerationAction = "block",
         tiger_guard: bool = True,
+        threads: int = 1,
+        parallel_windows: bool = False,
         model_dir: str | None = None,
         download: Download = "missing",
         on_error: ErrorAction = "block",
@@ -63,6 +65,8 @@ class PatronusModerationHook(DetectorHook):
         :param classes: `"toxic_language"` and `"harmful_content"`, both by default.
         :param action: `"block"`, `"stop"` or `"monitor"`, as described above.
         :param tiger_guard: Check unclear cases with Tiger Guard, a local model downloaded once into `model_dir`.
+        :param threads: ONNX threads per model run.
+        :param parallel_windows: Tiger Guard reads the parts of a long text side by side, on more cores.
         :param model_dir: Where models are stored; `None`: the Patronus Ark Core default.
         :param download: `"missing"` downloads models once; `"never"` works offline and fails if a model is missing.
         :param on_error: What to do with a message the check fails on: `"block"` (default), `"stop"` or `"pass"`,
@@ -72,10 +76,12 @@ class PatronusModerationHook(DetectorHook):
             `PatronusModerationTextRouter`.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
             (`on_error`). `None`: no limit.
-        :raises ValueError: If `classes` is empty or unknown, or `action`, `download` or `on_error` is unknown.
+        :raises ValueError: If `classes` is empty or unknown, or `action`, `download` or `on_error` is unknown, or `threads`
+            is below 1.
         """
         super().__init__(
-            settings=ModerationSettings(classes=classes, tiger_guard=tiger_guard, model_dir=model_dir,
-                                         download=download, scanner_config=scanner_config, timeout_ms=timeout_ms),
+            settings=ModerationSettings(classes=classes, tiger_guard=tiger_guard, threads=threads,
+                                         parallel_windows=parallel_windows, model_dir=model_dir, download=download,
+                                         scanner_config=scanner_config, timeout_ms=timeout_ms),
             action=action, actions=get_args(ModerationAction), on_error=on_error, block_message=block_message,
         )

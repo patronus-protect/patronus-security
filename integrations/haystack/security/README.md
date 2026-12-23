@@ -178,13 +178,15 @@ default) is a string; `tools=["run_shell"]` limits the check to tools of these n
 |---|---|---|---|
 | `classes` | routers, security hook | all but `exfiltration` | classes to check |
 | `wolf` | routers, security hook | `True` | check a second time with Wolf Defender Edge; `False` uses the built-in models only |
+| `cuts` | routers, security hook | `"wolf"` | `wolf` hands Wolf all unclear texts, `wolf_hard` fewer at more false alarms, `fast` the fewest, which misses most attacks |
+| `threads`, `parallel_windows` | routers, security hook | `1`, `False` | ONNX threads per model run; whether Wolf reads the parts of a long text side by side. Faster, on more cores |
 | `action` | both hooks | `block` | `block`, `stop` or `monitor` |
 | `on_error` | security hook | `block` | if a check fails: `block`, `stop` or `pass` |
 | `on_error` | shell hook | `block` | if a check fails: `block` the call or `pass` it |
 | `on_ask` | shell hook | `block` | Cat answers `ask` for commands a person should confirm: `block` or `allow` |
 | `block_message` | security hook | see Step 4 | the text that replaces a flagged message |
 | `model_dir`, `download` | all | Core's folder, `"missing"` | where models live; `"never"` works offline |
-| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults, for example Wolf's threshold or the L1 cuts |
+| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults, for example Wolf's or an L1 model's threshold |
 | `timeout_ms` | routers, security hook | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and the hook then follows `on_error` |
 
 ## Step 7: Fine-tune detection

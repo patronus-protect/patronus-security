@@ -80,11 +80,12 @@ and traced. Tool results are not checked; `PatronusSecurityHook` checks them for
 |---|---|---|
 | `classes` | `["toxic_language", "harmful_content"]` | classes to check |
 | `tiger_guard` | `True` | check a second time with Tiger Guard; `False` uses the built-in models only |
+| `threads`, `parallel_windows` | `1`, `False` | ONNX threads per model run; whether Tiger Guard reads the parts of a long text side by side. Faster, on more cores |
 | `action` (hook) | `block` | `block`, `stop` or `monitor` |
 | `on_error` (hook) | `block` | if a check fails: `block`, `stop` or `pass` |
 | `block_message` (hook) | see Step 3 | the text that replaces a flagged message |
 | `model_dir`, `download` | Core's folder, `"missing"` | where models live; `"never"` works offline |
-| `scanner_config` | `None` | Ark Core configuration keys laid over the defaults, for example Tiger Guard's threshold or the L1 cuts |
+| `scanner_config` | `None` | Ark Core configuration keys laid over the defaults, for example Tiger Guard's or an L1 model's threshold |
 | `timeout_ms` | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and the hook then follows `on_error` |
 
 ## Step 5: Fine-tune detection

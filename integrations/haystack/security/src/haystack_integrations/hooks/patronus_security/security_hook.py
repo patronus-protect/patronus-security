@@ -5,7 +5,7 @@ from typing import Any, ClassVar, Literal, get_args
 from haystack.dataclasses import ChatRole
 from patronus_ark_core.presets import Download
 
-from haystack_integrations.common.patronus_security import DEFAULT_CLASSES, SecuritySettings
+from haystack_integrations.common.patronus_security import DEFAULT_CLASSES, Cuts, SecuritySettings
 from haystack_integrations.common.patronus_security.shared.hook import DetectorHook, ErrorAction
 
 SecurityAction = Literal["block", "stop", "monitor"]
@@ -54,6 +54,9 @@ class PatronusSecurityHook(DetectorHook):
         classes: Sequence[str] = DEFAULT_CLASSES,
         action: SecurityAction = "block",
         wolf: bool = True,
+        cuts: Cuts = "wolf",
+        threads: int = 1,
+        parallel_windows: bool = False,
         model_dir: str | None = None,
         download: Download = "missing",
         on_error: ErrorAction = "block",
@@ -66,6 +69,9 @@ class PatronusSecurityHook(DetectorHook):
             and tool poisoning by default.
         :param action: `"block"`, `"stop"` or `"monitor"`, as described above.
         :param wolf: Check unclear injection cases with Wolf Defender Edge, a local model of about 120 MB.
+        :param cuts: How many texts the built-in injection model hands to Wolf; see `PatronusSecurityTextRouter`.
+        :param threads: ONNX threads per model run.
+        :param parallel_windows: Wolf reads the parts of a long text side by side, on more cores.
         :param model_dir: Where models are stored; `None`: the Patronus Ark Core default.
         :param download: `"missing"` downloads models once; `"never"` works offline and fails if a model is missing.
         :param on_error: What to do with a message the check fails on: `"block"` (default), `"stop"` or `"pass"`,
@@ -76,10 +82,12 @@ class PatronusSecurityHook(DetectorHook):
             `PatronusSecurityTextRouter`.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
             (`on_error`). `None`: no limit.
-        :raises ValueError: If `classes` is empty or unknown, or `action`, `download` or `on_error` is unknown.
+        :raises ValueError: If `classes` is empty or unknown, or `action`, `cuts`, `download` or `on_error` is unknown, or
+            `threads` is below 1.
         """
         super().__init__(
-            settings=SecuritySettings(classes=classes, wolf=wolf, model_dir=model_dir, download=download,
+            settings=SecuritySettings(classes=classes, wolf=wolf, cuts=cuts, threads=threads,
+                                      parallel_windows=parallel_windows, model_dir=model_dir, download=download,
                                       scanner_config=scanner_config, timeout_ms=timeout_ms),
             action=action, actions=get_args(SecurityAction), on_error=on_error, block_message=block_message,
         )

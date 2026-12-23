@@ -43,7 +43,7 @@ higher threshold reports fewer unclear cases as injection:
 {"wolf": {"threshold": 0.7}}
 ```
 
-The same way you can set the L1 cuts of a class (`cascade.modules.<class>`), stop at L1
+The same way you can set the thresholds of a class (`cascade.modules.<class>`), stop at L1
 (`max_level`), pick the personal data and secrets modes (`pii_mode`, `dlp_mode`) or switch single
 rules on or off (`rules`). If the value is not a JSON object, or Core does not accept a key, the
 filter stops every chat with a message that names the problem until you fix or empty the value.

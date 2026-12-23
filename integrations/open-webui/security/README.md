@@ -52,6 +52,9 @@ Open the filter's **Valves** (gear icon):
 | `tool_poisoning` | on | tool descriptions and results that steer the model |
 | `exfiltration` | off | attempts to send chat data to outside addresses; off by default, see *How well it works* |
 | `wolf` | on | check unclear prompt injection cases with Wolf Defender Edge |
+| `cuts` | `wolf` | `wolf` hands Wolf all unclear texts, `wolf_hard` fewer at more false alarms, `fast` the fewest, which misses most attacks |
+| `threads` | `1` | ONNX threads per model run; more are faster on more cores |
+| `parallel_windows` | off | Wolf reads the parts of a long text side by side: faster, on more cores |
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | in `monitor` mode, show a notice when something was found |
 | `scanner_config` | empty | Patronus Ark Core settings laid over this filter's defaults, as a JSON object; see [Fine-tune detection](../README.md#fine-tune-detection) |

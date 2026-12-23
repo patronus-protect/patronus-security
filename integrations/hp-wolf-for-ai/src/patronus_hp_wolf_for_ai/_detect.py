@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Guardrails that find classes in a text (prompt attacks, harmful content) and block or record the message."""
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from patronus_ark_core.presets import detected
 from sail.agent_firewall.models import Decision, Outcome, Result
@@ -22,6 +22,18 @@ class ClassGuardrail(TextGuardrail):
         super().configure(settings)
         self.classes = settings.names("classes", self.default, self.valid)
         self.model = settings.flag(self.model_setting, True)
+        threads = settings.count("threads", 1)
+        #: Core keys for `threads` and `parallel-windows`; empty for Core's defaults.
+        self.speed: dict[str, Any] = {"onnx_runtime": {"intra_threads": threads}} if threads > 1 else {}
+        if settings.flag("parallel-windows", False) and self.model_runs():
+            self.speed[self.model_setting.replace("-", "_")] = {"execution": {"parallel_windows": True}}
+
+    def base_settings(self) -> set[str]:
+        return super().base_settings() | {"threads", "parallel-windows"}
+
+    def model_runs(self) -> bool:
+        """Whether the model for unclear cases is on and has a class to check."""
+        return self.model
 
     def evaluate(self, result: Result) -> Decision:
         """The first checked text with a finding decides; a block ends the check. A text that could not be checked

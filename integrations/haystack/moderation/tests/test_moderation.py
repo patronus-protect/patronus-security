@@ -104,3 +104,10 @@ def test_router_and_hook_survive_serialization():
     assert loaded.to_dict() == hook.to_dict()
     assert loaded._settings.detector.config == hook._settings.detector.config
     assert loaded._settings.detector.timeout_ms == 500
+
+
+def test_threads_and_parallel_windows_reach_the_scanner():
+    config = PatronusModerationHook(threads=2, parallel_windows=True)._settings.detector.config
+    assert config["onnx_runtime"] == {"intra_threads": 2}
+    assert config["tiger_guard"] == {"execution": {"parallel_windows": True}}
+    assert "tiger_guard" not in PatronusModerationTextRouter(parallel_windows=True, **FAST).detector.config
