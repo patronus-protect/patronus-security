@@ -1,26 +1,47 @@
-# Patronus Privacy for Pi
+# Patronus Privacy: PII redaction and secret masking for the Pi coding agent
 
 Masks PII and secrets before the model reads them: emails, phone numbers, card numbers, IBANs, API
 keys, passwords and private keys, in your messages, tool results, answers and shell output. It runs on
 your CPU: no API key, nothing sent anywhere. Findings become `[EMAIL]`, `[CREDENTIAL]` and so on.
 Your session keeps the originals. Masked texts are kept, so the history is not checked again on each call.
 
-Compared with other Pi packages, on the same 100 personal-data and 100 secret samples in Pi 1.11: it
-masked 94 and 100, with 14 and 1 false alarms on 100 look-alikes each. leakshield masked 46 and 38;
-@spences10/pi-redact, @buyong/pi-redact and pi-warden look for secrets only and masked 51 to 58.
+## Install
+
+```bash
+pi install npm:@patronus-protect/pi-privacy
+```
+
+## What the model sees
 
 ```text
 customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.
 the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
 ```
 
-Flag: `--patronus-privacy pii` (default `pii,dlp`).
+Flag: `--patronus-privacy pii` masks personal data only (default `pii,dlp`: personal data and secrets).
 
-The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core). If
-the check fails, the text is withheld.
+## Compared with pi-warden, leakshield and pi-redact
 
-```bash
-pi install npm:@patronus-protect/pi-privacy
-```
+100 texts with a secret and 100 with personal data in Pi 1.11, and as many look-alikes that must stay
+unchanged:
 
-More, with the other two packages, speed and limits: [Patronus for Pi](https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi).
+| Package | Secrets masked | Secret false alarms | Personal data masked | Personal data false alarms |
+|---|---:|---:|---:|---:|
+| **Patronus Privacy** | **100** | **1** | **94** | 14 |
+| @spences10/pi-redact | 58 | 19 | – | 3 |
+| @buyong/pi-redact | 58 | 18 | – | 3 |
+| pi-warden | 51 | 7 | – | 3 |
+| leakshield | 38 | 13 | 46 | 21 |
+
+"–": does not look for personal data. The texts come from our own test data, so expect a smaller lead on
+yours. [Method, versions and where the others are ahead](https://github.com/patronus-protect/patronus-security/blob/main/integrations/pi/COMPARISON.md).
+
+The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
+is open source. If a check fails, the text is withheld.
+
+## More Patronus packages for Pi
+
+- [`@patronus-protect/pi-security`](https://www.npmjs.com/package/@patronus-protect/pi-security): stops prompt injection, jailbreaks and dangerous `bash` commands
+- [`@patronus-protect/pi-moderation`](https://www.npmjs.com/package/@patronus-protect/pi-moderation): blocks toxic and harmful content
+
+All flags, speed and limits: [Patronus for Pi](https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi).

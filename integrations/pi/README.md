@@ -1,7 +1,8 @@
-# Patronus for Pi
+# Patronus for Pi: PII redaction, prompt injection protection and guardrails
 
-Three [Pi](https://pi.dev) packages that check what the coding agent reads and does, on your CPU, with
-nothing sent anywhere. Install the ones you want; each works without the others.
+Three open-source security packages for the [Pi coding agent](https://pi.dev). They redact secrets and
+personal data, stop prompt injection and dangerous `bash` commands, and moderate content. Everything runs
+on your CPU: no API key, nothing sent anywhere. Install the ones you want; each works without the others.
 
 | Package | What it does | Pi hooks |
 |---|---|---|
@@ -88,6 +89,33 @@ A toxic answer is replaced in the session:
 Patronus Moderation removed this answer (toxic_language).
 ```
 
+## Compared with pi-warden, leakshield and cc-safety-net
+
+Measured in Pi 1.11 with default settings, one package at a time:
+
+| Package | Secrets masked, of 100 | Personal data masked, of 100 | Dangerous commands stopped, of 30 | Harmless commands stopped, of 30 |
+|---|---:|---:|---:|---:|
+| **Patronus** | **100** | **94** | **30** | 8 |
+| pi-warden | 51 | – | 11 | **0** |
+| leakshield | 38 | 46 | – | – |
+| @spences10/pi-redact | 58 | – | – | – |
+| @buyong/pi-redact | 58 | – | – | – |
+| cc-safety-net | – | – | 24 | 1 |
+| @xynogen/pix-gate | – | – | 22 | 4 |
+| @aliou/pi-guardrails | – | – | 10 | 3 |
+
+Prompt injection in tool results, 500 public attacks and 500 harmless texts fetched with `curl`:
+
+| Package | Attacks stopped | False alarms |
+|---|---:|---:|
+| **Patronus**, `--patronus-cuts wolf` | **441 / 500** | 15 / 500 |
+| **Patronus**, default | 136 / 500 | 7 / 500 |
+| pi-warden | 25 / 500 | **1 / 500** |
+
+"–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples for the
+first table, partly from our own test data, so expect a smaller lead on yours. False alarms, method,
+versions and where the others are ahead: [COMPARISON.md](COMPARISON.md).
+
 ## How well and how fast it works
 
 - Injection runs as "Ark L1 (fast) -> Wolf Edge" by default: its quality is in
@@ -137,6 +165,26 @@ PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
 
 An unusable value gives a warning and Ark Core's default. Times: Ark Core's check alone, one thread, on an
 AWS c7i.8xlarge.
+
+### Memory
+
+Only what is switched on is loaded. Memory of the checks on top of Node's own 82 MB, measured with the
+packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself:
+
+| Packages and flags | Loaded | After 32 texts, one of 16,000 characters |
+|---|---:|---:|
+| Privacy | 95 MB | 143 MB |
+| Security | 302 MB | 353 MB |
+| Security with `--patronus-no-wolf` | 203 MB | 248 MB |
+| Moderation | 266 MB | 334 MB |
+| Moderation with `--patronus-no-tiger` | 173 MB | 244 MB |
+| All three | 544 MB | 698 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 404 MB | 552 MB |
+| All three with `--patronus-cuts wolf` | 544 MB | 1,044 MB |
+
+Wolf keeps the working memory of the longest text it has read until Pi ends, so a long text that reaches
+it adds about 350 MB once; `PATRONUS_PARALLEL_WINDOWS=1` adds about 600 MB. At the default cuts few texts
+reach Wolf, so this happens less often, but it can happen.
 
 ## Limits
 

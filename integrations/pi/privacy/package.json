@@ -1,10 +1,10 @@
 {
   "name": "@patronus-protect/pi-privacy",
   "version": "0.1.0",
-  "description": "Masks PII and secrets (emails, phone numbers, cards, IBANs, API keys, passwords, private keys) before the Pi model reads them. Local and offline, no API key.",
+  "description": "PII redaction and DLP for Pi: masks secrets and personal data (emails, phone numbers, cards, IBANs, API keys, passwords, private keys) before the model reads them. Local and offline, no API key.",
   "license": "MIT",
-  "keywords": ["pi-package", "pi-extension", "pii", "secrets", "api-key", "redaction", "masking", "dlp", "privacy", "guardrails", "offline", "patronus"],
-  "repository": { "type": "git", "url": "https://github.com/patronus-protect/patronus-security", "directory": "integrations/pi/privacy" },
+  "keywords": ["pi-package", "pi-extension", "pi", "pi-coding-agent", "pii", "secrets", "api-key", "credentials", "sensitive-data", "redact", "redaction", "mask", "masking", "anonymize", "dlp", "privacy", "security", "guardrails", "offline", "patronus"],
+  "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/pi/privacy" },
   "type": "module",
   "files": ["src", "README.md"],
   "pi": { "extensions": ["./src/index.ts"] },
