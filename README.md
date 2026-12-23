@@ -113,7 +113,7 @@ personal data and secrets, stop prompt injection and moderate content, without a
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><img src="https://avatars.githubusercontent.com/u/51827949?s=96&amp;v=4" width="44" height="44" alt="Haystack"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><b>Haystack</b></a><br>
-      <sub>Components and Agent hooks<br>for pipelines</sub><br><br>
+      <sub>Components and hooks<br>for pipelines and agents</sub><br><br>
       <a href="https://pypi.org/project/patronus-haystack-privacy/"><img src="https://img.shields.io/pypi/v/patronus-haystack-privacy?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=privacy" alt="privacy on PyPI"></a><br>
       <a href="https://pypi.org/project/patronus-haystack-security/"><img src="https://img.shields.io/pypi/v/patronus-haystack-security?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=security" alt="security on PyPI"></a><br>
       <a href="https://pypi.org/project/patronus-haystack-moderation/"><img src="https://img.shields.io/pypi/v/patronus-haystack-moderation?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=moderation" alt="moderation on PyPI"></a>
