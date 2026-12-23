@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "patronus-haystack-security"
-version = "0.1.0"
+version = "0.1.1"
 description = "Haystack routers and an Agent hook that stop prompt injection, jailbreaks and prompt extraction with Patronus Ark Core, locally on the CPU"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,7 +18,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
 ]
-dependencies = ["haystack-ai>=3.2.0", "patronus-ark-core>=0.1.21"]
+dependencies = ["haystack-ai>=3.2.0", "patronus-ark-core>=0.2.0"]
 
 [project.urls]
 Source = "https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack/security"

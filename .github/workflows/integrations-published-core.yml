@@ -1,0 +1,59 @@
+name: Integrations on published Core
+
+# The workflow of each integration tests it with the Core of the commit. This one tests it with the oldest
+# published Core it accepts, as a user may have it. HP Wolf for AI is left out: its tests need HP's installer.
+on:
+  pull_request:
+    paths:
+      - integrations/**
+      - .github/workflows/integrations-published-core.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - folder: haystack
+            install: haystack-ai $(dirname integrations/haystack/*/pyproject.toml)
+          - folder: open-webui
+            install: pydantic
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          core=$(grep -rhoE 'patronus-ark-core>=[0-9.]+' integrations/${{ matrix.folder }} --include='*.toml' --include='*.py' | sort -uV | head -1)
+          python -m pip install "${core/>=/==}" pytest ${{ matrix.install }}
+          python -m pip show patronus-ark-core
+      - run: python -m pytest integrations/${{ matrix.folder }} --ignore=integrations/open-webui/e2e -q
+
+  node:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [lm-studio/guard, mastra, pi]
+    defaults:
+      run:
+        working-directory: integrations/${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install
+        run: |
+          core=$(grep -rhoE '"@patronus-protect/ark-core": "\^[0-9.]+' . --include=package.json --exclude-dir=node_modules | grep -oE '[0-9.]+$' | sort -uV | head -1)
+          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund --no-save "@patronus-protect/ark-core@$core"
+          npm ls @patronus-protect/ark-core
+      - run: npm run typecheck
+      - run: npm test
