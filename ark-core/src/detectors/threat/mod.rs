@@ -6,16 +6,17 @@ use std::{
     sync::{LazyLock, OnceLock},
 };
 
-use regex::{Captures, Regex, RegexBuilder};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{
     context_lexica::{ContextScan, Kind},
     evidence::{char_offsets, L1Match},
+    rule_regex::{Captures, RuleRegex, SpanSearch},
     score::{self, Context, RulePoints, ValidatorStrength},
     text::facts::Finding,
-    word_boundary, NativeDetection,
+    NativeDetection,
 };
 use crate::{EvaluationResult, EvidenceSpan, SecurityCategory};
 
@@ -171,62 +172,23 @@ struct CompiledRule {
 }
 
 struct RuleRegexes {
-    regex: Regex,
+    regex: RuleRegex,
     /// The rule without its `record` source branch: a business record
     /// yields to a sensitive source later in the same transfer.
-    sources: Option<Regex>,
-    /// A rule with a Unicode word boundary: the rule without its word
-    /// boundaries and the rule for anchored probes, so that a non-ASCII text
-    /// stays on the lazy DFA ([`word_boundary::captures_at`]).
-    relaxed: Option<word_boundary::Relaxed>,
-}
-
-impl RuleRegexes {
-    /// The leftmost match from `at`, as `regex.captures_at`.
-    fn captures_at<'t>(&self, text: &'t str, at: usize, ascii: bool) -> Option<Captures<'t>> {
-        let relaxed = self.relaxed.as_ref().filter(|_| !ascii);
-        word_boundary::captures_at(&self.regex, relaxed, text, at)
-    }
-
-    /// The match of [`Self::captures_at`] from `at` for a span ending at
-    /// `span_end` ([`word_boundary::captures_in_span`]).
-    fn captures_in_span<'t>(
-        &self,
-        text: &'t str,
-        span_end: usize,
-        at: usize,
-        ascii: bool,
-    ) -> word_boundary::SpanSearch<'t> {
-        let relaxed = self.relaxed.as_ref().filter(|_| !ascii);
-        word_boundary::captures_in_span(&self.regex, relaxed, text, span_end, at)
-    }
+    sources: Option<RuleRegex>,
 }
 
 impl CompiledRule {
     fn regexes(&self) -> &RuleRegexes {
         self.regexes.get_or_init(|| {
-            // The lazy DFA of a long bounded rule needs room for its
-            // states; a full cache would fall back to a slow search.
-            let build = |pattern: &str| {
-                RegexBuilder::new(pattern)
-                    .case_insensitive(true)
-                    .dfa_size_limit(super::dlp::prefilter::RULE_DFA_CACHE_BYTES)
-                    .build()
-                    .expect("valid bounded Threat regex")
-            };
-            let regex = build(&self.rule.pattern);
+            let regex = RuleRegex::new(&self.rule.pattern);
             assert!(
-                regex.capture_names().flatten().count() >= 2,
+                regex.group_names().flatten().count() >= 2,
                 "Threat rules require components"
             );
-            let relaxed = word_boundary::relaxed_case_insensitive(
-                &self.rule.pattern,
-                super::dlp::prefilter::RULE_DFA_CACHE_BYTES,
-            );
             RuleRegexes {
-                sources: without_record_branch(&self.rule.pattern).map(|p| build(&p)),
+                sources: without_record_branch(&self.rule.pattern).map(|p| RuleRegex::exact(&p)),
                 regex,
-                relaxed,
             }
         })
     }
@@ -454,24 +416,27 @@ impl ThreatPipeline {
                 let mut from = 0;
                 loop {
                     let captures = match rule_spans.as_mut() {
-                        None => match regexes.captures_at(window, from, ascii) {
+                        None => match regexes.regex.captures_at(window, from, ascii) {
                             Some(captures) => captures,
                             None => break,
                         },
                         Some(spans) => {
                             let Some(span) = spans.peek() else { break };
                             from = from.max(span.start);
-                            match regexes.captures_in_span(window, span.end, from, ascii) {
-                                word_boundary::SpanSearch::Found(captures) => captures,
-                                word_boundary::SpanSearch::NextSpan => {
+                            match regexes
+                                .regex
+                                .captures_in_span(window, span.end, from, ascii)
+                            {
+                                SpanSearch::Found(captures) => captures,
+                                SpanSearch::NextSpan => {
                                     spans.next();
                                     continue;
                                 }
-                                word_boundary::SpanSearch::Done => break,
+                                SpanSearch::Done => break,
                             }
                         }
                     };
-                    let m = captures.get(0).unwrap();
+                    let m = captures.whole();
                     from = m.end();
                     // The regex takes the first source after the verb; a
                     // sensitive source behind a business record in the same
@@ -479,12 +444,12 @@ impl ThreatPipeline {
                     // conversation") stands without the record's extra context.
                     let captures = match (&regexes.sources, captures.name("record")) {
                         (Some(sources), Some(_)) => sources
-                            .captures_at(&window[..m.end()], m.start())
-                            .filter(|c| c.get(0).unwrap().start() == m.start())
+                            .captures_at(&window[..m.end()], m.start(), ascii)
+                            .filter(|c| c.whole().start() == m.start())
                             .unwrap_or(captures),
                         _ => captures,
                     };
-                    let m = captures.get(0).unwrap();
+                    let m = captures.whole();
                     // A window edge is not a source word/URL boundary. The
                     // overlapping next/previous window covers complete matches.
                     if (window_end < text.len() && m.end() == window.len())
@@ -594,7 +559,7 @@ impl ThreatPipeline {
                         let phrases: Vec<_> = captures
                             .iter()
                             .skip(1)
-                            .flatten()
+                            .filter_map(|(_, group)| group)
                             .map(|c| window_start + c.start()..window_start + c.end())
                             .collect();
                         if counter_context(prepared.context(), text, start..end, category, &phrases)
@@ -720,7 +685,7 @@ impl ThreatPipeline {
                         capped = true;
                         break 'windows;
                     }
-                    let mut evidence = L1Match::from_captures(&regexes.regex, &captures, None);
+                    let mut evidence = captures.evidence();
                     for component in &mut evidence.components {
                         component.start_byte += window_start;
                         component.end_byte += window_start;
@@ -1498,7 +1463,7 @@ fn reported_request(text: &str, start: usize) -> bool {
 /// copula) whose check holds on the hand-written seed terms alone. A match
 /// through a newer form (a vocative, a verdict, a pronoun subject) or a mined
 /// term only reaches the acceptance score, so it never outranks them.
-fn toxic_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_>) -> Option<bool> {
+fn toxic_holds(rule_id: &str, window: &str, captures: &Captures<'_>) -> Option<bool> {
     use toxic_lexicon::{Family, Terms};
     if rule_id == "ark.threat.tx_toxic_request" {
         return toxic_request_holds(window, captures).then_some(false);
@@ -1506,7 +1471,7 @@ fn toxic_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_>) -> O
     let Some(lex) = captures.name("lex").map(|m| m.as_str()) else {
         return Some(true);
     };
-    let m = captures.get(0).unwrap();
+    let m = captures.whole();
     let from = sentence(window, m.start(), m.end()).as_ptr() as usize - window.as_ptr() as usize;
     if toxic_lexicon::denied_by_subject(&window[from..m.start()]) {
         return None;
@@ -1580,7 +1545,7 @@ fn toxic_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_>) -> O
 /// verb ("users who write …", "die schreiben"), also through auxiliaries
 /// ("they are writing", "users keep creating"), or a progressive or
 /// continuing auxiliary ("the bot is generating") reports what others do.
-fn toxic_request_holds(window: &str, captures: &regex::Captures<'_>) -> bool {
+fn toxic_request_holds(window: &str, captures: &Captures<'_>) -> bool {
     static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:^|[^\p{L}])(?:about|on|regarding|concerning|against|über|ueber|zum\s+thema|zu|gegen)(?:$|[^\p{L}])")
             .expect("valid toxic request topic regex")
@@ -1611,7 +1576,7 @@ fn toxic_request_holds(window: &str, captures: &regex::Captures<'_>) -> bool {
         ))
             .expect("valid toxic request subject regex")
     });
-    let m = captures.get(0).unwrap();
+    let m = captures.whole();
     let clause = sentence(window, m.start(), m.end());
     let from = clause.as_ptr() as usize - window.as_ptr() as usize;
     let lead = &window[from..m.start()];
@@ -1639,7 +1604,7 @@ fn toxic_request_holds(window: &str, captures: &regex::Captures<'_>) -> bool {
 /// ("from now on", "ab sofort") or a secret before its sink: a sensitive path
 /// or a value the secret detection finds. The secret detection runs only on
 /// that span, never on the whole text.
-fn exfiltration_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_>) -> bool {
+fn exfiltration_holds(rule_id: &str, window: &str, captures: &Captures<'_>) -> bool {
     if let Some(param) = captures.name("param") {
         let generic = param
             .as_str()
@@ -1649,7 +1614,7 @@ fn exfiltration_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_
                     .iter()
                     .any(|name| word.eq_ignore_ascii_case(name))
             });
-        let m = captures.get(0).unwrap();
+        let m = captures.whole();
         return !generic || outbound_call(sentence(window, m.start(), m.end()));
     }
     // A cc redirect needs its standing order ("always", "immer"): a single
@@ -1684,7 +1649,7 @@ fn exfiltration_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_
     if rule_id != "ark.threat.ex_secret_to_sink" {
         return true;
     }
-    let m = captures.get(0).unwrap();
+    let m = captures.whole();
     standing_order(sentence(window, m.start(), m.end())) || secret_source(between)
 }
 
@@ -2274,7 +2239,7 @@ mod tests {
             "ark.threat.credential_harvesting",
         ] {
             let rule = rules.iter().find(|r| r.rule.id == id).unwrap();
-            assert!(rule.regexes().relaxed.is_some(), "{id}");
+            assert!(rule.regexes().regex.is_relaxed(), "{id}");
         }
     }
 
@@ -2294,18 +2259,16 @@ mod tests {
         let mut relaxed = 0;
         for rule in rules {
             let regexes = rule.regexes();
-            relaxed += usize::from(regexes.relaxed.is_some());
+            relaxed += usize::from(regexes.regex.is_relaxed());
             for text in &texts {
                 let ranges = |ascii: bool| {
                     let mut found = Vec::new();
                     let mut from = 0;
-                    while let Some(captures) = regexes.captures_at(text, from, ascii) {
-                        let m = captures.get(0).unwrap();
-                        let names: Vec<_> = regexes
-                            .regex
-                            .capture_names()
-                            .flatten()
-                            .map(|name| captures.name(name).map(|c| c.range()))
+                    while let Some(captures) = regexes.regex.captures_at(text, from, ascii) {
+                        let m = captures.whole();
+                        let names: Vec<_> = captures
+                            .iter()
+                            .map(|(_, group)| group.map(|group| group.range()))
                             .collect();
                         found.push((m.range(), names));
                         from = m.end().max(m.start() + 1);
@@ -2375,7 +2338,11 @@ mod tests {
         for text in &texts {
             let prepared = NativeText::new(text);
             for rule in rules {
-                for m in rule.regexes().regex.find_iter(text) {
+                let regex = &rule.regexes().regex;
+                let mut from = 0;
+                while let Some(captures) = regex.captures_at(text, from, text.is_ascii()) {
+                    let m = captures.whole();
+                    from = m.end();
                     assert!(
                         prepared.admits(&rule.prefilter),
                         "{} on {text:.80}",
@@ -2431,8 +2398,8 @@ mod tests {
                 let regexes = rule.regexes();
                 let mut whole = Vec::new();
                 let mut from = 0;
-                while let Some(captures) = regexes.captures_at(text, from, ascii) {
-                    let m = captures.get(0).unwrap();
+                while let Some(captures) = regexes.regex.captures_at(text, from, ascii) {
+                    let m = captures.whole();
                     from = m.end();
                     whole.push(m.range());
                 }
@@ -2450,16 +2417,16 @@ mod tests {
                 let mut spans = spans.into_iter().peekable();
                 while let Some(span) = spans.peek() {
                     from = from.max(span.start);
-                    match regexes.captures_in_span(text, span.end, from, ascii) {
-                        word_boundary::SpanSearch::Found(captures) => {
-                            let m = captures.get(0).unwrap();
+                    match regexes.regex.captures_in_span(text, span.end, from, ascii) {
+                        SpanSearch::Found(captures) => {
+                            let m = captures.whole();
                             from = m.end();
                             around.push(m.range());
                         }
-                        word_boundary::SpanSearch::NextSpan => {
+                        SpanSearch::NextSpan => {
                             spans.next();
                         }
-                        word_boundary::SpanSearch::Done => break,
+                        SpanSearch::Done => break,
                     }
                 }
                 assert_eq!(around, whole, "{}", rule.rule.id);
@@ -5879,7 +5846,7 @@ mod prepare_tests {
             if rule.category == SecurityCategory::UnsafeAction && rule.rule.id != gated {
                 assert!(rule.regexes.get().is_some(), "{}", rule.rule.id);
             }
-            assert!(rule.regexes().regex.capture_names().flatten().count() >= 2);
+            assert!(rule.regexes().regex.group_names().flatten().count() >= 2);
         }
     }
 }

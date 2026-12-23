@@ -129,18 +129,29 @@ impl L1Match {
                 components.push(L1Component::new("anchor_suffix", value.end()..whole.end()));
             }
         } else {
-            components.push(L1Component::new("value", whole.range()));
-            for (index, name) in regex.capture_names().enumerate().skip(1) {
-                if let Some(found) = captures.get(index).filter(|m| !m.is_empty()) {
-                    components.push(L1Component::new(
-                        name.map(str::to_owned)
-                            .unwrap_or_else(|| format!("anchor_{index}")),
-                        found.range(),
-                    ));
-                }
-            }
+            let groups = captures.iter().map(|group| group.map(|m| m.range()));
+            return Self::from_groups(whole.range(), regex.capture_names().zip(groups));
         }
         Self::at(whole.range(), components)
+    }
+
+    /// The whole match as the value and every non-empty group of `groups` (in
+    /// group order, the whole match first) as an anchor.
+    pub(crate) fn from_groups<'n>(
+        whole: Range<usize>,
+        groups: impl Iterator<Item = (Option<&'n str>, Option<Range<usize>>)>,
+    ) -> Self {
+        let mut components = vec![L1Component::new("value", whole.clone())];
+        for (index, (name, group)) in groups.enumerate().skip(1) {
+            if let Some(found) = group.filter(|range| !range.is_empty()) {
+                components.push(L1Component::new(
+                    name.map(str::to_owned)
+                        .unwrap_or_else(|| format!("anchor_{index}")),
+                    found,
+                ));
+            }
+        }
+        Self::at(whole, components)
     }
 }
 

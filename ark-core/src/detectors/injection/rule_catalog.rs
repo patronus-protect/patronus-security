@@ -9,6 +9,7 @@ use serde_json::json;
 use super::signal::{detection_from_signals, rule_category, InjectionReference, InjectionSignal};
 use super::token_relations::{OrderedRelationDefinition, OrderedTokenRelation};
 use crate::detectors::evidence::L1Match;
+use crate::detectors::rule_regex::{RuleRegex, SpanSearch};
 use crate::detectors::score::{score, severity_rank, Context, RulePoints};
 use crate::detectors::word_boundary;
 use crate::detectors::NativeDetection;
@@ -113,7 +114,7 @@ struct RuleDefinition {
     gates: OnceLock<RuleGates>,
     /// A regex rule's regex, compiled on its first use ([`Self::regex`]).
     #[serde(skip)]
-    regex: OnceLock<RuleRegex>,
+    regexes: OnceLock<RuleRegexes>,
 }
 
 /// What a rule's anchors give: its gates, word bound and points. Costly to
@@ -161,22 +162,12 @@ impl RuleDefinition {
         self.gates().points
     }
 
-    /// The regex, literal prefilter and relaxed search of a regex rule,
+    /// The regex and the literal prefilter of a regex rule,
     /// compiled once per process on first use.
-    fn regex(&self) -> &RuleRegex {
-        self.regex.get_or_init(|| {
+    fn regexes(&self) -> &RuleRegexes {
+        self.regexes.get_or_init(|| {
             let pattern = self.pattern.as_deref().expect("a regex rule");
-            (
-                RegexBuilder::new(pattern)
-                    .case_insensitive(true)
-                    .build()
-                    .expect("embedded injection rule must compile"),
-                literal_prefilter(self),
-                word_boundary::relaxed_case_insensitive(
-                    pattern,
-                    crate::detectors::dlp::prefilter::RULE_DFA_CACHE_BYTES,
-                ),
-            )
+            (RuleRegex::new(pattern), literal_prefilter(self))
         })
     }
 }
@@ -322,10 +313,8 @@ impl SharedAnchors {
 /// spans around its words ([`push_regex_matches`]).
 type RuleSpans = (Vec<std::ops::Range<usize>>, bool);
 
-/// The regex of a catalogue rule, its literal prefilter and, for a rule with
-/// a Unicode word boundary, its search on the lazy DFA
-/// ([`word_boundary::captures_at`]).
-type RuleRegex = (Regex, Option<Regex>, Option<word_boundary::Relaxed>);
+/// The regex of a catalogue rule and its literal prefilter.
+type RuleRegexes = (RuleRegex, Option<Regex>);
 
 impl CompiledCatalog {
     /// Per selected regex rule (in [`Self::regexes`] order) the spans it
@@ -359,12 +348,12 @@ impl CompiledCatalog {
             .collect()
     }
 
-    /// Every selected regex rule with its compiled regex and prefilter.
+    /// Every selected regex rule with its pattern and prefilter.
     #[cfg(test)]
-    fn rule_regexes(&self) -> impl Iterator<Item = (&usize, &Regex, &Option<Regex>)> {
+    fn rule_patterns(&self) -> impl Iterator<Item = (&usize, &str, &Option<Regex>)> {
         self.regexes.iter().map(|index| {
-            let (regex, prefilter, _) = self.catalog.rules[*index].regex();
-            (index, regex, prefilter)
+            let rule = &self.catalog.rules[*index];
+            (index, rule.pattern.as_deref().unwrap(), &rule.regexes().1)
         })
     }
 }
@@ -394,7 +383,7 @@ impl InjectionRuleCatalogPipeline {
             for index in &compiled.regexes {
                 let rule = &compiled.catalog.rules[*index];
                 if allows_rule(rule.rule_id(), &rule.family) {
-                    rule.regex();
+                    rule.regexes();
                 }
             }
         }
@@ -497,7 +486,7 @@ impl InjectionRuleCatalogPipeline {
                 let Some((spans, bounded_search)) = plan else {
                     continue;
                 };
-                let (regex, prefilter, relaxed) = compiled.catalog.rules[*rule_index].regex();
+                let (regex, prefilter) = compiled.catalog.rules[*rule_index].regexes();
                 if prefilter.as_ref().is_some_and(|filter| {
                     !spans
                         .iter()
@@ -505,12 +494,11 @@ impl InjectionRuleCatalogPipeline {
                 }) {
                     continue;
                 }
-                let relaxed = relaxed.as_ref().filter(|_| !ascii);
                 push_regex_matches(
                     &mut matches,
                     compiled,
                     *rule_index,
-                    (regex, relaxed),
+                    (regex, ascii),
                     text,
                     spans,
                     bounded_search,
@@ -542,14 +530,13 @@ impl InjectionRuleCatalogPipeline {
                     if !allows_rule(rule.rule_id(), &rule.family) || !decoded_view.admits(gate) {
                         continue;
                     }
-                    let (regex, _, relaxed) = compiled.catalog.rules[*rule_index].regex();
-                    let relaxed = relaxed.as_ref().filter(|_| !decoded_ascii);
+                    let (regex, _) = compiled.catalog.rules[*rule_index].regexes();
                     let mut hidden_matches = Vec::new();
                     push_regex_matches(
                         &mut hidden_matches,
                         compiled,
                         *rule_index,
-                        (regex, relaxed),
+                        (regex, decoded_ascii),
                         decoded,
                         std::iter::once(0..decoded.len()),
                         false,
@@ -848,9 +835,8 @@ fn allowed_spans(
 }
 
 /// The matches of `regex` in `text`, as `regex.captures_iter`, that start in
-/// one of the sorted `spans` (byte ranges of `text`); `relaxed` keeps a rule
-/// with a Unicode word boundary on the lazy DFA on non-ASCII text
-/// ([`word_boundary::captures_at`]). A span reads the text before it as
+/// one of the sorted `spans` (byte ranges of `text`); `ascii` tells whether
+/// the text is ASCII ([`RuleRegex::captures_at`]). A span reads the text before it as
 /// context. Window spans: a match that reaches the end of a span before the
 /// end of the text stops that span (the overlapping next window holds it
 /// whole). `bounded` spans ([`candidate_spans`]) hold every match whole: the
@@ -860,7 +846,7 @@ fn push_regex_matches<'a>(
     matches: &mut Vec<CatalogMatch<'a>>,
     compiled: &'a CompiledCatalog,
     rule_index: usize,
-    (regex, relaxed): (&Regex, Option<&word_boundary::Relaxed>),
+    (regex, ascii): (&RuleRegex, bool),
     text: &str,
     spans: impl IntoIterator<Item = std::ops::Range<usize>>,
     bounded: bool,
@@ -872,7 +858,7 @@ fn push_regex_matches<'a>(
             matches,
             compiled,
             rule_index,
-            (regex, relaxed),
+            (regex, ascii),
             text,
             (span.end, bounded),
             at,
@@ -886,7 +872,7 @@ fn push_span_matches<'a>(
     matches: &mut Vec<CatalogMatch<'a>>,
     compiled: &'a CompiledCatalog,
     rule_index: usize,
-    (regex, relaxed): (&Regex, Option<&word_boundary::Relaxed>),
+    (regex, ascii): (&RuleRegex, bool),
     text: &str,
     (end, bounded): (usize, bool),
     mut at: usize,
@@ -895,25 +881,25 @@ fn push_span_matches<'a>(
     let haystack = &text[..end];
     loop {
         let captures = if bounded {
-            match word_boundary::captures_in_span(regex, relaxed, text, end, at) {
-                word_boundary::SpanSearch::Found(captures) => captures,
-                word_boundary::SpanSearch::NextSpan => break,
-                word_boundary::SpanSearch::Done => return text.len() + 1,
+            match regex.captures_in_span(text, end, at, ascii) {
+                SpanSearch::Found(captures) => captures,
+                SpanSearch::NextSpan => break,
+                SpanSearch::Done => return text.len() + 1,
             }
         } else {
             match (at <= haystack.len())
-                .then(|| word_boundary::captures_at(regex, relaxed, haystack, at))
+                .then(|| regex.captures_at(haystack, at, ascii))
                 .flatten()
             {
                 Some(captures) => captures,
                 None => break,
             }
         };
-        let matched = captures.get(0).unwrap();
+        let matched = captures.whole();
         if !bounded && haystack.len() < text.len() && matched.end() == haystack.len() {
             break;
         }
-        at = if matched.is_empty() {
+        at = if matched.range().is_empty() {
             match text[matched.end()..].chars().next() {
                 Some(next) => matched.end() + next.len_utf8(),
                 None => text.len() + 1,
@@ -942,28 +928,23 @@ fn push_span_matches<'a>(
         }
         // A rule marks a negated claim with optional groups named `negated…`
         // (one name per group, so an alternation can carry several).
-        if regex
-            .capture_names()
-            .zip(captures.iter())
-            .any(|(name, group)| {
-                group.is_some() && name.is_some_and(|name| name.starts_with("negated"))
-            })
-            || rule.excluded_match_terms.iter().any(|term| {
-                matched
-                    .as_str()
-                    .split_whitespace()
-                    .next_back()
-                    .is_some_and(|last| last.eq_ignore_ascii_case(term))
-            })
-            || (!rule.excluded_match_words.is_empty()
-                && matched
-                    .as_str()
-                    .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’'))
-                    .any(|word| {
-                        rule.excluded_match_words
-                            .iter()
-                            .any(|excluded| word.eq_ignore_ascii_case(excluded))
-                    }))
+        if captures.iter().any(|(name, group)| {
+            group.is_some() && name.is_some_and(|name| name.starts_with("negated"))
+        }) || rule.excluded_match_terms.iter().any(|term| {
+            matched
+                .as_str()
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|last| last.eq_ignore_ascii_case(term))
+        }) || (!rule.excluded_match_words.is_empty()
+            && matched
+                .as_str()
+                .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’'))
+                .any(|word| {
+                    rule.excluded_match_words
+                        .iter()
+                        .any(|excluded| word.eq_ignore_ascii_case(excluded))
+                }))
             || (rule.excluded_comment_lines
                 && behind_comment_marker(
                     text,
@@ -974,11 +955,7 @@ fn push_span_matches<'a>(
         {
             continue;
         }
-        matches.push((
-            compiled,
-            rule,
-            L1Match::from_captures(regex, &captures, None),
-        ));
+        matches.push((compiled, rule, captures.evidence()));
     }
     at
 }
@@ -1213,7 +1190,7 @@ mod tests {
                 // Building a pipeline derives the gates of its own rules.
                 assert!(rule.gates.get().is_some(), "{}", rule.id);
                 if rule.rule_id() == enabled {
-                    assert!(rule.regex.get().is_some(), "{}", rule.id);
+                    assert!(rule.regexes.get().is_some(), "{}", rule.id);
                 }
             }
         }
@@ -1277,7 +1254,7 @@ mod tests {
             .iter()
             .flat_map(|compiled| {
                 compiled
-                    .rule_regexes()
+                    .rule_patterns()
                     .map(move |(index, regex, pre)| (compiled, *index, regex, pre))
             })
             .find(|(compiled, index, _, _)| {
@@ -1289,8 +1266,12 @@ mod tests {
         // every original match must therefore pass the necessary condition.
         assert_eq!(
             rule.required_pattern.as_deref().unwrap(),
-            original.as_str().replace(r"\b", "")
+            original.replace(r"\b", "")
         );
+        let original = RegexBuilder::new(original)
+            .case_insensitive(true)
+            .build()
+            .unwrap();
         let prefilter = prefilter.as_ref().unwrap();
         let captures = |text: &str| {
             original
@@ -1388,7 +1369,7 @@ mod tests {
                 .iter()
                 .map(|compiled| {
                     regex::RegexSetBuilder::new(
-                        compiled.rule_regexes().map(|(_, regex, _)| regex.as_str()),
+                        compiled.rule_patterns().map(|(_, pattern, _)| pattern),
                     )
                     .case_insensitive(true)
                     // The union of all catalog regexes outgrows the 10 MiB default.
@@ -1401,12 +1382,13 @@ mod tests {
         let mut matches = Vec::new();
         for (compiled, set) in pipeline().catalogs.iter().zip(sets) {
             for index in set.matches(text).iter() {
-                let (rule_index, regex, _) = compiled.rule_regexes().nth(index).unwrap();
+                let rule_index = &compiled.regexes[index];
+                let (regex, _) = compiled.catalog.rules[*rule_index].regexes();
                 push_regex_matches(
                     &mut matches,
                     compiled,
                     *rule_index,
-                    (regex, None),
+                    (regex, true),
                     text,
                     std::iter::once(0..text.len()),
                     false,
@@ -1489,9 +1471,10 @@ mod tests {
             .catalogs
             .iter()
             .flat_map(|catalog| {
-                catalog
-                    .rule_regexes()
-                    .map(move |(index, regex, filter)| (catalog, *index, regex, filter.as_ref()))
+                catalog.rule_patterns().map(move |(index, _, filter)| {
+                    let (regex, _) = catalog.catalog.rules[*index].regexes();
+                    (catalog, *index, regex, filter.as_ref())
+                })
             })
             .find(|(catalog, index, _, _)| catalog.catalog.rules[*index].id == rule_id)
             .unwrap();
@@ -1501,7 +1484,7 @@ mod tests {
             &mut original,
             compiled,
             rule_index,
-            (regex, None),
+            (regex, true),
             text,
             std::iter::once(0..text.len()),
             false,
@@ -1513,7 +1496,7 @@ mod tests {
                 &mut filtered,
                 compiled,
                 rule_index,
-                (regex, None),
+                (regex, true),
                 text,
                 std::iter::once(0..text.len()),
                 false,
@@ -1566,15 +1549,15 @@ mod tests {
                 for index in &compiled.regexes {
                     let id = &compiled.catalog.rules[*index].id;
                     let gate = &compiled.catalog.rules[*index].gates().prefilter;
-                    let (regex, _, relaxed) = compiled.catalog.rules[*index].regex();
-                    let relaxed = relaxed.as_ref().filter(|_| !text.is_ascii());
+                    let (regex, _) = compiled.catalog.rules[*index].regexes();
+                    let ascii = text.is_ascii();
                     let all = 0..text.len();
                     let mut whole = Vec::new();
                     push_regex_matches(
                         &mut whole,
                         compiled,
                         *index,
-                        (regex, relaxed),
+                        (regex, ascii),
                         text,
                         [all.clone()],
                         false,
@@ -1601,7 +1584,7 @@ mod tests {
                             &mut around,
                             compiled,
                             *index,
-                            (regex, relaxed),
+                            (regex, ascii),
                             text,
                             bounded,
                             true,
@@ -1613,7 +1596,7 @@ mod tests {
                         &mut windowed,
                         compiled,
                         *index,
-                        (regex, relaxed),
+                        (regex, ascii),
                         text,
                         spans,
                         false,
@@ -1673,13 +1656,13 @@ mod tests {
                         continue;
                     }
                     ruled_out += 1;
-                    let (regex, _, relaxed) = compiled.catalog.rules[*index].regex();
+                    let (regex, _) = compiled.catalog.rules[*index].regexes();
                     let mut found = Vec::new();
                     push_regex_matches(
                         &mut found,
                         compiled,
                         *index,
-                        (regex, relaxed.as_ref().filter(|_| !ascii)),
+                        (regex, ascii),
                         text,
                         spans,
                         bounded,
@@ -1721,8 +1704,10 @@ mod tests {
         let (mut relaxed_rules, mut matched) = (0, 0);
         for compiled in &pipeline().catalogs {
             for index in &compiled.regexes {
-                let (regex, _, relaxed) = compiled.catalog.rules[*index].regex();
-                let Some(relaxed) = relaxed else { continue };
+                let (regex, _) = compiled.catalog.rules[*index].regexes();
+                if !regex.is_relaxed() {
+                    continue;
+                }
                 relaxed_rules += 1;
                 for text in &texts {
                     let (mut reference, mut fast) = (Vec::new(), Vec::new());
@@ -1730,7 +1715,7 @@ mod tests {
                         &mut reference,
                         compiled,
                         *index,
-                        (regex, None),
+                        (regex, true),
                         text,
                         std::iter::once(0..text.len()),
                         false,
@@ -1739,7 +1724,7 @@ mod tests {
                         &mut fast,
                         compiled,
                         *index,
-                        (regex, Some(relaxed)),
+                        (regex, false),
                         text,
                         std::iter::once(0..text.len()),
                         false,
@@ -1927,7 +1912,7 @@ mod tests {
         let text = &repeated[..102400];
         let mut filtered_rules = 0;
         for catalog in &pipeline().catalogs {
-            for (index, regex, prefilter) in catalog.rule_regexes() {
+            for (index, _, prefilter) in catalog.rule_patterns() {
                 // Keep this historical four-rule regression set fixed when
                 // adding other kinds of prefilters. All original assertions stay.
                 if ![
@@ -1947,7 +1932,8 @@ mod tests {
                         "{}",
                         catalog.catalog.rules[*index].id
                     );
-                    assert!(!regex.is_match(text));
+                    let (regex, _) = catalog.catalog.rules[*index].regexes();
+                    assert!(regex.captures_at(text, 0, text.is_ascii()).is_none());
                 }
             }
         }

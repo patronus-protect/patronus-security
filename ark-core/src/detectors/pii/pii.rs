@@ -741,7 +741,13 @@ impl PiiPipeline {
         text: &'t str,
         at: usize,
     ) -> Option<regex::Captures<'t>> {
-        word_boundary::captures_at(regex, self.rule(index).relaxed.as_ref(), text, at)
+        let start = match &self.rule(index).relaxed {
+            Some((relaxed, anchored)) => {
+                word_boundary::leftmost_start(relaxed, anchored, text, at)?
+            }
+            None => at,
+        };
+        regex.captures_at(text, start)
     }
 }
 
