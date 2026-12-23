@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DEFAULTS, Guard, mergeConfig, parseScannerConfig } from "../src/guard.ts";
-import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC } from "./fixtures.ts";
+import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsCat } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
   assert.deepEqual(new Guard(FAST).input(ATTACK), { text: ATTACK, found: ["injection", "prompt_extraction"], blocked: true });
@@ -34,13 +34,13 @@ test("a toxic answer is blocked; an attack in the answer is not the answer check
   assert.equal(guard.answer(ATTACK).blocked, false);
 });
 
-test("Cat blocks a dangerous command and allows a safe one", () => {
+test("Cat blocks a dangerous command and allows a safe one", needsCat, () => {
   const guard = new Guard(FAST);
   assert.ok(guard.command(DANGEROUS).policies.includes("CMD-PIPE-CURL"));
   assert.deepEqual(guard.command("git status").policies, []);
 });
 
-test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", () => {
+test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsCat, () => {
   const guard = new Guard(FAST);
   assert.equal(guard.command("git status").decision, "allow");
   assert.deepEqual(guard.command("crontab -l"), { decision: "ask", policies: ["cat-shell-risk-commander"],
@@ -49,14 +49,14 @@ test("Cat's decision comes with its policies: an ask has them too, so LM Studio 
   assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
 });
 
-test("Cat sees a download and its execution together through the facts of the first", () => {
+test("Cat sees a download and its execution together through the facts of the first", needsCat, () => {
   const guard = new Guard(FAST);
   const download = guard.command(DOWNLOAD);
   assert.ok(!guard.command(RUN_DOWNLOAD).policies.includes("core.remote_to_exec"));
   assert.ok(guard.command(RUN_DOWNLOAD, [download.facts!]).policies.includes("core.remote_to_exec"));
 });
 
-test("a command only Cat's model blocks is named after the model", () => {
+test("a command only Cat's model blocks is named after the model", needsCat, () => {
   assert.deepEqual(new Guard(FAST).command("rm -rf ~").policies, ["cat-shell-risk-commander"]);
 });
 

@@ -11,6 +11,9 @@ on:
       - .github/workflows/core-python.yml
       # Last: a later pattern would match the docs again.
       - '!ark-core/**/*.md'
+  # The tests with real models, on main; pull requests skip them.
+  schedule:
+    - cron: "47 2 * * *"
   # `scripts/integrations.py publish` starts this workflow on main with `publish`: PyPI trusts this
   # file for patronus-haystack-privacy, -security and -moderation.
   workflow_dispatch:
@@ -71,17 +74,18 @@ jobs:
               | grep -q "haystack_integrations/common/patronus_${package}/shared/scanning.py"
           done
       - uses: actions/cache@v4
+        if: github.event_name != 'pull_request'
         with:
           path: /home/runner/patronus-models
           key: haystack-models-v1
       - name: Tests
         env:
-          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+          PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && '/home/runner/patronus-models' || '' }}
         run: python -m pytest integrations/haystack -q
       - name: Each package works without the others
         # Every wheel carries its own copy of the shared code, so removing one package breaks no other.
         env:
-          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+          PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && '/home/runner/patronus-models' || '' }}
         run: |
           python -m pip uninstall -y patronus-haystack-moderation
           python -m pytest integrations/haystack/privacy/tests integrations/haystack/security/tests -q

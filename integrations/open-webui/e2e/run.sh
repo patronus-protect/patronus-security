@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start Open WebUI with the Patronus filters and a fake model, then run the end-to-end tests.
 # Usage: run.sh WHEEL_DIR [IMAGE]
+#   PATRONUS_TEST_MODELS set to anything: with Wolf Defender Edge and Tiger Guard, which are downloaded.
 #   WHEEL_DIR holds a Linux patronus-ark-core wheel; IMAGE defaults to the oldest supported version.
 set -euo pipefail
 WHEELS=$(cd "$1" && pwd)
@@ -20,6 +21,7 @@ trap cleanup EXIT
 docker run -d --name "$NAME" -p 3000:8080 --add-host host.docker.internal:host-gateway \
   -e OPENAI_API_BASE_URL=http://host.docker.internal:9099/v1 -e OPENAI_API_KEY=e2e \
   -e ENABLE_OLLAMA_API=False -e BYPASS_EMBEDDING_AND_RETRIEVAL=True \
+  -e OFFLINE_MODE="$([ -n "${PATRONUS_TEST_MODELS:-}" ] && echo false || echo true)" \
   -e ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=False -e WEBUI_SECRET_KEY=e2e \
   -v "$WHEELS:/wheels:ro" "$IMAGE" >/dev/null
 # The filters import patronus_ark_core when Open WebUI loads them; install the wheel under test

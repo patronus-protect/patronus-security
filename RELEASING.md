@@ -157,6 +157,13 @@ them with `npm view <package>@X.Y.Z version` a little later). npm asks for the o
 of each package. A version already on npm is skipped, so after an expired code
 the command is simply run again.
 
+### A release of the npm packages alone
+
+For a problem that only the npm packages have, raise the patch version in `ark-core/node/` only
+(`Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`) and merge that to `main`. Then tag that
+commit `node-vX.Y.Z`, run `core-node.yml` on the tag and publish as above with `--tag node-vX.Y.Z`. The
+next common release takes a version above it.
+
 ## Versioning
 
 Pre-1.0, treat any change to **detection thresholds**, the **asset manifest**, or **public
