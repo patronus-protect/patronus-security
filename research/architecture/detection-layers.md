@@ -11,6 +11,7 @@ Contents:
 6. Gates and L3 policies
 7. Rules agreed with the owner
 8. Today vs target (gaps)
+9. L1 routing by text kind (target, 0.2.1)
 
 ## 1. Product areas
 
@@ -197,3 +198,23 @@ Ark never builds Core's `Scanner`, but each module's way from L1 to L3 is Core's
 | TTL order | – | model before category for TTL, but category before model for pipelines | key model → key category → model default (E11) |
 
 Every PR that closes a gap removes its row. The work plan is kept outside this page.
+
+## 9. L1 routing by text kind (target, 0.2.1)
+
+Agreed with the owner on 2026-12-23. Not built yet; this section describes the target.
+
+![L1 rules run as today; Orca Sonar Commander runs as the first L1 model, L1 gates pick a profile per text kind, then the L1 models run with that profile's module and cuts; L2 and L3 follow; mGLiNERx is the PII L3 model](img/l1-routing.svg)
+
+- **Orca Sonar Commander runs in Ark Core as the first L1 model**, before the other L1 models. It does not run before the rules (DLP, PII, secrets, heuristics), and it does not change them.
+  - It labels every text: `surface` (code, terminal, html, other), `form` (document type), `topics`, `format` (layout) and `contains_document`.
+  - It is an n-gram model with linear heads and small tree ensembles, without a transformer. It reads at most the first 7,000 characters.
+  - `routing` switches it on and off. The default is off in 0.2.1 until the profiles are measured.
+- **Profiles per text kind.** L1 gates read Orca's result and pick a profile per category: which L1 module and which cuts the L1 models use, and which models run.
+  - Core ships measured default profiles, first for injection and threat, later for PII.
+  - Every default can be overridden by the user, in the same layers as the gates: config, then the API key as a ceiling, then the request. A request may turn routing off or give the text kind itself; then Orca does not run.
+  - Which Orca outputs key the profiles is measured first.
+  - Today conditional gates may only target L2 or L3, and their actions are `allow` and `cancel_l3`. Routing adds L1 as a gate level and an action that picks a profile.
+- **L1 modules.** The built-in L1 models share one feature pass, and each model is one table of weights over the same hashed features. A module is a second table for one text kind (for example terminal output for injection), with its own cuts. Switching costs a pointer, not a second pass over the text, and a module costs at most the size of one model table.
+- **Sensitive documents** take their class from Orca's `topics`. The old Orca transformer (`orca-sonar-document-classifier`) and its NTDB package `sensitive_document_current` are deprecated and are removed in 0.3.0.
+- **PII L3.** mGLiNERx (16 layers) replaces GLiNER as the official L3 model of the PII line. It uses the same mmBERT tokenizer as Wolf, Tiger Guard, Cat and Husky. Experts and labels are set by the user, globally or per request; there is no default expert set. `conditional_labels` stays and reads Orca's `topics`; `conditional_experts` works the same way for experts. The old GLiNER path is removed.
+- **Bar for every step:** RAM and latency must not get noticeably worse, and quality must not drop. With routing off, everything runs as before.
