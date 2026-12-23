@@ -181,7 +181,7 @@ enum Lookup {
 /// in one string, the end offset of each name, and a hash table of indices
 /// that compares against those names (instead of a map of boxed names plus a
 /// second boxed copy of each name for the top features).
-struct Vocabulary {
+pub(crate) struct Vocabulary {
     names: String,
     ends: Vec<u32>,
     table: HashTable<u32>,
@@ -243,7 +243,21 @@ impl Vocabulary {
         Ok(Self { names, ends, table })
     }
 
-    fn get(&self, feature: &str) -> Option<u32> {
+    /// The vocabulary whose feature `i` is `names[i]`.
+    pub(crate) fn from_names(names: &[String], label: &str) -> Result<Self, String> {
+        let mut raw = RawVocabulary::default();
+        for (index, name) in names.iter().enumerate() {
+            let start = raw.text.len();
+            raw.text.push_str(name);
+            let span = u32::try_from(start)
+                .and_then(|start| Ok((start, u32::try_from(raw.text.len())?)))
+                .map_err(|_| format!("{label} vocabulary names exceed 4 GiB"))?;
+            raw.entries.push((index as u32, span.0, span.1));
+        }
+        Self::new(raw, names.len(), label)
+    }
+
+    pub(crate) fn get(&self, feature: &str) -> Option<u32> {
         self.table
             .find(feature_hash(feature), |&index| {
                 self.name(index as usize) == feature
@@ -614,7 +628,7 @@ fn evidence_span(
 
 /// Visit every `char_wb` n-gram of `text`, with the byte range of the source
 /// characters it covers when `with_ranges` (else an empty range, for counting).
-fn visit_char_wb_ngrams(
+pub(crate) fn visit_char_wb_ngrams(
     text: &str,
     min_n: usize,
     max_n: usize,

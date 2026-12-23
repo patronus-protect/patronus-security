@@ -1789,6 +1789,7 @@ pub fn scan_report(
         native,
         wolf,
         decision: decisions,
+        routing: None,
     }
 }
 

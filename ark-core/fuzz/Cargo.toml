@@ -46,3 +46,10 @@ path = "fuzz_targets/tool_facts_json.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "orca_text"
+path = "fuzz_targets/orca_text.rs"
+test = false
+doc = false
+bench = false

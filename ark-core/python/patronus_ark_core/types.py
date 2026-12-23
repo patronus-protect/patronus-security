@@ -88,11 +88,40 @@ class ModuleDecision(TypedDict):
     layers: NotRequired[list[LayerResult]]
 
 
+class RoutingLabels(TypedDict):
+    """What kind of text it is, from Orca Sonar Commander."""
+    topics: list[str]
+    """One to three topics in class order, at least the most likely one."""
+    form: str
+    contains_document: bool
+    format: str
+    surface: Literal["code", "terminal", "html", "other"]
+    markers: list[Literal["diff", "skill_file", "tool_description", "json", "xml", "csv"]]
+
+
+class RoutingProbabilities(TypedDict):
+    """The probabilities behind `RoutingLabels`, rounded to 4 decimals."""
+    topics: dict[str, float]
+    form: float
+    """Of the chosen form."""
+    contains_document: float
+    format: dict[str, float]
+    surface: dict[str, float]
+
+
+class Routing(TypedDict):
+    """A scan report's `routing`: Orca Sonar Commander's labels of the text."""
+    labels: RoutingLabels
+    p: RoutingProbabilities
+
+
 class ScanReport(TypedDict):
     input_bytes: int
     native: list[NativeResult]
     wolf: WolfResult | None
     decision: list[ModuleDecision]
+    routing: NotRequired[Routing]
+    """Only when the config's `routing` is on and L1 ran."""
 
 
 Decision = Literal["allow", "ask", "block"]
@@ -249,6 +278,16 @@ class ToolConfig(TypedDict, total=False):
     policy_dirs: NotRequired[list[str]]
     policies: NotRequired[list[str]]
     """Inline Cedar user policies, applied after the `policy_dirs` files."""
+
+
+class RoutingConfig(TypedDict, total=False):
+    """Orca Sonar Commander, the routing L1 model; off by default. An unset
+    `block_path` is Orca's block below `cache_root`."""
+    enabled: bool
+    block_path: str
+    """The `orca-sonar` block file (`block.safetensors`)."""
+    block_sha256: str
+    """sha256 of the block file; default: the pinned release."""
 
 
 ScoreMode = Literal["strict", "balanced", "recall"]
@@ -446,6 +485,7 @@ class ScannerConfig(ScanGates, total=False):
     tiger_guard: TigerGuardConfig | None
     shell: ShellConfig | None
     tool: ToolConfig | None
+    routing: RoutingConfig
 
 
 
@@ -467,3 +507,4 @@ class ModelPaths(TypedDict, total=False):
     tiger_guard: str
     shell: str
     tool: str
+    routing: str

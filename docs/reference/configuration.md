@@ -33,9 +33,10 @@ does not read back.
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
+| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). On, it labels every scanned text after the L1 rules and before the L1 models, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)). Off, its block is neither downloaded nor loaded. | yes | not yet |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
-| `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. | yes | yes |
+| `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
 | `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
 | `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
@@ -52,6 +53,32 @@ does not read back.
 | `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
 | `extensions` | list of dicts | [Extensions](#extensions) that warmup fetches from a pinned Hugging Face repository, verifies and loads: each `repo` (`owner/name`), `revision` (commit, tag or branch) and `options` (passed to the extension unread). Default: none. | no | yes |
 | `licence_file` | path | The signed licence that must cover each of `extensions` ([Extensions](#extensions)). Required with extensions. Default: none. | no | yes |
+
+### Routing by text kind
+
+`routing: {"enabled": true}` runs Orca Sonar Commander on every scanned text. It is a small
+n-gram model with linear heads and tree ensembles, without a transformer, and reads at most the
+first 7,000 characters. It runs on L1 after the rules (DLP, PII, secrets and the other heuristics)
+and before the L1 models, and it changes no rule result. The report then carries `routing`:
+
+```python
+{
+    "labels": {
+        "topics": ["finance"],          # one to three topics, at least the most likely one
+        "form": "message",              # the document type
+        "contains_document": False,     # whether a request carries a pasted document
+        "format": "email",              # the layout
+        "surface": "other",             # code, terminal, html or other
+        "markers": [],                  # diff, skill_file, tool_description, json, xml, csv
+    },
+    "p": {"topics": {...}, "form": 0.9887, "contains_document": 0.0253, "format": {...}, "surface": {...}},
+}
+```
+
+The default is off: then the block is neither downloaded nor loaded, and reports look as before.
+Its block (`patronus-studio/orca-sonar-commander`) downloads at warmup with `download: missing`,
+or place it with `routing.block_path`. Nothing reads these labels yet; later releases let the L1
+gates pick settings per text kind.
 
 ### Core and Ark-only categories
 
@@ -342,6 +369,8 @@ scanner = SecurityGateway({
   `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and
   `shell_verdict` and `tool_verdict` fail with `ScanError::GatedOff` (Python: `GatedOffError`;
   Node: an error with `code` `"GatedOff"`).
+  Orca Sonar Commander (`routing`) is keyed `{"orca-sonar-commander": false}`: this gate and
+  `l1: false` keep it from loading and running, and the report has no `routing`.
   In Ark, a category's own name switches off that category's model chain: `{"injection": false}`
   turns off the injection L2 package and Wolf Defender's L3 together (as does
   `{"wolf-defender-small": false}`), so injection is decided by L1 alone; the same holds for

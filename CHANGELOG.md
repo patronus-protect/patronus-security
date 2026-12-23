@@ -9,6 +9,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **Routing by text kind (Ark Core, off by default):** with `routing: {"enabled": true}` Ark Core
+  runs Orca Sonar Commander on every scanned text and reports what kind of text it is: topics,
+  document type, layout, whether a request carries a pasted document, whether it looks like code,
+  terminal output or HTML, and fixed formats such as JSON, CSV, XML, diffs or tool descriptions.
+  It runs after the L1 rules and changes no finding. Off, nothing changes and no model is loaded.
+
 ### Changed
 
 - **Less memory and faster L1:** all of L1 takes about a third of the memory after loading, and its
