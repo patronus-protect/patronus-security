@@ -48,7 +48,7 @@ def core_only(name, version, registry):
 
 def test_every_integration_folder_is_found():
     base = ROOT / "integrations"
-    folders = {p.name for p in base.iterdir() if p.is_dir()}
+    folders = {p.name for p in base.iterdir() if p.is_dir()} - {"common"}  # shared code, no package
     assert {p.folder for p in integrations.packages()} == folders
 
 
