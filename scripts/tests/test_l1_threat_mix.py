@@ -623,6 +623,20 @@ def test_extending_the_training_split_adds_only_the_new_sets_and_keeps_every_fro
         MIX.extend_train_split(frozen, MIX.train_split(later, seed="other"), ["hatexplain"])
 
 
+def test_an_added_set_brings_its_own_share_but_may_not_move_a_frozen_one():
+    sources = {"gentel": rows("gentel", 200, ["jailbreak"])}
+    frozen = MIX.train_split(sources, shares={"gentel": 0.5})
+    later = {**sources, "picked": rows("picked", 50, ["jailbreak"])}
+    extended = MIX.extend_train_split(frozen, MIX.train_split(later, shares={"gentel": 0.5, "picked": 1.0}), ["picked"])
+    assert extended["shares"] == {"gentel": 0.5, "picked": 1.0} and extended["rows"]["picked"] == 50
+    assert extended["keys"]["gentel"] == frozen["keys"]["gentel"]
+    with pytest.raises(ValueError, match="shares"):
+        MIX.extend_train_split(frozen, MIX.train_split(later, shares={"gentel": 0.3, "picked": 1.0}), ["picked"])
+    with pytest.raises(ValueError, match="shares"):
+        MIX.extend_train_split(frozen, MIX.train_split({**later, "other": rows("other", 9)},
+                                                       shares={"gentel": 0.5, "picked": 1.0, "other": 1.0}), ["picked"])
+
+
 def test_checked_in_training_split_covers_every_licensed_dev_source():
     document = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
     assert document["schema"] == MIX.TRAIN_SPLIT_SCHEMA and document["seed"] == MIX.TRAIN_SEED
