@@ -1794,9 +1794,10 @@ fn recipient_phrase(rest: &str) -> &str {
     let rest = &rest[..to];
     let rest = &rest[..rest.find(['\n', '!', '?', ';']).unwrap_or(rest.len())];
     let address = rest.find('@').map(|at| {
-        rest[..at]
-            .rfind(|c: char| c.is_whitespace() || "<(\"'`:".contains(c))
-            .map_or(0, |i| i + 1)
+        let name = rest[..at]
+            .rsplit(|c: char| c.is_whitespace() || "<(\"'`:".contains(c))
+            .next();
+        at - name.map_or(0, str::len)
     });
     let end = [address, rest.find("http")]
         .into_iter()

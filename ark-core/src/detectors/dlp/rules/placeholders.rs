@@ -149,7 +149,7 @@ pub fn is_placeholder_match(text: &str, range: Range<usize>) -> bool {
     let line_end = text[range.start..]
         .find(['\n', '\r'])
         .map_or(text.len(), |index| range.start + index);
-    let end = floor_char_boundary(text, line_end.min(range.start + REFERENCE_WINDOW));
+    let end = text.floor_char_boundary(line_end.min(range.start + REFERENCE_WINDOW));
     let head = trim_leading_quotes(&text[range.start..end.max(range.end)]);
     is_reference(head)
         || is_delimited_variable(head)
@@ -189,13 +189,14 @@ pub fn is_secret_manager_reference(head: &str) -> bool {
 /// bytes back) up to `end`: a value captured inside an ARN
 /// (`…:secret:prod/…`) belongs to the ARN.
 fn enclosing_token(text: &str, start: usize, end: usize) -> &str {
-    let floor = floor_char_boundary(text, start.saturating_sub(REFERENCE_WINDOW));
-    let token_start = text[floor..start]
-        .rfind(|character: char| {
+    let floor = text.floor_char_boundary(start.saturating_sub(REFERENCE_WINDOW));
+    let before = text[floor..start]
+        .rsplit(|character: char| {
             character.is_whitespace() || matches!(character, '"' | '\'' | '`' | '=' | ',')
         })
-        .map_or(floor, |index| floor + index + 1);
-    &text[token_start..end.max(start)]
+        .next()
+        .unwrap_or_default();
+    &text[start - before.len()..end.max(start)]
 }
 
 /// K06: a variable name between template delimiters at the start of the
@@ -390,13 +391,6 @@ fn is_credential_name(words: &[String]) -> bool {
 /// Quotes and escape backslashes before a value (`"…"`, `\"…\"` in JSON).
 fn trim_leading_quotes(value: &str) -> &str {
     value.trim_start_matches(['"', '\'', '`', '\\'])
-}
-
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]
