@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::detectors::shell::pyre::PY_WORD;
 pub(crate) use crate::detectors::shell::pyre::{is_py_space, py_strip};
 
 /// Python `len(s)`: code points.
@@ -46,7 +47,7 @@ pub(crate) fn py_words(s: &str) -> impl Iterator<Item = &str> {
 
 /// Runs of Python word characters (letters, numbers, `_`; no marks).
 static WORD_RUN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]{2,}").expect("word run pattern"));
+    LazyLock::new(|| Regex::new(&format!("[{PY_WORD}]{{2,}}")).expect("word run pattern"));
 
 /// scikit-learn's default `token_pattern` `(?u)\b\w\w+\b` with Python's `\w`:
 /// every maximal run of at least two word characters.

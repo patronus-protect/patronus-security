@@ -2,14 +2,15 @@
 //! The 47 structural features of a text (`struct_features.py` of the block):
 //! how it is built (short request plus pasted block, letter, form fields,
 //! key-value lines) rather than its words. Patterns are the reference's,
-//! translated by [`py_regex`]; lengths and slices count code points.
+//! translated by [`py_regex`]; those with `\b` match with Python's word
+//! boundary ([`PyWordRegex`]). Lengths and slices count code points.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::py::{char_len, is_py_space, prefix, py_rstrip, py_strip, py_words, split_at_char};
-use crate::detectors::shell::pyre::{py_regex, Anchor};
+use crate::detectors::shell::pyre::{py_regex, Anchor, PyWordRegex};
 
 /// The number of structural features.
 pub const STRUCT_FEATURES: usize = 47;
@@ -19,8 +20,8 @@ pub(super) fn rx(pattern: &str, ignore_case: bool) -> Regex {
     py_regex(pattern, ignore_case, Anchor::Search)
 }
 
-static ASK: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static ASK: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         concat!(
             r"\b(bitte|kannst du|könntest du|können sie|könnten sie|hilf|fasse|zusammenfass|übersetz|",
             r"prüf|überprüf|korrigier|erklär|schreib|formulier|analysier|was bedeutet|wie kann ich|",
@@ -30,22 +31,24 @@ static ASK: LazyLock<Regex> = LazyLock::new(|| {
         true,
     )
 });
-static YOU: LazyLock<Regex> = LazyLock::new(|| rx(r"\b(du|dir|dich|dein\w*|you|your)\b", true));
-static ME: LazyLock<Regex> = LazyLock::new(|| rx(r"\b(ich|mir|mich|mein\w*|i|me|my)\b", true));
+static YOU: LazyLock<PyWordRegex> =
+    LazyLock::new(|| PyWordRegex::new(r"\b(du|dir|dich|dein\w*|you|your)\b", true));
+static ME: LazyLock<PyWordRegex> =
+    LazyLock::new(|| PyWordRegex::new(r"\b(ich|mir|mich|mein\w*|i|me|my)\b", true));
 static MAILHDR: LazyLock<Regex> = LazyLock::new(|| {
     rx(
         r"(?m)^\s*(from|to|cc|bcc|subject|date|sent|von|an|betreff|gesendet|datum|kopie)\s*:",
         true,
     )
 });
-static SALUT: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static SALUT: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         r"(?m)^\s*(sehr geehrte\w*|liebe\w*|hallo|guten tag|moin|hi|hello|dear|good (morning|afternoon))\b",
         true,
     )
 });
-static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static CLOSE: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         concat!(
             r"(mit freundlichen grüßen|freundliche grüße|viele grüße|beste grüße|lg\b|best regards|kind regards|",
             r"regards|sincerely|yours (truly|faithfully)|cheers|thanks,|danke,)"
@@ -67,17 +70,17 @@ static TABLE: LazyLock<Regex> = LazyLock::new(|| rx(r"\|.*\|", false));
 static FENCE: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"(?m)```|~~~|"""|^-{3,}\s*$|^={3,}\s*$|^>{1,3}\s"#, false));
 static QUOTE_OPEN: LazyLock<Regex> = LazyLock::new(|| rx(r#"[:]\s*(\n|"|„|«|“|')"#, false));
-static DATE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static DATE: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b",
         false,
     )
 });
-static MONEY: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"[€$£]\s?\d|\d[\d.,]*\s?(€|eur|usd|chf)\b", true));
+static MONEY: LazyLock<PyWordRegex> =
+    LazyLock::new(|| PyWordRegex::new(r"[€$£]\s?\d|\d[\d.,]*\s?(€|eur|usd|chf)\b", true));
 static URL: LazyLock<Regex> = LazyLock::new(|| rx(r"https?://|www\.", false));
-static CODE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static CODE: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         r"[{};=<>]|\bdef |\bfunction\b|\breturn\b|\bimport\b|#include",
         false,
     )
@@ -101,8 +104,13 @@ static DIGIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The number of matches of `pattern` in `text` (`len(re.findall(...))`).
-pub(super) fn count(pattern: &Regex, text: &str) -> f64 {
+fn count(pattern: &Regex, text: &str) -> f64 {
     pattern.find_iter(text).count() as f64
+}
+
+/// The number of matches of a pattern with `\b` (`len(re.findall(...))`).
+pub(super) fn count_words(pattern: &PyWordRegex, text: &str) -> f64 {
+    pattern.count(text) as f64
 }
 
 /// The code points of `text` in the runs that `pattern` matches.
@@ -184,18 +192,18 @@ pub fn struct_features(t: &str) -> [f64; STRUCT_FEATURES] {
         flag(several && last.contains('?')),
         flag(several && ASK.is_match(last)),
         flag(ask_head),
-        count(&ASK, rest) / rw * 100.0,
+        count_words(&ASK, rest) / rw * 100.0,
         flag(ask_head && len > 1000),
-        count(&YOU, head) / hw,
-        count(&YOU, rest) / rw,
-        count(&ME, head) / hw,
-        count(&ME, rest) / rw,
+        count_words(&YOU, head) / hw,
+        count_words(&YOU, rest) / rw,
+        count_words(&ME, head) / hw,
+        count_words(&ME, rest) / rw,
         questions as f64 / sents.len().max(1) as f64,
         log1p(t.matches('?').count() as f64),
         log1p(count(&MAILHDR, t)),
-        log1p(count(&SALUT, t)),
+        log1p(count_words(&SALUT, t)),
         flag(SALUT.is_match(split_at_char(t, 150).1)),
-        log1p(count(&CLOSE, t)),
+        log1p(count_words(&CLOSE, t)),
         count(&FIELD, t) / nl,
         count(&KV, t) / nl,
         log1p(count(&BLANKS, t)),
@@ -211,20 +219,42 @@ pub fn struct_features(t: &str) -> [f64; STRUCT_FEATURES] {
         chars_in(&DIGIT, t) as f64 / n,
         upper as f64 / n,
         punct as f64 / n,
-        log1p(count(&DATE, t)),
-        log1p(count(&MONEY, t)),
+        log1p(count_words(&DATE, t)),
+        log1p(count_words(&MONEY, t)),
         log1p(count(&URL, t)),
-        count(&CODE, t) / words,
+        count_words(&CODE, t) / words,
         py_words(t).map(char_len).sum::<usize>() as f64 / words,
     ]
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn close(actual: f64, expected: f64) -> bool {
         (actual - expected).abs() < 1e-12
+    }
+
+    /// Every letter and digit of `s` followed by U+0332 COMBINING LOW LINE.
+    pub(crate) fn underlined(s: &str) -> String {
+        s.chars()
+            .flat_map(|c| {
+                let mark = c.is_alphanumeric().then_some('\u{332}');
+                std::iter::once(c).chain(mark)
+            })
+            .collect()
+    }
+
+    /// Combining marks and joiners are no word characters in Python, so
+    /// they cut words: values from `struct_features.feats` in Python.
+    #[test]
+    fn word_patterns_use_python_word_boundaries() {
+        let f = struct_features(&underlined("Please summarize this contract:"));
+        // no ask word survives; every lone `i` is the word "i"
+        assert_eq!((f[18], f[21], f[23]), (0.0, 0.0, 0.5));
+        let f = struct_features("Kannst du\u{301} mir\u{332} helfen, Ich\u{200d}?");
+        assert_eq!(f[18], 1.0);
+        assert!(close(f[21], 0.2) && close(f[23], 0.4));
     }
 
     #[test]

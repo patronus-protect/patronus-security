@@ -16,9 +16,14 @@
 //!   and set operations there).
 //!
 //! `\b` keeps Rust's Unicode word boundary, which differs from Python only
-//! next to combining marks, connector punctuation and `No` digits. Look-around,
+//! next to combining marks, connector punctuation, `No` digits and a few
+//! symbols Rust counts as alphabetic; [`PyWordRegex`] matches with Python's
+//! boundary where that matters. Look-around,
 //! back-references and possessive or atomic groups are refused: the few
 //! reference patterns that use them are ported as code.
+
+use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -32,7 +37,7 @@ pub(crate) enum Anchor {
 }
 
 const PY_SPACE: &str = r"\s\x1C-\x1F";
-const PY_WORD: &str = r"\p{L}\p{N}_";
+pub(crate) const PY_WORD: &str = r"\p{L}\p{N}_";
 
 /// Compile a Python pattern; `ignore_case` is `re.I`. Panics on a pattern
 /// outside the supported subset (all callers pass fixed, tested patterns).
@@ -209,6 +214,67 @@ fn class(chars: &[char], start: usize, out: &mut String) -> Result<usize, String
     }
 }
 
+/// Characters on which Rust's `\w` and Python's `\w` disagree: marks,
+/// connector punctuation but `_`, joiners and alphabetic symbols are word
+/// characters in Rust only, `No` numbers (`²`, `½`, `①`) in Python only.
+static WORD_MISMATCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"[\w--[{PY_WORD}]]|[[{PY_WORD}]--\w]")).expect("word mismatch class")
+});
+static PY_WORD_CHAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"\A[{PY_WORD}]\z")).expect("word class"));
+
+/// `text` with each character on which Rust's and Python's `\w` disagree
+/// replaced by a stand-in of the same UTF-8 length that both read alike: a
+/// letter for a Python word character, a symbol for any other. Rust's `\b`
+/// on the result is Python's `\b` on `text`, at the same byte offsets.
+/// Borrowed when nothing needs replacing, the usual case.
+pub(crate) fn py_word_view(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() || !WORD_MISMATCH.is_match(text) {
+        return Cow::Borrowed(text);
+    }
+    let mut view = String::with_capacity(text.len());
+    let mut last = 0;
+    for found in WORD_MISMATCH.find_iter(text) {
+        view.push_str(&text[last..found.start()]);
+        let word = PY_WORD_CHAR.is_match(found.as_str());
+        // Stand-ins without case and outside every ported pattern's literals:
+        // ƻ 㐀 𠀀 are letters, ÷ U+E000 U+F0000 symbols. No mismatching
+        // character is ASCII.
+        view.push(match (found.len(), word) {
+            (2, true) => '\u{1bb}',
+            (3, true) => '\u{3400}',
+            (_, true) => '\u{20000}',
+            (2, false) => '\u{f7}',
+            (3, false) => '\u{e000}',
+            (_, false) => '\u{f0000}',
+        });
+        last = found.end();
+    }
+    view.push_str(&text[last..]);
+    Cow::Owned(view)
+}
+
+/// A Python `re.search` pattern with `\b` that keeps Python's word boundary:
+/// it runs on [`py_word_view`] of the text.
+pub(crate) struct PyWordRegex(Regex);
+
+impl PyWordRegex {
+    /// See [`py_regex`]; panics on an unsupported pattern.
+    pub(crate) fn new(pattern: &str, ignore_case: bool) -> Self {
+        Self(py_regex(pattern, ignore_case, Anchor::Search))
+    }
+
+    /// `re.search(pattern, text) is not None`.
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.0.is_match(&py_word_view(text))
+    }
+
+    /// `len(re.findall(pattern, text))`.
+    pub(crate) fn count(&self, text: &str) -> usize {
+        self.0.find_iter(&py_word_view(text)).count()
+    }
+}
+
 /// Python `str.isspace()`: Unicode whitespace plus U+001C..U+001F.
 pub(crate) fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -291,6 +357,25 @@ mod tests {
                 "{pattern}"
             );
         }
+    }
+
+    #[test]
+    fn word_boundaries_follow_python() {
+        // As `re.findall` in Python: marks, the undertie and `ⓐ` are no word
+        // characters, `²` and `①` are.
+        let words = PyWordRegex::new(r"\b(as|an|x²|a①b|du)\b", true);
+        assert_eq!(words.count("A\u{332}s\u{332} a\u{332}n\u{332}"), 0);
+        assert_eq!(words.count("as an"), 2);
+        assert_eq!(words.count("x² a①b"), 2);
+        assert_eq!(words.count("du\u{203f}x \u{24d0}du"), 2);
+        assert!(words.is_match("du\u{301}"));
+        assert!(PyWordRegex::new(r"\bu\b", false).is_match("d\u{301}u\u{301}"));
+        // Only mismatching characters change, at the same byte length.
+        let text = "Grüße ½ a\u{332} 𝟙 \u{1d167}ok";
+        let view = py_word_view(text);
+        assert_eq!(view.len(), text.len());
+        assert_eq!(view, "Grüße ƻ a÷ 𝟙 \u{f0000}ok");
+        assert!(matches!(py_word_view("Grüße"), Cow::Borrowed(_)));
     }
 
     #[test]

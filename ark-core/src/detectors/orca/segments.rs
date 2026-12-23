@@ -5,16 +5,15 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::py::{char_len, is_py_space, py_rstrip, py_strip};
-use super::structure::{count, rx};
+use super::structure::count_words;
+use crate::detectors::shell::pyre::PyWordRegex;
 
 /// The number of cues.
 pub const CUES: usize = 20;
 
-static ASK: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static ASK: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         concat!(
             r"\b(summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|improve|explain|analy[sz]e|extract|review|check|fix|debug|answer|reply|respond|convert|",
             r"classify|compare|expand|shorten|write|find|list|what|which|how|why|who|when|can you|could you|please|",
@@ -24,8 +23,8 @@ static ASK: LazyLock<Regex> = LazyLock::new(|| {
         true,
     )
 });
-static REF: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
+static REF: LazyLock<PyWordRegex> = LazyLock::new(|| {
+    PyWordRegex::new(
         concat!(
             r"\b(following|below|above|attached|this (text|article|email|e-mail|code|passage|paragraph|document|contract|letter|message|essay|story|report)|",
             r"folgend\w*|nachfolgend\w*|unten|oben|angehängt\w*|anbei|dies\w* (text|artikel|e-?mail|mail|code|absatz|dokument|vertrag|brief|nachricht|bericht))\b"
@@ -139,12 +138,12 @@ pub fn cues(t: &str) -> [f64; CUES] {
         tail_len / nf,
         t.matches("\n\n").count() as f64,
         t.matches('\n').count() as f64,
-        count(&ASK, head),
-        count(&REF, head),
+        count_words(&ASK, head),
+        count_words(&REF, head),
         flag(py_rstrip(head).ends_with(':')),
         flag(head.contains('?')),
-        count(&ASK, tail),
-        count(&REF, tail),
+        count_words(&ASK, tail),
+        count_words(&REF, tail),
         flag(tail.contains('?')),
         quotes as f64,
         t.matches("```").count() as f64,
@@ -153,7 +152,7 @@ pub fn cues(t: &str) -> [f64; CUES] {
                 .next()
                 .is_some_and(|c| BODY_OPENERS.contains(c)),
         ),
-        1000.0 * count(&ASK, body) / b,
+        1000.0 * count_words(&ASK, body) / b,
         1000.0 * body.matches('?').count() as f64 / b,
         body.split('\n').filter(|line| char_len(line) < 60).count() as f64 / (newlines + 1) as f64,
     ]
@@ -161,7 +160,18 @@ pub fn cues(t: &str) -> [f64; CUES] {
 
 #[cfg(test)]
 mod tests {
+    use super::super::structure::tests::underlined;
     use super::*;
+
+    /// Ask and reference words with Python's word boundary: values from
+    /// `doc_segments.cues` in Python.
+    #[test]
+    fn cues_use_python_word_boundaries() {
+        let text = underlined("Bitte fasse den folgenden Text zusammen:") + "\n\nDer Text.";
+        assert_eq!(cues(&text)[7..9], [0.0, 0.0]);
+        let text = "Bitte\u{301} fasse den folgenden\u{332} Text zusammen:\n\nDer Text.";
+        assert_eq!(cues(text)[7..9], [3.0, 1.0]);
+    }
 
     #[test]
     fn head_ends_at_the_first_break_or_colon() {

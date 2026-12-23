@@ -6,9 +6,7 @@
 //!
 //! The runtime is a port of the block's `block.py`, the reference in one
 //! file: Python's `str` and `re` semantics (code-point slices, Python's
-//! whitespace and word characters) are kept. `\b` keeps the
-//! `regex` crate's Unicode word boundary, which differs from Python's only
-//! next to combining marks, connector punctuation and `No` digits.
+//! whitespace, word characters and word boundaries) are kept.
 //!
 //! The `routing` config key ([`RoutingConfig`]) switches it on; off (the
 //! default) the block is neither downloaded nor loaded and a scan report has
@@ -223,8 +221,9 @@ mod tests {
         );
     }
 
-    /// The reference's features of edge texts and of the release goldens
-    /// texts: `testdata/reference.jsonl` holds `struct_features.feats`,
+    /// The reference's features of edge texts (combining marks, joiners and
+    /// `No` digits among them) and of the release goldens texts:
+    /// `testdata/reference.jsonl` holds `struct_features.feats`,
     /// `doc_segments.split` and `cues` and `text_patterns.markers` of the
     /// pinned block's `block.py` for each text.
     #[test]
@@ -262,7 +261,7 @@ mod tests {
             assert_eq!(markers(text), want, "markers of {text:?}");
             rows += 1;
         }
-        assert_eq!(rows, 64);
+        assert_eq!(rows, 70);
     }
 
     #[test]
