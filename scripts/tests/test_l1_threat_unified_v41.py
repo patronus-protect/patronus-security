@@ -85,12 +85,14 @@ def test_pick_fills_each_class_to_the_target_reviewed_real_rows_first_and_keeps_
     chosen = picks["jailbreak"]
     assert len(chosen) == 100 and picks["toxic_language"] == []
     positives = [row for row in chosen if row["class"] == "jailbreak"]
-    # Reviewed real rows first (both languages alike), generated ones only in the room the negatives leave.
-    assert len(positives) == 70 and all(row["family"] == "v41" for row in positives[:60])
-    assert sum(row["language"] == "de" for row in positives[:60]) == 30
-    assert all(row["family"] == "gen-sets-x" for row in chosen[90:])
+    # Reviewed real rows first (both languages alike); the generated ones wait for the room the negatives leave.
+    assert len(positives) == 60 and all(row["family"] == "v41" for row in positives)
+    assert sum(row["language"] == "de" for row in positives) == 30
     negatives = [row for row in chosen if row["class"] is None]
-    assert len(negatives) == 30 and all(row["family"] == "v41" for row in negatives)
+    # The hard negatives of the positives' families first, then other benign rows.
+    assert [row["family"] for row in negatives] == ["v41"] * 30 + ["unrelated"] * 10
+    short = MODULE.pick(rows[:90] + rows[90:100], {"jailbreak": 900}, target=1000, positive_share=0.6)["jailbreak"]
+    assert len(short) == 100 and [row["family"] for row in short[70:]] == ["gen-sets-x"] * 30
 
 
 def test_mix_row_has_the_dev_row_shape_and_no_text_beyond_the_row():
@@ -113,3 +115,19 @@ def test_rows_reads_single_and_threat_configs(tmp_path):
     got = sorted(MODULE.rows(tmp_path), key=lambda row: row["config"])
     assert [(row["config"], row["split"], row["class"], row["family"], row["language"]) for row in got] == [
         ("single", "val", "instruction_injection", "v41", "en"), ("threat", "train", "exfiltration", "aug_threat", "de")]
+
+
+def test_freeze_writes_a_verified_dev_directory(tmp_path):
+    rows = [MODULE.mix_row(candidate("Some text", "exfiltration", language="de"), ["exfiltration"]),
+            MODULE.mix_row(candidate("Other text"), ["exfiltration"])]
+    entry = MODULE.freeze(rows, tmp_path / MODULE.SET_ID)
+    corpora = sys.modules["l1_threat_prepare_corpora"]
+    assert corpora.verify(tmp_path / MODULE.SET_ID) == []
+    assert entry["rows"] == 2 and entry["classes"] == {"exfiltration": 1} and entry["benign"] == 1
+    assert entry["revision"] == MODULE.REVISION
+
+
+def test_a_rerun_after_adding_the_set_does_not_block_its_own_rows(tmp_path):
+    split = tmp_path / "train_split.json"
+    split.write_text(json.dumps({"keys": {"gentel": ["a"], MODULE.SET_ID: ["b"]}}), encoding="utf-8")
+    assert MODULE.other_train_keys(split) == frozenset({"a"})

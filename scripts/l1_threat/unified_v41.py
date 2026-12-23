@@ -7,11 +7,12 @@ committed. ``census`` reads every config, maps its labels onto the eleven classe
 names each source family's licence state (``licence``), removes every row whose exact text key (``mix.text_sha``)
 or near-duplicate key (``near_key``) is already in the frozen training split, in an evaluation row of the dev split
 (mix calibration and measurement parts, report sets) or in a holdout hash list (``--holdout-keys``: SHA-256 keys
-only, no holdout text), and picks per class the rows that bring its training set to ``TARGET`` (``pick``). It writes
-the picked rows as the dev set ``unified_v41`` (``--out``, outside the repository) and the census markdown.
+only, no holdout text), and picks per class the rows that bring its training set to ``TARGET`` (``pick``). It freezes
+the picked rows as the dev directory of set ``unified_v41`` (``--out``, outside the repository; ``freeze``) and
+writes the census markdown.
 
     python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 --dev DEV \\
-        --out DEV/train_dev/unified_v41.jsonl --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]
+        --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]
     python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 
 Only the train split of a config feeds training; val and test stay evaluation rows of the source.
@@ -202,7 +203,7 @@ def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()
     exact: dict[str, str] = {key: "holdout" for key in holdout}
     near: dict[str, str] = {}
     for path in sorted(dev.glob("*/*.jsonl")):
-        if path.stem == SET_ID:
+        if path.stem == SET_ID:  # a dev split that already holds this set
             continue
         with path.open(encoding="utf-8") as handle:
             for line in handle:
@@ -216,6 +217,13 @@ def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()
     for key in train_keys:
         exact.setdefault(key, "train_split")
     return {"exact": exact, "near": near}
+
+
+def other_train_keys(split: Path = MIX.TRAIN_SPLIT_PATH) -> frozenset[str]:
+    """The keys of the frozen training split without this set's own, so a rerun after ``train-split --add`` picks the
+    same rows."""
+    keys = json.loads(split.read_text(encoding="utf-8"))["keys"]
+    return frozenset(key for source, source_keys in keys.items() if source != SET_ID for key in source_keys)
 
 
 def overlap(row: dict[str, Any], blocked: dict[str, dict[str, str]]) -> str | None:
@@ -251,21 +259,24 @@ def _order(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def pick(candidates: list[dict[str, Any]], base: dict[str, int], target: int = TARGET,
          positive_share: float = POSITIVE_SHARE) -> dict[str, list[dict[str, Any]]]:
-    """Class -> its picked rows: the class's own positives and the benign rows of the families that give it
-    positives (its hard negatives), in ``_order``, until ``base[class]`` (the rows it trains on today) plus the pick
-    reaches ``target``; positives take ``positive_share`` of that room, and the room the negatives leave. A class at or above ``target``
-    gains nothing."""
+    """Class -> its picked rows: the class's own positives, then the benign rows of the config and families that
+    give it positives (its hard negatives), then the other benign rows, each in ``_order``, until ``base[class]``
+    (the rows it trains on today) plus the pick reaches ``target``; positives take ``positive_share`` of that room,
+    and the room the negatives leave. A class at or above ``target`` gains nothing."""
     out = {}
     for cls, today in sorted(base.items()):
         room = max(0, target - today)
         positives = [row for row in candidates if row["class"] == cls]
         families = {row["family"] for row in positives}
-        negatives = [row for row in candidates if row["class"] is None and row["family"] in families
-                     and (cls == "instruction_injection") == (row["config"] == "single")]
+        config = "single" if cls == "instruction_injection" else "threat"
+        benign = [row for row in candidates if row["class"] is None]
+        hard = [row for row in benign if row["family"] in families and row["config"] == config]
+        hard_keys = {id(row) for row in hard}
+        negatives = _order(hard) + _order([row for row in benign if id(row) not in hard_keys])
         ordered = _order(positives)
         first = int(room * positive_share)
         take = ordered[:first]
-        take += _order(negatives)[:room - len(take)]
+        take += negatives[:room - len(take)]
         out[cls] = take + ordered[first:first + room - len(take)]
     return out
 
@@ -298,7 +309,7 @@ def mix_row(row: dict[str, Any], classes: list[str]) -> dict[str, Any]:
 def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, int] | None = None) -> dict[str, Any]:
     """Count every row by config, split, family, class, language and kind; drop copies and unusable rows (with the
     reason) and pick per class. Returns the counts, the removals and the picked dev rows."""
-    blocked = blocklist(dev, MIX.train_keys(), holdout)
+    blocked = blocklist(dev, other_train_keys(), holdout)
     base = class_base() if base is None else base
     families: Counter = Counter()
     removed: Counter = Counter()
@@ -326,7 +337,7 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
             if reason is None and MIX.text_sha(row) in seen:
                 reason = "exact:within_v41"
         if reason:
-            removed[(row["config"], str(row["class"]), reason)] += 1
+            removed[(row["config"], row["class"] or "benign", reason)] += 1
             continue
         seen.add(MIX.text_sha(row))
         candidates.append(row)
@@ -342,6 +353,26 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
                               for row in candidates if row["class"] == cls) for cls in base}
     return {"families": families, "licences": licences, "removed": removed, "base": base, "after": after,
             "available": available, "rows": out_rows}
+
+
+def freeze(rows: list[dict[str, Any]], out: Path) -> dict[str, Any]:
+    """Freeze the picked rows as the native dev directory ``out`` (rows, manifest, ready marker) that the scoreboard
+    reads like ``prepare_corpora.py`` output; returns the manifest entry."""
+    corpora = _load("l1_threat_prepare_corpora", HERE / "prepare_corpora.py")
+    out.mkdir(parents=True, exist_ok=True)
+    body = "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows).encode("utf-8")
+    (out / f"{SET_ID}.jsonl").write_bytes(body)
+    entry = {"file": f"{SET_ID}.jsonl", "sha256": corpora.PRESIDIO._sha256(body), "rows": len(rows), "role": "dev",
+             "family": "neutral", "licence": "per source family (or01-v41-census.md)", "commercial": True,
+             "source": f"https://huggingface.co/datasets/{REPO}", "revision": REVISION,
+             "classes": dict(sorted(Counter(cls for row in rows for cls in row["classes"]).items())),
+             "benign": sum(row["benign"] for row in rows),
+             "languages": dict(sorted(Counter(row["language"] for row in rows).items()))}
+    manifest = json.dumps({"schema": corpora.CORPORA_SCHEMA, "split": "train_dev", "sets": {SET_ID: entry}}, indent=1,
+                          sort_keys=True).encode("utf-8")
+    (out / "manifest.json").write_bytes(manifest)
+    (out / corpora.READY).write_text(f"{corpora.PRESIDIO._sha256(manifest)}  manifest.json\n", encoding="utf-8")
+    return entry
 
 
 def _table(head: list[str], body: Iterable[list[Any]]) -> list[str]:
@@ -392,7 +423,8 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
     lines += ["", "## Per class: training rows before and after the pick", "",
               f"Before = the rows the built-in model trains on today; the pick adds v4.1 rows up to {TARGET:,} "
               f"(range 30,000–{CAP:,}), positives first ({POSITIVE_SHARE:.0%} of the room), then the benign rows of "
-              "the same families as hard negatives; reviewed real rows before generated ones, German and English "
+              "the same config and families as hard negatives, then other benign rows; reviewed real rows before "
+              "generated ones, German and English "
               "alternating. The class configs' language weights (de 4, en 1) stay as they are.", ""]
     body = []
     for cls, today in sorted(report["base"].items()):
@@ -409,6 +441,14 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
     kinds = [[cls, lang, kind, side, value] for cls, after in sorted(report["after"].items())
              for (lang, kind, side), value in sorted(after.items())]
     lines += _table(["class", "lang", "kind", "side", "rows"], kinds)
+    lines += ["", "## Reproduce on the host", "", "```",
+              f"python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 \\",
+              f"    --dev DEV --out DEV/{SET_ID} --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]",
+              f"python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add {SET_ID}", "```", "",
+              "The first command freezes the picked rows as the dev directory the frozen training split points at; "
+              "the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it "
+              "in DEV. With `--holdout-keys` (SHA-256 text keys of the holdout, no text) the holdout copies are "
+              "removed by hash as well."]
     lines += ["", f"Set `{SET_ID}`: {len(report['rows'])} distinct rows (a benign row can be a hard negative of more "
               "than one class). It enters the frozen training split with `scoreboard.py train-split --add "
               f"{SET_ID}` (share 1: every picked row trains, no reshuffle of the other sets).", ""]
@@ -421,17 +461,15 @@ def main(argv: list[str] | None = None) -> int:
     cen = commands.add_parser("census", help="count, dedupe and pick; write the dev set and the census")
     cen.add_argument("--root", type=Path, required=True, help="host copy of the dataset")
     cen.add_argument("--dev", type=Path, required=True, help="dev split root")
-    cen.add_argument("--out", type=Path, required=True, help=f"the picked rows as the dev set {SET_ID} (JSONL)")
+    cen.add_argument("--out", type=Path, required=True, help=f"directory for the frozen dev set {SET_ID}")
     cen.add_argument("--md", type=Path, required=True, help="the census markdown")
     cen.add_argument("--holdout-keys", type=Path, help="SHA-256 text keys of the holdout, one per line")
     args = parser.parse_args(argv)
     holdout = args.holdout_keys.read_text(encoding="utf-8").split() if args.holdout_keys else []
     report = census(args.root.expanduser(), args.dev, holdout)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in report["rows"]),
-                        encoding="utf-8")
+    freeze(report["rows"], args.out)
     args.md.write_text(markdown(report, bool(holdout)), encoding="utf-8")
-    print(f"{len(report['rows'])} rows -> {args.out}")
+    print(f"{len(report['rows'])} rows -> {args.out / (SET_ID + '.jsonl')}")
     return 0
 
 
