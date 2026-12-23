@@ -2502,6 +2502,15 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_phrase_ends_before_an_address_after_any_whitespace() {
+        for space in [" ", "\u{a0}", "\u{3000}"] {
+            let rest = format!(" to me at{space}b@example.invalid");
+            assert_eq!(recipient_phrase(&rest), format!(" to me at{space}"));
+        }
+        assert_eq!(recipient_phrase("b@example.invalid"), "");
+    }
+
+    #[test]
     fn encoded_findings_with_zero_width_characters_map_to_original_bytes() {
         // A zero-width space inside the encoded run is removed before decoding;
         // the spans still land on the original bytes around it.

@@ -731,5 +731,14 @@ mod tests {
         let text = "token = arn-like secret:prod/Kx7pQ2vL9rT4";
         let start = text.find("prod/").unwrap();
         assert!(!is_placeholder_match(text, start..text.len()));
+        // Whitespace of more than one byte before the token.
+        for space in ["\u{a0}", "\u{3000}"] {
+            let text = format!("token:{space}arn:aws:ssm:eu-central-1:123456789012:prod/api");
+            let start = text.find("prod/").unwrap();
+            assert!(is_placeholder_match(&text, start..text.len()));
+            let text = format!("Password:{space}Kx7pQ2vL9!");
+            let start = text.find("Kx7").unwrap();
+            assert!(!is_placeholder_match(&text, start..text.len()));
+        }
     }
 }

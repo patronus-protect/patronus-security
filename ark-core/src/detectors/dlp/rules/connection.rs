@@ -236,6 +236,13 @@ mod tests {
             "Kx7pQ2vL9!"
         ));
         assert!(!gate("?user=app&password=Kx7pQ2vL9!", "Kx7pQ2vL9!"));
+        // Characters of more than one byte before the URL and its scheme.
+        for before in ["\u{a0}", "\u{3000}", "ü"] {
+            assert!(gate(
+                &format!("url:{before}mysql://db/app?user=app&password=Kx7pQ2vL9!"),
+                "Kx7pQ2vL9!"
+            ));
+        }
     }
 
     #[test]
