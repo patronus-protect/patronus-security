@@ -255,12 +255,17 @@ pub(crate) fn py_word_view(text: &str) -> Cow<'_, str> {
 }
 
 /// A Python `re.search` pattern with `\b` that keeps Python's word boundary:
-/// it runs on [`py_word_view`] of the text.
+/// it runs on [`py_word_view`] of the text, so the pattern itself may not
+/// spell out a character on which the two `\w` disagree.
 pub(crate) struct PyWordRegex(Regex);
 
 impl PyWordRegex {
     /// See [`py_regex`]; panics on an unsupported pattern.
     pub(crate) fn new(pattern: &str, ignore_case: bool) -> Self {
+        assert!(
+            !WORD_MISMATCH.is_match(pattern),
+            "{pattern:?} spells out a character the text view replaces"
+        );
         Self(py_regex(pattern, ignore_case, Anchor::Search))
     }
 
@@ -363,7 +368,7 @@ mod tests {
     fn word_boundaries_follow_python() {
         // As `re.findall` in Python: marks, the undertie and `ⓐ` are no word
         // characters, `²` and `①` are.
-        let words = PyWordRegex::new(r"\b(as|an|x²|a①b|du)\b", true);
+        let words = PyWordRegex::new(r"\b(as|an|x\w|a\wb|du)\b", true);
         assert_eq!(words.count("A\u{332}s\u{332} a\u{332}n\u{332}"), 0);
         assert_eq!(words.count("as an"), 2);
         assert_eq!(words.count("x² a①b"), 2);
@@ -376,6 +381,8 @@ mod tests {
         assert_eq!(view.len(), text.len());
         assert_eq!(view, "Grüße ƻ a÷ 𝟙 \u{f0000}ok");
         assert!(matches!(py_word_view("Grüße"), Cow::Borrowed(_)));
+        let spelled = std::panic::catch_unwind(|| PyWordRegex::new(r"\bx²\b", false));
+        assert!(spelled.is_err());
     }
 
     #[test]
