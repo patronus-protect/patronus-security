@@ -2008,6 +2008,7 @@ tasks:
     status: manual
     owner: supervisor
   - id: OR01
+    status: done
     title: "Order patronus-studio/unified-multitask-data-v4.1 for the L1 models: map its configs and sources onto the 11 classes, dedupe against every split and evaluation set, and pick 30–40k training rows per class"
     type: data
     deps: []
