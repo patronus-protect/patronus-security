@@ -9,6 +9,20 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+A small release: Ark Core's built-in L1 rules need much less memory. No detection result, setting or
+public API changes.
+
+### Changed
+
+- **Less memory for the L1 rules.** Every threat and injection rule is compiled once instead of
+  twice, and the memory the rules use for searching has a shared limit of 64 MB instead of growing
+  with every new kind of text. Heap of all L1 detectors together (x86-64 Linux): 367 MB instead of
+  444 MB after loading, and 821 MB instead of 1,449 MB after scanning about 13,000 different texts.
+  With the security preset it is 99 MB instead of 129 MB after loading, and 182 MB instead of 356 MB
+  after those texts. The results on these texts are identical (#821, #822).
+
 ## [0.2.0] - 2026-12-21
 
 This release makes Ark Core's cascade the one way a text is decided, in Ark Core and in Ark, and

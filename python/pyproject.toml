@@ -4,11 +4,11 @@ build-backend = "maturin"
 
 [project]
 name = "patronus-ark"
-version = "0.2.0"
+version = "0.2.1"
 description = "Python bindings for Patronus Ark's hybrid Rust security scanners."
 readme = "../rust/README.md"
 requires-python = ">=3.11"
-dependencies = ["patronus-ark-core==0.2.0"]
+dependencies = ["patronus-ark-core==0.2.1"]
 keywords = ["security", "prompt-injection", "dlp", "pii"]
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-COMMERCIAL.md", "NOTICE"]
