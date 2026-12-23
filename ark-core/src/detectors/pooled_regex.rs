@@ -22,8 +22,10 @@ use regex_syntax::hir::Hir;
 
 use super::dlp::prefilter::RULE_DFA_CACHE_BYTES;
 
-/// Heap memory that the caches of all [`PooledRegex`] may hold together.
-const CACHE_BUDGET_BYTES: usize = 64 << 20;
+/// Heap memory that the caches of all [`PooledRegex`] may hold together, over
+/// all threads. With 64 MB, varied texts freed the caches so often that 16
+/// parallel scans of 4 KiB texts were a third slower.
+const CACHE_BUDGET_BYTES: usize = 256 << 20;
 
 static BUDGET: Budget = Budget::new(CACHE_BUDGET_BYTES);
 

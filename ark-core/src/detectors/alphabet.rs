@@ -58,7 +58,12 @@ impl Kind {
         let cased = all.iter().any(|class| {
             ('a'..='z').any(|c| holds(class, c) != holds(class, c.to_ascii_uppercase()))
         });
-        match (rule.properties().look_set().contains_word_ascii(), cased) {
+        let looks = rule.properties().look_set();
+        assert!(
+            !(looks.contains_word_ascii() && looks.contains_word_unicode()),
+            "a rule uses one kind of word boundary"
+        );
+        match (looks.contains_word_ascii(), cased) {
             (false, false) => Self::Unicode,
             (true, false) => Self::Ascii,
             (false, true) => Self::UnicodeCased,
