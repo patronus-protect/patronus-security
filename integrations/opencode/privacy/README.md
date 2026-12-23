@@ -26,7 +26,8 @@ customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database
 the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
 ```
 
-The requests OpenCode makes on its own, for the session title and for compaction, are masked too.
+Compaction is masked too, and in OpenCode 2 the request for a session title. OpenCode 1 sends that request
+before a plugin can mask it, so the package turns it off there: your first message, masked, is the title.
 
 ## Choose what is masked
 

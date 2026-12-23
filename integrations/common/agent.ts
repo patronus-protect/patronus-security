@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What the Patronus packages for coding agents share, whichever agent they are for. bundle.mjs copies it, with
 // LM Studio Guard's checks (guard.ts), into each package's src/shared, so every package carries its own copy.
-import { DEFAULTS, Guard, INJECTION_CUTS, SHELL_CLEAR_MAX, type InjectionCuts, type Settings } from "./guard.ts";
+import { DEFAULTS, INJECTION_CUTS, SHELL_CLEAR_MAX, parseScannerConfig, type InjectionCuts, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
@@ -34,17 +34,19 @@ export const maskStrings = (value: unknown, mask: (text: string) => string): unk
     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]))
     : value;
 
-/** A memory for masked texts, so the history is not scanned again before each model call. */
-export function maskCache(): (text: string, mask: (text: string) => string) => string {
+/**
+ * A memory for masked texts, so the history is not scanned again before each model call. `rewrite` gets
+ * a mask and applies it to every text; `scan` masks one text and is called once for each new one.
+ */
+export function maskCache(): <T>(rewrite: (mask: (text: string) => string) => T, scan: (text: string) => string | Promise<string>) => Promise<T> {
   const cache = new Map<string, string>();
-  return (text, mask) => {
-    let result = cache.get(text);
-    if (result === undefined) {
-      result = mask(text);
-      if (cache.size >= 10_000) cache.clear();
-      cache.set(text, result);
-    }
-    return result;
+  return async (rewrite, scan) => {
+    if (cache.size >= 10_000) cache.clear();
+    const texts = new Set<string>();
+    rewrite((text) => (texts.add(text), text));
+    await Promise.all([...texts].filter((text) => !cache.has(text)).map(async (text) => cache.set(text, await scan(text))));
+    // Another call may have cleared the memory meanwhile; a text that is not masked must not pass.
+    return rewrite((text) => cache.get(text) ?? "[removed]");
   };
 }
 
@@ -83,46 +85,53 @@ export interface Choices {
 }
 
 /**
- * One check of one package, with a Guard built from the user's choices. `run` fails closed: an agent
- * may only log a handler's error and go on, so any error returns `failed` instead.
+ * One check of one package, with a guard built from the user's choices: a `Guard`, or a `WorkerGuard`,
+ * whose answers are promises. `run` fails closed: an agent may only log a handler's error and go on,
+ * so any error returns `failed` instead.
  */
-export class Checker {
-  private guard?: Guard;
+export class Checker<G extends { load(): unknown }> {
+  private guard?: G;
+  private readonly make: (settings: Partial<Settings>) => G;
   private readonly check: Check;
   private readonly choices: () => Choices;
   private readonly labels: { injectionCuts: string; shellClear: string };
   readonly name: string;
 
   /** `labels`: what the agent calls these settings, for warnings. */
-  constructor(check: Check, choices: () => Choices, labels = { injectionCuts: "injectionCuts", shellClear: "shellClear" }) {
+  constructor(check: Check, choices: () => Choices, make: (settings: Partial<Settings>) => G, labels = { injectionCuts: "injectionCuts", shellClear: "shellClear" }) {
     this.check = check;
     this.choices = choices;
+    this.make = make;
     this.labels = labels;
     this.name = check[0].toUpperCase() + check.slice(1);
   }
 
-  /** The next check builds a new Guard, with the settings of then. */
+  /** The next check builds a new guard, with the settings of then. */
   reset(): void {
     this.guard = undefined;
   }
 
   /** Loads the models now. A failure is only a warning: the first check tries again and fails closed. */
   load(host: Host): void {
-    try {
-      (this.guard ??= this.build(host)).load();
-    } catch (error) {
-      host.notify(`Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning");
-    }
+    this.attempt(host, (guard) => guard.load(), (error) =>
+      host.notify(`Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning"));
   }
 
-  run<T>(host: Host, work: (guard: Guard) => T, failed: (note: string) => T): T {
-    try {
-      this.guard ??= this.build(host);
-      return work(this.guard);
-    } catch (error) {
+  run<T>(host: Host, work: (guard: G) => T, failed: (note: string) => Awaited<T>): T {
+    return this.attempt(host, work, (error) => {
       const note = NOTE.failed(this.name, error);
       host.notify(note, "error");
       return failed(note);
+    });
+  }
+
+  /** `work`, or what `failed` makes of its error, also when `work` is a promise. */
+  private attempt<T>(host: Host, work: (guard: G) => T, failed: (error: unknown) => Awaited<T>): T {
+    try {
+      const result = work(this.guard ??= this.build(host));
+      return result instanceof Promise ? result.catch(failed) as T : result;
+    } catch (error) {
+      return failed(error) as T;
     }
   }
 
@@ -164,17 +173,18 @@ export class Checker {
     return SHELL_CLEAR;
   }
 
-  /** A Guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
-  private build(host: Host): Guard {
+  /** A guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
+  private build(host: Host): G {
     const { classes, injectionCuts, shellClear, wolf = true, tigerGuard = true } = this.choices();
     const list = Array.isArray(classes) ? classes : typeof classes === "string" && classes ? classes.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
-    const guard = new Guard({ ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: host.cwd,
+    const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: host.cwd,
       wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts),
       ...(this.check === "security" ? { shellClear: this.shellClear(host, shellClear) } : {}),
       // Environment variables, as all packages of an agent share them.
       modelDir: process.env.PATRONUS_MODEL_DIR ?? "", scannerConfig: process.env.PATRONUS_SCANNER_CONFIG ?? "",
-      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) });
-    if (guard.configError) host.notify(`Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${guard.configError}.`, "warning");
-    return guard;
+      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };
+    const { error } = parseScannerConfig(settings.scannerConfig ?? "");
+    if (error) host.notify(`Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${error}.`, "warning");
+    return this.make(settings);
   }
 }

@@ -56,14 +56,15 @@ Each package has its options in its README. These environment variables apply to
 | | OpenCode 1 | OpenCode 2 |
 |---|---|---|
 | Cat asks before a command | blocked | OpenCode asks you |
+| Title of a session | with Privacy: your first message, masked | the model writes it from the masked message |
 | Toxic answers | replaced after they streamed | not checked |
 | Files attached to your message | text files are checked | not checked by Security and Moderation; Privacy masks text the model gets |
 
 ## Speed and memory
 
-The models load a second after OpenCode starts. That takes a few seconds, and OpenCode does not respond
-meanwhile. `opencode run` in version 1 is a new process each time and waits for it on every run; version 2
-keeps its server, so only the first run waits.
+The checks run in a thread of their own, so OpenCode goes on while they load (about 4 s) and while they
+check a long text: in OpenCode 1 its server never took longer than 18 ms to answer. The first message waits
+for the load. So does every `opencode run`, unless the background service of OpenCode 2 is running.
 
 All three packages together add about 610 MB to OpenCode's memory (Ark Core 0.2.1, Linux x86_64, after
 one short text). How fast and how good the checks are: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),

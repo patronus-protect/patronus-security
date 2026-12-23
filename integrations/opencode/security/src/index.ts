@@ -14,8 +14,8 @@ type Content = Parameters<typeof textOf>[0];
 type Result = { output?: unknown; content?: Content };
 
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
-const withheld = ({ run }: Patronus, tool: string, text: string): string | undefined => run((guard) => {
-  const checked = guard.toolResult(text, SHELLS.includes(tool));
+const withheld = ({ run }: Patronus, tool: string, text: string): Promise<string | undefined> => run(async (guard) => {
+  const checked = await guard.toolResult(text, SHELLS.includes(tool));
   return checked.blocked ? NOTE.tool(checked.found) : undefined;
 }, (note) => note);
 
@@ -25,7 +25,7 @@ function commands({ run }: Patronus) {
   return async (tool: string, session: string, input: unknown, ask: (command: string, policies: string[]) => Promise<void>) => {
     if (!SHELLS.includes(tool)) return;
     const command = String((input as { command?: unknown }).command);
-    const { decision, policies, facts } = run((guard) => guard.command(command, log.ran(session)), (note) => { throw new Error(note); });
+    const { decision, policies, facts } = await run((guard) => guard.command(command, log.ran(session)), (note) => { throw new Error(note); });
     if (decision === "block") throw new Error(NOTE.command(policies));
     if (decision === "ask") await ask(command, policies);
     log.add(session, facts);
@@ -41,7 +41,7 @@ export default plugin("security", (patronus) => {
       check(tool, sessionID, args, async (_command, policies) => { throw new Error(NOTE.command(policies)); }),
     "tool.execute.after": async ({ tool }, result: Result | undefined) => {
       if (!result) return;
-      const note = withheld(patronus, tool, [result.output, textOf(result.content ?? "")].filter((t) => typeof t === "string").join("\n"));
+      const note = await withheld(patronus, tool, [result.output, textOf(result.content ?? "")].filter((t) => typeof t === "string").join("\n"));
       if (!note) return;
       if (result.output !== undefined) result.output = note;
       if (result.content) result.content = [{ type: "text", text: note }];
@@ -58,16 +58,16 @@ export default plugin("security", (patronus) => {
   await tool.hook("execute.before", ({ tool, sessionID, agent, messageID, id, input }) =>
     check(tool, sessionID, input, (command, policies) => permission.assert({ sessionID, agent, action: ASK, resources: [command],
       metadata: { command, policies }, source: { type: "tool", messageID, id } })));
-  await tool.hook("execute.after", (event) => {
+  await tool.hook("execute.after", async (event) => {
     if (event.status === "error") {
       const { error } = event;
-      const note = withheld(patronus, event.tool, error.message);
+      const note = await withheld(patronus, event.tool, error.message);
       // OpenCode takes only its own error class here.
       if (note) event.error = new (error.constructor as new (fields: { message: string }) => typeof error)({ message: note });
       return;
     }
     const { output, content = "" } = event.result;
-    const note = withheld(patronus, event.tool, `${textOf(content as Content)}\n${typeof output === "string" ? output : JSON.stringify(output) ?? ""}`);
+    const note = await withheld(patronus, event.tool, `${textOf(content as Content)}\n${typeof output === "string" ? output : JSON.stringify(output) ?? ""}`);
     if (note) event.result = { content: note };
   });
 });

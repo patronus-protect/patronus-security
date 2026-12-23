@@ -7,8 +7,8 @@ export default plugin("moderation", (patronus) => ({
   "chat.message": checkMessage1(patronus),
   // The answer has already streamed to the screen; this replaces it in the session and for the model.
   "experimental.text.complete": async (_input, output) => {
-    output.text = patronus.run((guard) => {
-      const checked = guard.answer(output.text);
+    output.text = await patronus.run(async (guard) => {
+      const checked = await guard.answer(output.text);
       return checked.blocked ? NOTE.answer(checked.found) : output.text;
     }, (note) => note);
   },

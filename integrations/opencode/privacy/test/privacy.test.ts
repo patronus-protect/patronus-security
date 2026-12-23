@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE } from "../../../common/testing.ts";
+import { ARK_CORE, inline } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
+mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: privacy } = await import("../src/index.ts");
 
 const TRANSFORM = "experimental.chat.messages.transform";
@@ -51,3 +52,22 @@ test("a failed check is shown to the user in OpenCode 1", async () => {
   await emit(TRANSFORM, {}, { messages: one("BOOM") });
   assert.deepEqual(notes, ["Patronus Privacy could not check this (scanner failed), so it was withheld."]);
 });
+
+test("OpenCode 1 does not ask the model for a title; the user's other settings stay", async () => {
+  const { emit } = await openCode1(privacy);
+  const config = { agent: { build: { model: "a/b" }, title: { model: "c/d" } } };
+  await emit("config", config, {});
+  assert.deepEqual(config, { agent: { build: { model: "a/b" }, title: { model: "c/d", disable: true } } });
+});
+
+for (const [session, title] of [[{ title: "New session - 2026-12-23T17:00:00.000Z" }, "Mail [EMAIL]"], [{ title: "My own" }, undefined],
+  [{ title: "New session - 2026-12-23T17:00:00.000Z", parentID: "p" }, undefined]] as const) {
+  test(`OpenCode 1: a session ${JSON.stringify(session)} ${title ? "gets the masked message as its title" : "keeps its title"}`, async () => {
+    const titles: string[] = [];
+    const { emit } = await openCode1(privacy, {}, { get: async () => ({ data: session }), update: async ({ body }: any) => void titles.push(body.title) });
+    const parts = [{ type: "text", text: "Mail jane@x.io\nSecond line" }];
+    await emit("chat.message", { sessionID: "s" }, { parts });
+    assert.deepEqual(titles, title ? [title] : []);
+    assert.equal(parts[0].text, "Mail jane@x.io\nSecond line");
+  });
+}
