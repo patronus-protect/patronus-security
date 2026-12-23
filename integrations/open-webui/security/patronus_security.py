@@ -30,7 +30,7 @@ from patronus_ark_core.presets import detected, merge_config, security_config
 # before every model call; the cache scans each text once.
 CACHE_SIZE = 2048
 # The values of the `cuts` valve and their names in the Core preset.
-L1_CUTS = {"wolf": "default", "wolf_hard": "hard", "fast": "fast"}
+L1_CUTS = {"fast": "fast", "wolf": "default", "wolf_hard": "hard"}
 # Retrieved sources inside a system prompt. The rest of a system prompt is the admin's own
 # instructions, which read like the attacks this filter looks for.
 CONTEXT = re.compile(r"<context>(.*?)</context>", re.S)
@@ -149,6 +149,13 @@ def _model_dir():
     return os.path.join(str(DATA_DIR), "patronus-models")
 
 
+def _wolf_decides(overrides):
+    """Whether Wolf still runs with `overrides` laid over the defaults: Core refuses `cuts`
+    without Wolf."""
+    config = merge_config({"max_level": "l3", "wolf": {}}, overrides)
+    return config.get("max_level", "l3") == "l3" and "wolf" in config and config.get("l3") is not False
+
+
 def _texts(message):
     """The texts of one message this filter checks: user and tool content, and the retrieved
     sources in a system prompt. Answers of the model are not checked."""
@@ -192,11 +199,11 @@ class Filter:
             description="Check unclear injection cases with Wolf Defender Edge, a local model "
             "(about 120 MB, downloaded once into model_dir).",
         )
-        cuts: Literal["wolf", "wolf_hard", "fast"] = Field(
-            default="wolf",
+        cuts: Literal["fast", "wolf", "wolf_hard"] = Field(
+            default="fast",
             description="How many texts the built-in injection model hands to Wolf Defender Edge. "
-            "wolf: all unclear ones; wolf_hard: fewer, at more false alarms; fast: the fewest, "
-            "which misses most attacks. Used only with wolf.",
+            "fast: the fewest, so it is quick but misses most attacks; wolf: all unclear ones; "
+            "wolf_hard: fewer than wolf, at more false alarms. Used only with the wolf valve.",
         )
         threads: int = Field(default=1, ge=1, description="ONNX threads per model run. More "
                              "threads answer faster and use more cores.")
@@ -230,17 +237,18 @@ class Filter:
 
     def _scanner_config(self):
         valves = self.valves
+        overrides = _overrides("Patronus Security", valves.scanner_config)
         in_front = valves.wolf and valves.injection
         config = security_config(
             [c for c in CLASSES if getattr(valves, c)], wolf=valves.wolf,
-            l1_cuts=L1_CUTS[valves.cuts] if in_front else "default",
+            l1_cuts=L1_CUTS[valves.cuts] if in_front and _wolf_decides(overrides) else "default",
             cache_root=valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
         )
         if valves.threads > 1:
             config["onnx_runtime"] = {"intra_threads": valves.threads}
         if in_front and valves.parallel_windows:
             config["wolf"]["execution"] = {"parallel_windows": True}
-        return merge_config(config, _overrides("Patronus Security", valves.scanner_config))
+        return merge_config(config, overrides)
 
     def _prepare(self):
         """The scanner for the current valves, built (and its models downloaded) on first use."""

@@ -54,7 +54,7 @@ class PatronusSecurityHook(DetectorHook):
         classes: Sequence[str] = DEFAULT_CLASSES,
         action: SecurityAction = "block",
         wolf: bool = True,
-        cuts: Cuts = "wolf",
+        cuts: Cuts = "fast",
         threads: int = 1,
         parallel_windows: bool = False,
         model_dir: str | None = None,
@@ -69,7 +69,8 @@ class PatronusSecurityHook(DetectorHook):
             and tool poisoning by default.
         :param action: `"block"`, `"stop"` or `"monitor"`, as described above.
         :param wolf: Check unclear injection cases with Wolf Defender Edge, a local model of about 120 MB.
-        :param cuts: How many texts the built-in injection model hands to Wolf; see `PatronusSecurityTextRouter`.
+        :param cuts: How many texts the built-in injection model hands to Wolf: `"fast"` (default),
+            `"wolf"` or `"wolf_hard"`; see `PatronusSecurityTextRouter`.
         :param threads: ONNX threads per model run.
         :param parallel_windows: Wolf reads the parts of a long text side by side, on more cores.
         :param model_dir: Where models are stored; `None`: the Patronus Ark Core default.

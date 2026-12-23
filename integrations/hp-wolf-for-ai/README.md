@@ -158,11 +158,15 @@ These outputs are from HP Wolf for AI 1.0.0.500 with all four templates, an Open
 
 ## Compared with HP's guardrails
 
-[COMPARISON.md](https://github.com/patronus-protect/patronus-security/blob/main/integrations/hp-wolf-for-ai/COMPARISON.md) measures the guardrails against HP's `prompt-guard` and
+[COMPARISON.md](https://github.com/patronus-protect/patronus-security/blob/main/integrations/hp-wolf-for-ai/COMPARISON.md) measures version 0.1.0 of the guardrails, which had `cuts: wolf`, against HP's `prompt-guard` and
 `presidio-pii` examples and the built-in `regex-injection` and `regex-pii`, through HP's own
 `Pipeline`, with latency. In short: 98.5 % of prompt injections caught (Prompt Guard 2: 87.5 %) at
 0.5 ms instead of 40 ms; personal data on par with `presidio-pii` on Presidio's own data (F1 87.8
 against 88.3) and well ahead on public corpora (68.8 against 49.3), at 0.5 ms instead of 121 ms.
+
+The default is now `cuts: fast`, which is faster and catches far fewer attacks: 47 % instead of 90 % on public
+English test data ([quality report](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md)). Set `cuts: wolf` for the detection
+measured there.
 
 ## Use case for HP's repository
 

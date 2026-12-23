@@ -155,7 +155,7 @@ def test_agent_with_the_hook_survives_serialization():
 
 
 def test_cuts_threads_and_parallel_windows_reach_the_scanner():
-    config = PatronusSecurityHook(cuts="fast", threads=2, parallel_windows=True)._settings.detector.config
+    config = PatronusSecurityHook(threads=2, parallel_windows=True)._settings.detector.config
     assert config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
     assert config["onnx_runtime"] == {"intra_threads": 2}
     assert config["wolf"] == {"model": "edge", "execution": {"parallel_windows": True}}
@@ -165,7 +165,7 @@ def test_cuts_threads_and_parallel_windows_reach_the_scanner():
 
 @pytest.mark.parametrize("off", [{"wolf": False}, {"classes": ["jailbreak"]}])
 def test_the_wolf_settings_do_nothing_when_wolf_does_not_run(off):
-    settings = {"cuts": "fast", "parallel_windows": True, **off}
+    settings = {"cuts": "wolf_hard", "parallel_windows": True, **off}
     assert (PatronusSecurityTextRouter(**settings).detector.config
             == PatronusSecurityTextRouter(**off).detector.config)
 
@@ -174,3 +174,10 @@ def test_the_wolf_settings_do_nothing_when_wolf_does_not_run(off):
 def test_unknown_cuts_and_no_threads_are_refused(wrong):
     with pytest.raises(ValueError, match=next(iter(wrong))):
         PatronusSecurityHook(**wrong)
+
+
+@pytest.mark.parametrize("scanner_config", [{"max_level": "l1"}, {"max_level": "l2"}, {"wolf": None}, {"l3": False}])
+def test_a_scanner_config_that_switches_wolf_off_drops_the_cuts(scanner_config):
+    # Core refuses `cuts` without Wolf behind them.
+    router = PatronusSecurityTextRouter(scanner_config=scanner_config)
+    assert "cuts" not in router.detector.config["cascade"]["modules"]["injection"]["l1_model"]

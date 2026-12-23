@@ -6,6 +6,10 @@ user message of an OpenAI chat request (`model-outbound`) through HP's real `Pip
 tests). Every guardrail ran with the settings of its shipped template, the built-ins with their
 documented defaults. Ours: `patronus-hp-wolf-for-ai` 0.1.0 from PyPI (Ark Core 0.1.21).
 
+**`patronus-security` ran as version 0.1.0, which is `cuts: wolf` today.** The default is now `cuts: fast`:
+faster, but it catches far fewer prompt injections (see the [README](README.md#compared-with-hps-guardrails)).
+Set `cuts: wolf` for the results below.
+
 ## What ran against what
 
 | Topic | HP's guardrail today | Ours |

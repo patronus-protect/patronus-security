@@ -52,7 +52,7 @@ Open the filter's **Valves** (gear icon):
 | `tool_poisoning` | on | tool descriptions and results that steer the model |
 | `exfiltration` | off | attempts to send chat data to outside addresses; off by default, see *How well it works* |
 | `wolf` | on | check unclear prompt injection cases with Wolf Defender Edge |
-| `cuts` | `wolf` | `wolf` hands Wolf all unclear texts, `wolf_hard` fewer at more false alarms, `fast` the fewest, which misses most attacks |
+| `cuts` | `fast` | how many texts go to Wolf: `fast` the fewest, so it is quick but misses most attacks; `wolf` all unclear ones; `wolf_hard` fewer than `wolf` at more false alarms |
 | `threads` | `1` | ONNX threads per model run; more are faster on more cores |
 | `parallel_windows` | off | Wolf reads the parts of a long text side by side: faster, on more cores |
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
@@ -104,14 +104,18 @@ the filter blocks it under any class.
 The results are the same on Linux arm64 and x86_64 (prompt injection: 83 % on x86_64).
 Tool poisoning has no held-out data we may share, so it is not in the table.
 
-The table uses the default valves. With the `exfiltration` valve on, the filter also blocks 45 %
+**These numbers are for the `cuts` valve on `wolf`, not for the default `fast`.** On public English test data `wolf`
+catches 90 % of the attacks at 2.3 % false alarms, `fast` 47 % at 0.8 % ([quality report](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md)).
+Choose `wolf` if your users or tools bring in text you do not trust.
+
+The other valves had their defaults. With the `exfiltration` valve on, the filter also blocks 45 %
 of 58 exfiltration attempts, but benign texts blocked rise to 2.7 % and hard look-alikes to
 9.3 %: it often reports an ordinary message that contains an e-mail address. Patronus Privacy
 runs after this filter and does not change that, so keep `exfiltration` off unless you need it.
 
 ## Cost
 
-One CPU core per scan, with the defaults (all five classes, Wolf on):
+One CPU core per scan, with all five classes, Wolf on and the `cuts` valve on `wolf`:
 
 | | Linux arm64 (AWS c7g) | Linux x86_64 (AWS c7i) |
 |---|---:|---:|
