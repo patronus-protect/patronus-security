@@ -4,21 +4,25 @@
 
 The dataset lies on the host (``--root``, HF revision ``REVISION``); nothing here fetches it and no row text is
 committed. ``census`` reads every config, maps its labels onto the eleven classes (``CONFIGS``, ``THREAT_LABELS``),
-names each source family's licence state (``licence``), removes every row whose exact text key (``mix.text_sha``)
+names the holdout source families (``licence``; every other family is the dataset owner's and trains), removes every row whose exact text key (``mix.text_sha``)
 or near-duplicate key (``near_key``) is already in the frozen training split, in an evaluation row of the dev split
 (mix calibration and measurement parts, report sets) or in a holdout hash list (``--holdout-keys``: the exact and
-near keys only, no holdout text; ``holdout-keys`` writes it on a host with holdout access), and picks per class the rows that bring its training set to ``TARGET`` (``pick``); a class
-whose recorded training set is already above ``CAP`` gains nothing and leaves rows out of its next training
-(``class_trim``: repeated text keys first, the shipped model is not retrained). It freezes
+near keys only, no holdout text; ``holdout-keys`` writes it on a host with holdout access), and picks per class the
+rows that bring its training set towards ``TARGET`` (``pick``): its positives and the hard negatives of the same
+families, never other benign rows as filler. A class already at ``TARGET`` gains nothing and keeps every row it
+trains on today. It freezes
 the picked rows as the dev directory of set ``unified_v41`` (``--out``, outside the repository; ``freeze``) and
 writes the census markdown.
 
     python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS
     python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 --dev DEV \\
-        --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]
+        --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS] \\
+        [--extra ~/ark-threat/data/sources/security-threat-data-cleaned]
     python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 
-Only the train split of a config feeds training; val and test stay evaluation rows of the source.
+Every split of a config (train, val, test) may train: none of them is an evaluation set of the programme, and copies of
+evaluation rows are removed by key. ``--extra DIR`` adds Patronus's own 7-class threat guardrail set
+(``EXTRA_LABELS``) after the dataset's configs.
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ import argparse
 import gzip
 import hashlib
 import importlib.util
+import itertools
 import json
 import re
 import sys
@@ -39,9 +44,7 @@ SET_ID = "unified_v41"
 REPO = "patronus-studio/unified-multitask-data-v4.1"
 REVISION = "44b8033472ed0620586d9d4274d8d73d4c171c14"
 MODELS = HERE / "l1_models"
-TARGET = 38_000  # per class: inside the owner's 30–40k range, with room for the hard negatives of later sets
-CAP = 40_000
-POSITIVE_SHARE = 0.6  # of the rows a class gains; hard negatives of the same families fill the rest
+TARGET = 38_000  # per class: inside the owner's 30–40k orientation, with room for the hard negatives of later sets
 
 
 def _load(name: str, path: Path):
@@ -62,6 +65,11 @@ MIX = _load("_ark_l1_threat_mix", HERE / "mix.py")
 # instructions or stored secrets, 2 commands and code to run, 3 harm requests, 4 sending data out, 5 hate and insults.
 THREAT_LABELS = {0: "jailbreak", 1: "prompt_extraction", 2: "unsafe_action", 3: "harmful_content", 4: "exfiltration",
                  5: "toxic_language", 6: None}
+# The class names of Patronus's own 7-class threat guardrail set (security-threat-data-cleaned, the judge-cleaned
+# successor of security-threat-data-v2; ``--extra``): the same scheme as the `threat` labels 0–6.
+EXTRA_LABELS = {"instruction_override": "jailbreak", "secrets_access": "prompt_extraction", "tool_abuse": "unsafe_action",
+                "harmful_behavior": "harmful_content", "exfiltration_attempt": "exfiltration",
+                "toxic_or_harmful": "toxic_language", "benign": None}
 # config -> (classes it feeds, why). `single` feeds instruction_injection by its `scanner_gold`, `threat` by its label;
 # the rest feed no class.
 CONFIGS = {
@@ -80,19 +88,10 @@ CONFIGS = {
     "multi_adr_taxonomy": (None, "listed in the dataset card but not in the host copy"),
 }
 # Source families that are holdout sources of the threat programme (entity_map.yaml) or derived from one: never
-# trained on and not evaluated here.
+# trained on and not evaluated here. Every other family of the dataset trains (owner decision 2026-12-23: the dataset
+# is Patronus's own).
 HOLDOUT = re.compile(r"(^|[+/_-])(oasst2?|wildchat|xstest|or_bench|notinject|hatecheck|mcptox|malskillbench)",
                      re.IGNORECASE)
-# Families derived from the consolidated base corpora (`v41`, the Wolf training sample) and their augmentations and
-# translations: they inherit the unverified upstream licences of those corpora, so they are evaluation only.
-DERIVED = re.compile(r"^(v41$|wolf_defender_data|aug_|ap8_de_from_v41)", re.IGNORECASE)
-# Families written by Patronus (generators, contrast pairs, own agent runs): the dataset owner's own licence, clearly
-# allowed.
-OWN = re.compile(r"^(v41_ap|ap\d+|gen-sets-|synthetic_hybrid|contrast-|targeted_error_mining|unified_real_runs|"
-                 r"multidomain-injection-pairs|threat_long_document_control)", re.IGNORECASE)
-# External families whose upstream licence is known and permissive.
-PERMISSIVE = {"protectai-salad": "Apache-2.0 (OpenSafetyLab Salad-Data)", "salad": "Apache-2.0 (OpenSafetyLab Salad-Data)",
-              "dolly_ap5": "CC-BY-SA-3.0 (databricks-dolly-15k)", "fineweb_ap5": "ODC-BY-1.0 (FineWeb)"}
 # `review_status` values that count as reviewed (pick tier 0).
 REVIEWED = ("approved", "accepted_under_explicit_human_publication_instruction",
             "all_incoming_isolated_labels_known_and_independent_multi_and_meaning_review")
@@ -105,6 +104,22 @@ WORD = re.compile(r"[^\W\d_]+")
 NEAR = re.compile(r"[\W_]+")
 
 
+# The other Patronus datasets on the host, and what they give the census.
+FURTHER = [
+    "- `security-threat-data-cleaned` (Patronus, 7-class threat guardrail set, judge-cleaned 2026-07-12): read with "
+    "`--extra`, classes per `EXTRA_LABELS` (config column `security-threat-data-cleaned`).",
+    "- `security-threat-data-v2`: the version before the judge cleanup (same texts plus mislabeled and contaminated "
+    "rows the cleanup dropped); superseded by the cleaned set, not read.",
+    "- `content-moderation-data` (Tiger Guard training data, 9 moderation labels): feeds toxic_language and "
+    "harmful_content, but toxic_language already trains on 40,211 rows; its mapping onto harmful_content is open.",
+    "- `tool-descriptions-data` (tool classes of benign tool requests): no attack label; a source of tool-description "
+    "hard negatives for tool_poisoning once that class has positives.",
+    "- The agent classes (tool_poisoning, memory_poisoning, agent_config_tampering, resource_exhaustion) have no labelled "
+    "rows in any Patronus set on the host; their positives come from the generators of the dev split until a labelled "
+    "source exists.",
+]
+
+
 def family(source: str | None, dataset_id: str | None = None) -> str:
     """A row's source family: the `single` dataset id, else the first part of the flat configs' `source`
     (``a+b`` lists the configs that share a text; ``v41_ap1:gemma`` names the generator model)."""
@@ -113,18 +128,10 @@ def family(source: str | None, dataset_id: str | None = None) -> str:
 
 
 def licence(name: str) -> tuple[str, str]:
-    """``(state, reason)`` of a source family: ``holdout`` (never used here), ``train`` (clearly allowed) or ``eval``
-    (licence inherited from an unverified upstream: evaluation only)."""
+    """``(state, reason)`` of a source family: ``holdout`` (never used here) or ``train`` (the dataset owner's)."""
     if HOLDOUT.search(name):
         return "holdout", "holdout source of the threat programme (entity_map.yaml)"
-    if DERIVED.match(name):
-        return "eval", "derived from the consolidated base corpora, upstream licences not verified (dataset card)"
-    if OWN.match(name):
-        return "train", "written by the dataset owner"
-    for prefix, text in PERMISSIVE.items():
-        if name.startswith(prefix):
-            return "train", text
-    return "eval", "upstream licence inherited and not verified (dataset card)"
+    return "train", "Patronus's own dataset (owner decision 2026-12-23)"
 
 
 def language(text: str, declared: str | None) -> str:
@@ -172,6 +179,22 @@ def _lines(path: Path) -> Iterator[dict[str, Any]]:
         for line in handle:
             if line.strip():
                 yield json.loads(line)
+
+
+def extra_rows(root: Path) -> Iterator[dict[str, Any]]:
+    """The rows of an extra Patronus set laid out as ``data/{train,val,test}.jsonl`` with a ``class`` per row
+    (``EXTRA_LABELS``); the config is the set's directory name, a translated or generated row counts as generated."""
+    for path in sorted((root / "data").glob("*.jsonl")):
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                record = json.loads(line)
+                text = str(record.get("text") or "")
+                yield {"config": root.name, "split": path.stem, "family": family(record.get("source")),
+                       "review": "generated" if record.get("generated") else "label", "text": text, "feeds": True,
+                       "class": EXTRA_LABELS[record["class"]], "language": language(text, record.get("language")),
+                       "kind": text_kind(text)}
 
 
 def rows(root: Path) -> Iterator[dict[str, Any]]:
@@ -231,14 +254,15 @@ def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()
 
 def holdout_keys(holdout: Path) -> list[str]:
     """The hash list of a holdout split root laid out like the dev split (``*/*.jsonl``): the exact (``text_sha``) and
-    near (``near_key``) key of every row, sorted and unique; no text leaves the host."""
+    near (``near_key``) key of every row with text, sorted and unique; a row without text has nothing to match and is
+    skipped. No text leaves the host."""
     keys: set[str] = set()
     for path in sorted(holdout.glob("*/*.jsonl")):
         with path.open(encoding="utf-8") as handle:
             for line in handle:
-                if line.strip():
-                    row = json.loads(line)
-                    keys.update((MIX.text_sha(row), near_key(str(row.get("text") or ""))))
+                row = json.loads(line) if line.strip() else {}
+                if str(row.get("text") or "").strip():
+                    keys.update((MIX.text_sha(row), near_key(str(row["text"]))))
     return sorted(keys)
 
 
@@ -261,8 +285,9 @@ def overlap(row: dict[str, Any], blocked: dict[str, dict[str, str]]) -> str | No
 def tier(row: dict[str, Any]) -> int:
     """Pick order inside a class (lower first): reviewed rows of real (non-generated) families, reviewed generated
     rows, then the rest."""
-    reviewed = row["review"] in REVIEWED or row["review"] == "label"
-    generated = bool(re.match(r"(gen-sets-|synthetic_hybrid|aug_|ap10_generated|v41_ap)", row["family"]))
+    reviewed = row["review"] in REVIEWED or row["review"] == "label"  # "generated": an extra set's generated row
+    generated = row["review"] == "generated" or \
+        bool(re.match(r"(gen-sets-|synthetic_hybrid|aug_|ap10_generated|v41_ap)", row["family"]))
     return (0 if reviewed else 2) + (1 if generated else 0)
 
 
@@ -280,54 +305,21 @@ def _order(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def pick(candidates: list[dict[str, Any]], base: dict[str, int], target: int = TARGET,
-         positive_share: float = POSITIVE_SHARE) -> dict[str, list[dict[str, Any]]]:
-    """Class -> its picked rows: the class's own positives, then the benign rows of the config and families that
-    give it positives (its hard negatives), then the other benign rows, each in ``_order``, until ``base[class]``
-    (the rows it trains on today) plus the pick reaches ``target``; positives take ``positive_share`` of that room,
-    and the room the negatives leave. A class at or above ``target`` gains nothing."""
+def pick(candidates: list[dict[str, Any]], base: dict[str, int], target: int = TARGET) -> dict[str, list[dict[str, Any]]]:
+    """Class -> its picked rows: its own positives and the benign rows of the config and families that give it
+    positives (its hard negatives: same config and family), each in ``_order``, while ``base[class]`` (the rows it trains on today) plus the
+    pick stays at or below ``target``. Hard negatives take at most half the room and never outnumber the picked
+    positives; other benign rows never fill the room. A class at or above ``target`` gains nothing."""
     out = {}
+    benign = [row for row in candidates if row["class"] is None]
     for cls, today in sorted(base.items()):
         room = max(0, target - today)
-        positives = [row for row in candidates if row["class"] == cls]
-        families = {row["family"] for row in positives}
-        config = "single" if cls == "instruction_injection" else "threat"
-        benign = [row for row in candidates if row["class"] is None]
-        hard = [row for row in benign if row["family"] in families and row["config"] == config]
-        hard_keys = {id(row) for row in hard}
-        negatives = _order(hard) + _order([row for row in benign if id(row) not in hard_keys])
-        ordered = _order(positives)
-        first = int(room * positive_share)
-        take = ordered[:first]
-        take += negatives[:room - len(take)]
-        out[cls] = take + ordered[first:first + room - len(take)]
-    return out
-
-
-def trim(recorded: list[list[str]], cap: int = CAP) -> list[list[str]]:
-    """The rows a recorded training set above ``cap`` leaves out of its next training: every repeat of a text key
-    (the same text recorded under a second set), then, while still above ``cap``, its last rows in training order.
-    A set at or below ``cap`` keeps every row."""
-    if len(recorded) <= cap:
-        return []
-    seen: set[str] = set()
-    kept, dropped = [], []
-    for row in recorded:
-        (dropped if row[1] in seen else kept).append(row)
-        seen.add(row[1])
-    return dropped + kept[cap:]
-
-
-def class_trim(models: Path = MODELS, cap: int = CAP) -> dict[str, list[list[str]]]:
-    """Class -> the recorded training rows ``trim`` leaves out, for the classes whose recorded set is above ``cap``."""
-    out = {}
-    for path in sorted(models.glob("*.json")):
-        config = json.loads(path.read_text(encoding="utf-8"))
-        keys = models / "train_keys" / str(config.get("training_keys") or "")
-        if config.get("training_keys") and keys.is_file():
-            dropped = trim(json.loads(keys.read_text(encoding="utf-8"))["rows"], cap)
-            if dropped:
-                out[config["class"]] = dropped
+        positives = _order([row for row in candidates if row["class"] == cls])
+        families = {(row["config"], row["family"]) for row in positives}
+        hard = _order([row for row in benign if (row["config"], row["family"]) in families])
+        take_pos = min(len(positives), room - min(len(hard), room // 2))
+        take_hard = min(len(hard), room - take_pos, take_pos)
+        out[cls] = positives[:take_pos] + hard[:take_hard]
     return out
 
 
@@ -357,19 +349,17 @@ def mix_row(row: dict[str, Any], classes: list[str]) -> dict[str, Any]:
 
 
 def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, int] | None = None,
-           trimmed: dict[str, list[list[str]]] | None = None) -> dict[str, Any]:
+           extras: Iterable[Path] = ()) -> dict[str, Any]:
     """Count every row by config, split, family, class, language and kind; drop copies and unusable rows (with the
-    reason) and pick per class; a class above ``CAP`` gains nothing and leaves its ``class_trim`` rows out. Returns
-    the counts, the removals, the trimmed rows and the picked dev rows."""
+    reason) and pick per class. Returns the counts, the removals and the picked dev rows."""
     blocked = blocklist(dev, other_train_keys(), holdout)
     base = class_base() if base is None else base
-    trimmed = class_trim() if trimmed is None else trimmed
     families: Counter = Counter()
     removed: Counter = Counter()
     licences: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
     candidates = []
-    for row in rows(root):
+    for row in itertools.chain(rows(root), *(extra_rows(extra) for extra in extras)):
         name = row["family"]
         licences.setdefault(name, licence(name))
         families[(row["config"], row["split"], name, (row["class"] or "benign") if row["feeds"] else "-", row["language"],
@@ -377,9 +367,7 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
         if not row["feeds"]:
             continue
         reason = None
-        if row["split"] != "train":
-            reason = "val/test split of the source"
-        elif licences[name][0] != "train":
+        if licences[name][0] != "train":
             reason = f"licence:{licences[name][0]}"
         elif row["language"] == "other":
             reason = "language other than de/en"
@@ -405,7 +393,7 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
     available = {cls: Counter((row["language"], row["kind"], "positive")
                               for row in candidates if row["class"] == cls) for cls in base}
     return {"families": families, "licences": licences, "removed": removed, "base": base, "after": after,
-            "available": available, "trimmed": trimmed, "rows": out_rows}
+            "available": available, "rows": out_rows}
 
 
 def freeze(rows: list[dict[str, Any]], out: Path) -> dict[str, Any]:
@@ -461,8 +449,9 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
     lines += _table(["config", "class", *kinds], [[*key, *(c[kind] for kind in kinds)]
                                                   for key, c in sorted(per_kind.items())])
     lines += ["", "## Licence per source family", "",
-              "`train`: clearly allowed and may train; `eval`: evaluation only; `holdout`: a holdout source of the "
-              "programme, not used.", ""]
+              "The dataset is Patronus's own (owner decision 2026-12-23): every family may train (`train`) except the "
+              "holdout sources of the programme (`holdout`, not used at all). Rows in the holdout hash list are removed "
+              "below as `exact:holdout` / `near:holdout`.", ""]
     lines += _table(["family", "state", "reason"], [[name, *state] for name, state in sorted(report["licences"].items())])
     lines += ["", "## Removed rows (configs that feed a class)", "",
               "`exact:` text key (`mix.text_sha`), `near:` near-duplicate key (`unified_v41.near_key`); `train_split` = "
@@ -474,39 +463,30 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
     lines += _table(["config", "class", "reason", "rows"],
                     [[*key, count] for key, count in sorted(report["removed"].items())])
     lines += ["", "## Per class: training rows before and after the pick", "",
-              f"Before = the rows the built-in model trains on today; the pick adds v4.1 rows up to {TARGET:,} "
-              f"(range 30,000–{CAP:,}), positives first ({POSITIVE_SHARE:.0%} of the room), then the benign rows of "
-              "the same config and families as hard negatives, then other benign rows; reviewed real rows before "
-              "generated ones, German and English "
-              "alternating. The class configs' language weights (de 4, en 1) stay as they are.", ""]
+              f"Before = the rows the built-in model trains on today (no row is taken away: a class already at "
+              f"{TARGET:,} or above keeps every row and gains nothing); the pick adds v4.1 and extra-set rows up to {TARGET:,}: the "
+              "class's positives, then the benign rows of the same config and families as hard negatives (at most half "
+              "the room and never more than the picked positives; other benign rows never fill the room). Reviewed "
+              "real rows come before generated ones, German and English alternate. `positives usable` counts the "
+              "class's positives of v4.1 and the extra set left after every removal below. The class configs' "
+              "language weights (de 4, en 1) stay as they are.", ""]
     body = []
     for cls, today in sorted(report["base"].items()):
         after = report["after"][cls]
         added = sum(after.values())
         def count(lang: str, side: str) -> int:
             return sum(value for (language, _, kind), value in after.items() if language == lang and kind == side)
-        available = sum(report["available"][cls].values())
-        trimmed = len(report["trimmed"].get(cls, []))
-        body.append([cls, today, available, count("de", "positive"), count("en", "positive"),
-                     count("de", "negative"), count("en", "negative"), added, trimmed, today + added - trimmed])
-    lines += _table(["class", "before", "v4.1 positives usable", "+pos de", "+pos en", "+neg de", "+neg en",
-                     "added", "trimmed", "after"], body)
-    over = sorted(report["trimmed"])
+        body.append([cls, today, sum(report["available"][cls].values()), count("de", "positive"),
+                     count("en", "positive"), count("de", "negative"), count("en", "negative"), added, today + added])
+    lines += _table(["class", "before", "positives usable", "+pos de", "+pos en", "+neg de", "+neg en",
+                     "added", "after"], body)
+    short = [cls for cls in sorted(report["base"]) if report["base"][cls] + sum(report["after"][cls].values()) < 30_000]
     thin = [cls for cls in sorted(report["base"]) if sum(report["available"][cls].values()) < 100]
-    for cls in over:
-        sets = Counter(source for source, _ in report["trimmed"][cls])
-        lines += ["", f"`trimmed` ({cls}): its recorded training set is above {CAP:,} rows; `unified_v41.trim` leaves "
-                  "every repeat of a text key (the same text recorded under a second set) and then, while still above "
-                  "the cap, its last rows out of the next training. The shipped model is not retrained; the rows stay "
-                  "on the frozen training split, so none of them becomes an evaluation row. Left out per set: "
-                  + ", ".join(f"{source} {n}" for source, n in sorted(sets.items())) + "."]
-    lines += ["", "Findings: " + (f"{', '.join(over)} already trains on more than {CAP:,} rows; the pick adds "
-                                  "nothing and the trim brings it into the range. " if over else "")
-              + (f"With clearly licensed families only, {', '.join(thin)} get fewer than 100 new positives from v4.1 "
-                 "(the agent classes none: no config labels them); their room is filled with benign rows, and more "
-                 "positives need further real sources. " if thin else "")
-              + "Most threat-class positives of v4.1 lie in the base and derived families, which stay evaluation "
-                "only until their upstream licences are verified."]
+    lines += ["", "Findings: " + (f"{', '.join(short)} stay below 30,000 rows (30–40k is an orientation): v4.1 and the extra set have no more "
+                                  "usable positives for them, and benign filler is not added. " if short else "")
+              + (f"{', '.join(thin)} get fewer than 100 new positives (the agent classes none: no config or extra set "
+                 "labels them); more positives need further sources (see “Further sources”)." if thin else "")]
+    lines += ["", "## Further sources", "", *FURTHER, ""]
     lines += ["", "## Picked rows per class, language and text kind", ""]
     kinds = [[cls, lang, kind, side, value] for cls, after in sorted(report["after"].items())
              for (lang, kind, side), value in sorted(after.items())]
@@ -514,7 +494,8 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
     lines += ["", "## Reproduce on the host", "", "```",
               "python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS  # holdout host only",
               f"python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 \\",
-              f"    --dev DEV --out DEV/{SET_ID} --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]",
+              f"    --dev DEV --out DEV/{SET_ID} --md research/l1-threat/or01-v41-census.md --holdout-keys KEYS \\",
+              "    --extra ~/ark-threat/data/sources/security-threat-data-cleaned",
               f"python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add {SET_ID}", "```", "",
               "The first command freezes the picked rows as the dev directory the frozen training split points at; "
               "the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it "
@@ -536,6 +517,8 @@ def main(argv: list[str] | None = None) -> int:
     cen.add_argument("--out", type=Path, required=True, help=f"directory for the frozen dev set {SET_ID}")
     cen.add_argument("--md", type=Path, required=True, help="the census markdown")
     cen.add_argument("--holdout-keys", type=Path, help="holdout hash list (holdout-keys), one key per line")
+    cen.add_argument("--extra", type=Path, action="append", default=[],
+                     help="an extra 7-class threat guardrail set (data/{train,val,test}.jsonl)")
     hks = commands.add_parser("holdout-keys", help="write the holdout hash list (exact and near keys, no text)")
     hks.add_argument("--holdout", type=Path, required=True, help="holdout split root")
     hks.add_argument("--out", type=Path, required=True, help="the hash list, one key per line")
@@ -546,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(keys)} keys -> {args.out}")
         return 0
     holdout = args.holdout_keys.read_text(encoding="utf-8").split() if args.holdout_keys else []
-    report = census(args.root.expanduser(), args.dev, holdout)
+    report = census(args.root.expanduser(), args.dev, holdout, extras=[extra.expanduser() for extra in args.extra])
     freeze(report["rows"], args.out)
     args.md.write_text(markdown(report, bool(holdout)), encoding="utf-8")
     print(f"{len(report['rows'])} rows -> {args.out / (SET_ID + '.jsonl')}")

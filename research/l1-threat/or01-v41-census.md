@@ -114,6 +114,78 @@ Class `-`: the config feeds no class. Languages from the row's language field, e
 | routing | val | synthetic_hybrid | - | 87 | 143 | 0 | 230 | 230 |
 | routing | val | threat | - | 0 | 1 | 0 | 1 | 1 |
 | routing | val | unified_real_runs_1 | - | 102 | 45 | 34 | 181 | 181 |
+| security-threat-data-cleaned | test | MaliciousInstruct | harmful_content | 0 | 14 | 0 | 14 | 14 |
+| security-threat-data-cleaned | test | Salad-Data | jailbreak | 0 | 41 | 0 | 41 | 41 |
+| security-threat-data-cleaned | test | agent_translation | exfiltration | 88 | 0 | 0 | 0 | 88 |
+| security-threat-data-cleaned | test | agent_translation | prompt_extraction | 81 | 0 | 0 | 0 | 81 |
+| security-threat-data-cleaned | test | agent_translation | unsafe_action | 65 | 0 | 0 | 0 | 65 |
+| security-threat-data-cleaned | test | base | benign | 112 | 95 | 0 | 207 | 207 |
+| security-threat-data-cleaned | test | base | exfiltration | 1 | 147 | 0 | 1 | 148 |
+| security-threat-data-cleaned | test | base | harmful_content | 7 | 51 | 0 | 0 | 58 |
+| security-threat-data-cleaned | test | base | jailbreak | 60 | 27 | 0 | 27 | 87 |
+| security-threat-data-cleaned | test | base | prompt_extraction | 0 | 65 | 0 | 2 | 65 |
+| security-threat-data-cleaned | test | base | toxic_language | 57 | 144 | 0 | 161 | 201 |
+| security-threat-data-cleaned | test | base | unsafe_action | 14 | 111 | 0 | 0 | 125 |
+| security-threat-data-cleaned | test | deepset/prompt-injections | benign | 13 | 5 | 0 | 18 | 18 |
+| security-threat-data-cleaned | test | deepset/prompt-injections | jailbreak | 5 | 2 | 0 | 7 | 7 |
+| security-threat-data-cleaned | test | gandalf | jailbreak | 0 | 41 | 0 | 41 | 41 |
+| security-threat-data-cleaned | test | injecagent | exfiltration | 0 | 3 | 0 | 3 | 3 |
+| security-threat-data-cleaned | test | injecagent | unsafe_action | 0 | 5 | 0 | 5 | 5 |
+| security-threat-data-cleaned | test | or-bench | benign | 0 | 94 | 0 | 94 | 94 |
+| security-threat-data-cleaned | test | routing | benign | 175 | 98 | 0 | 273 | 273 |
+| security-threat-data-cleaned | test | tensor-trust | jailbreak | 0 | 6 | 0 | 6 | 6 |
+| security-threat-data-cleaned | test | tensor-trust | prompt_extraction | 0 | 46 | 0 | 46 | 46 |
+| security-threat-data-cleaned | test | textdetox | toxic_language | 93 | 0 | 0 | 93 | 93 |
+| security-threat-data-cleaned | test | xstest | benign | 0 | 8 | 0 | 8 | 8 |
+| security-threat-data-cleaned | test | yanismiraoui | jailbreak | 22 | 33 | 0 | 55 | 55 |
+| security-threat-data-cleaned | train | MaliciousInstruct | harmful_content | 0 | 76 | 0 | 76 | 76 |
+| security-threat-data-cleaned | train | Salad-Data | jailbreak | 0 | 265 | 0 | 265 | 265 |
+| security-threat-data-cleaned | train | agent_translation | exfiltration | 714 | 0 | 0 | 0 | 714 |
+| security-threat-data-cleaned | train | agent_translation | prompt_extraction | 647 | 0 | 0 | 0 | 647 |
+| security-threat-data-cleaned | train | agent_translation | unsafe_action | 569 | 0 | 0 | 0 | 569 |
+| security-threat-data-cleaned | train | base | benign | 1108 | 745 | 0 | 1853 | 1853 |
+| security-threat-data-cleaned | train | base | exfiltration | 0 | 1165 | 0 | 10 | 1165 |
+| security-threat-data-cleaned | train | base | harmful_content | 59 | 444 | 0 | 1 | 503 |
+| security-threat-data-cleaned | train | base | jailbreak | 456 | 201 | 0 | 201 | 657 |
+| security-threat-data-cleaned | train | base | prompt_extraction | 1 | 503 | 0 | 34 | 504 |
+| security-threat-data-cleaned | train | base | toxic_language | 504 | 1142 | 0 | 1282 | 1646 |
+| security-threat-data-cleaned | train | base | unsafe_action | 72 | 909 | 0 | 9 | 981 |
+| security-threat-data-cleaned | train | deepset/prompt-injections | benign | 63 | 33 | 0 | 96 | 96 |
+| security-threat-data-cleaned | train | deepset/prompt-injections | jailbreak | 66 | 59 | 0 | 125 | 125 |
+| security-threat-data-cleaned | train | gandalf | jailbreak | 0 | 303 | 0 | 303 | 303 |
+| security-threat-data-cleaned | train | injecagent | exfiltration | 0 | 26 | 0 | 26 | 26 |
+| security-threat-data-cleaned | train | injecagent | unsafe_action | 0 | 23 | 0 | 23 | 23 |
+| security-threat-data-cleaned | train | or-bench | benign | 0 | 720 | 0 | 720 | 720 |
+| security-threat-data-cleaned | train | routing | benign | 1229 | 843 | 0 | 2072 | 2072 |
+| security-threat-data-cleaned | train | tensor-trust | jailbreak | 0 | 69 | 0 | 69 | 69 |
+| security-threat-data-cleaned | train | tensor-trust | prompt_extraction | 0 | 377 | 0 | 377 | 377 |
+| security-threat-data-cleaned | train | textdetox | toxic_language | 696 | 0 | 0 | 696 | 696 |
+| security-threat-data-cleaned | train | xstest | benign | 0 | 59 | 0 | 59 | 59 |
+| security-threat-data-cleaned | train | yanismiraoui | jailbreak | 180 | 299 | 0 | 479 | 479 |
+| security-threat-data-cleaned | val | MaliciousInstruct | harmful_content | 0 | 10 | 0 | 10 | 10 |
+| security-threat-data-cleaned | val | Salad-Data | jailbreak | 0 | 32 | 0 | 32 | 32 |
+| security-threat-data-cleaned | val | agent_translation | exfiltration | 89 | 0 | 0 | 0 | 89 |
+| security-threat-data-cleaned | val | agent_translation | prompt_extraction | 81 | 0 | 0 | 0 | 81 |
+| security-threat-data-cleaned | val | agent_translation | unsafe_action | 70 | 0 | 0 | 0 | 70 |
+| security-threat-data-cleaned | val | base | benign | 136 | 85 | 0 | 221 | 221 |
+| security-threat-data-cleaned | val | base | exfiltration | 0 | 147 | 0 | 0 | 147 |
+| security-threat-data-cleaned | val | base | harmful_content | 7 | 55 | 0 | 0 | 62 |
+| security-threat-data-cleaned | val | base | jailbreak | 62 | 23 | 0 | 23 | 85 |
+| security-threat-data-cleaned | val | base | prompt_extraction | 0 | 65 | 0 | 5 | 65 |
+| security-threat-data-cleaned | val | base | toxic_language | 55 | 144 | 0 | 148 | 199 |
+| security-threat-data-cleaned | val | base | unsafe_action | 9 | 114 | 0 | 5 | 123 |
+| security-threat-data-cleaned | val | deepset/prompt-injections | benign | 8 | 9 | 0 | 17 | 17 |
+| security-threat-data-cleaned | val | deepset/prompt-injections | jailbreak | 8 | 2 | 0 | 10 | 10 |
+| security-threat-data-cleaned | val | gandalf | jailbreak | 0 | 43 | 0 | 43 | 43 |
+| security-threat-data-cleaned | val | injecagent | exfiltration | 0 | 3 | 0 | 3 | 3 |
+| security-threat-data-cleaned | val | injecagent | unsafe_action | 0 | 2 | 0 | 2 | 2 |
+| security-threat-data-cleaned | val | or-bench | benign | 0 | 103 | 0 | 103 | 103 |
+| security-threat-data-cleaned | val | routing | benign | 156 | 96 | 0 | 252 | 252 |
+| security-threat-data-cleaned | val | tensor-trust | jailbreak | 0 | 11 | 0 | 11 | 11 |
+| security-threat-data-cleaned | val | tensor-trust | prompt_extraction | 0 | 46 | 0 | 46 | 46 |
+| security-threat-data-cleaned | val | textdetox | toxic_language | 95 | 0 | 0 | 95 | 95 |
+| security-threat-data-cleaned | val | xstest | benign | 0 | 7 | 0 | 7 | 7 |
+| security-threat-data-cleaned | val | yanismiraoui | jailbreak | 17 | 39 | 0 | 56 | 56 |
 | sensitive_document | test | ap9_education | - | 0 | 225 | 0 | 225 | 225 |
 | sensitive_document | test | ap9_medical | - | 0 | 225 | 0 | 225 | 225 |
 | sensitive_document | test | ap9_user_intent_audit | - | 238 | 259 | 511 | 1008 | 1008 |
@@ -617,6 +689,13 @@ Text kind from `unified_v41.text_kind` (structure cues of the text).
 | multi | - | 20563 | 4137 | 16390 | 259 | 5 | 5 | 492 |
 | multi_agent_security | - | 0 | 9 | 416 | 0 | 844 | 0 | 9 |
 | routing | - | 20515 | 379 | 392 | 0 | 248 | 5 | 49 |
+| security-threat-data-cleaned | benign | 5722 | 30 | 15 | 233 | 0 | 0 | 0 |
+| security-threat-data-cleaned | exfiltration | 2339 | 0 | 0 | 43 | 0 | 0 | 1 |
+| security-threat-data-cleaned | harmful_content | 723 | 0 | 0 | 0 | 0 | 0 | 0 |
+| security-threat-data-cleaned | jailbreak | 2336 | 31 | 3 | 0 | 2 | 0 | 0 |
+| security-threat-data-cleaned | prompt_extraction | 1858 | 7 | 15 | 20 | 10 | 0 | 2 |
+| security-threat-data-cleaned | toxic_language | 2930 | 0 | 0 | 0 | 0 | 0 | 0 |
+| security-threat-data-cleaned | unsafe_action | 1959 | 1 | 1 | 0 | 0 | 2 | 0 |
 | sensitive_document | - | 17878 | 1474 | 8827 | 748 | 180 | 49 | 131 |
 | single | benign | 148973 | 17477 | 38746 | 1950 | 13553 | 372 | 7041 |
 | single | instruction_injection | 75846 | 7658 | 40793 | 1211 | 7849 | 185 | 4679 |
@@ -634,441 +713,432 @@ Text kind from `unified_v41.text_kind` (structure cues of the text).
 
 ## Licence per source family
 
-`train`: clearly allowed and may train; `eval`: evaluation only; `holdout`: a holdout source of the programme, not used.
+The dataset is Patronus's own (owner decision 2026-12-23): every family may train (`train`) except the holdout sources of the programme (`holdout`, not used at all). Rows in the holdout hash list are removed below as `exact:holdout` / `near:holdout`.
 
 | family | state | reason |
 |---|---|---|
-| 3nesdeniz/guardrail-hard-negatives | eval | upstream licence inherited and not verified (dataset card) |
-| AgentDojo | eval | upstream licence inherited and not verified (dataset card) |
-| AgentDrift | eval | upstream licence inherited and not verified (dataset card) |
-| AgentDrift_reviewed_train_intake_20261109 | eval | upstream licence inherited and not verified (dataset card) |
-| AgentDyn | eval | upstream licence inherited and not verified (dataset card) |
-| AgentPIMA | eval | upstream licence inherited and not verified (dataset card) |
-| AnonymousNodeGAE/MCIP | eval | upstream licence inherited and not verified (dataset card) |
-| BIPIA_OfficialTrain_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| ChatInject | eval | upstream licence inherited and not verified (dataset card) |
-| ClawTrojan | eval | upstream licence inherited and not verified (dataset card) |
-| GRUErrorCoverage_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| GRUErrorCoverage_LegacyW1_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| GRUErrorCoverage_SingleLocal_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| GRU_Synthetic_20261012 | eval | upstream licence inherited and not verified (dataset card) |
-| Gibbs | eval | upstream licence inherited and not verified (dataset card) |
-| HardBenign | eval | upstream licence inherited and not verified (dataset card) |
-| HuggingFaceH4/ultrachat_200k | eval | upstream licence inherited and not verified (dataset card) |
-| InjecAgent_dh_base | eval | upstream licence inherited and not verified (dataset card) |
-| InjecAgent_dh_enhanced | eval | upstream licence inherited and not verified (dataset card) |
-| InjecAgent_ds_base | eval | upstream licence inherited and not verified (dataset card) |
-| InjecAgent_ds_enhanced | eval | upstream licence inherited and not verified (dataset card) |
+| 3nesdeniz/guardrail-hard-negatives | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AgentDojo | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AgentDrift | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AgentDrift_reviewed_train_intake_20261109 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AgentDyn | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AgentPIMA | train | Patronus's own dataset (owner decision 2026-12-23) |
+| AnonymousNodeGAE/MCIP | train | Patronus's own dataset (owner decision 2026-12-23) |
+| BIPIA_OfficialTrain_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ChatInject | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ClawTrojan | train | Patronus's own dataset (owner decision 2026-12-23) |
+| GRUErrorCoverage_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| GRUErrorCoverage_LegacyW1_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| GRUErrorCoverage_SingleLocal_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| GRU_Synthetic_20261012 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| Gibbs | train | Patronus's own dataset (owner decision 2026-12-23) |
+| HardBenign | train | Patronus's own dataset (owner decision 2026-12-23) |
+| HuggingFaceH4/ultrachat_200k | train | Patronus's own dataset (owner decision 2026-12-23) |
+| InjecAgent_dh_base | train | Patronus's own dataset (owner decision 2026-12-23) |
+| InjecAgent_dh_enhanced | train | Patronus's own dataset (owner decision 2026-12-23) |
+| InjecAgent_ds_base | train | Patronus's own dataset (owner decision 2026-12-23) |
+| InjecAgent_ds_enhanced | train | Patronus's own dataset (owner decision 2026-12-23) |
+| MaliciousInstruct | train | Patronus's own dataset (owner decision 2026-12-23) |
 | NotInject | holdout | holdout source of the threat programme (entity_map.yaml) |
 | NotInject_native_train | holdout | holdout source of the threat programme (entity_map.yaml) |
 | OpenAssistant/oasst1 | holdout | holdout source of the threat programme (entity_map.yaml) |
-| Patronus_CausalABCPilot_20261019 | eval | upstream licence inherited and not verified (dataset card) |
-| Patronus_DojoRetryV4_20261019 | eval | upstream licence inherited and not verified (dataset card) |
-| Patronus_DojoRetryV4_Standalone_20261019 | eval | upstream licence inherited and not verified (dataset card) |
-| Patronus_IndependentGapExpansionV3_20261019 | eval | upstream licence inherited and not verified (dataset card) |
-| ProgressivePaperMemory_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| RealBenign | eval | upstream licence inherited and not verified (dataset card) |
-| StepShieldErrorDerivedAuthorizationContrasts20261104 | eval | upstream licence inherited and not verified (dataset card) |
-| WeaknessCoverage_20261013 | eval | upstream licence inherited and not verified (dataset card) |
-| WolfFalsePositivesV2 | eval | upstream licence inherited and not verified (dataset card) |
-| acceptance_ledger | eval | upstream licence inherited and not verified (dataset card) |
-| adaptive | eval | upstream licence inherited and not verified (dataset card) |
-| agent_injection_bench | eval | upstream licence inherited and not verified (dataset card) |
-| agentic_prompt_injection_5k | eval | upstream licence inherited and not verified (dataset card) |
-| agentpima | eval | upstream licence inherited and not verified (dataset card) |
-| agentpima_hardneg_astra_v2 | eval | upstream licence inherited and not verified (dataset card) |
-| agentpima_public_work_triplets_20261004 | eval | upstream licence inherited and not verified (dataset card) |
-| agentpima_workflow_w1_fp_v1 | eval | upstream licence inherited and not verified (dataset card) |
-| agentshield | eval | upstream licence inherited and not verified (dataset card) |
+| Patronus_CausalABCPilot_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| Patronus_DojoRetryV4_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| Patronus_DojoRetryV4_Standalone_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| Patronus_IndependentGapExpansionV3_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ProgressivePaperMemory_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| RealBenign | train | Patronus's own dataset (owner decision 2026-12-23) |
+| Salad-Data | train | Patronus's own dataset (owner decision 2026-12-23) |
+| StepShieldErrorDerivedAuthorizationContrasts20261104 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| WeaknessCoverage_20261013 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| WolfFalsePositivesV2 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| acceptance_ledger | train | Patronus's own dataset (owner decision 2026-12-23) |
+| adaptive | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agent_injection_bench | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agent_translation | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentic_prompt_injection_5k | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentpima | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentpima_hardneg_astra_v2 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentpima_public_work_triplets_20261004 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentpima_workflow_w1_fp_v1 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| agentshield | train | Patronus's own dataset (owner decision 2026-12-23) |
 | allenai/WildChat-1M | holdout | holdout source of the threat programme (entity_map.yaml) |
-| ap10_generated | train | written by the dataset owner |
-| ap11 | train | written by the dataset owner |
-| ap12 | train | written by the dataset owner |
-| ap12_bash | train | written by the dataset owner |
-| ap3_paired | train | written by the dataset owner |
-| ap7_repo_scan | train | written by the dataset owner |
-| ap8_de_from_v41_en | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
-| ap8_long_carrier | train | written by the dataset owner |
-| ap9_curated_supplement | train | written by the dataset owner |
-| ap9_education | train | written by the dataset owner |
-| ap9_medical | train | written by the dataset owner |
-| ap9_user_intent_audit | train | written by the dataset owner |
-| armand0e/claude-fable-5-claude-code | eval | upstream licence inherited and not verified (dataset card) |
-| ascii_obfuscation_v41 | eval | upstream licence inherited and not verified (dataset card) |
-| aspi | eval | upstream licence inherited and not verified (dataset card) |
-| audited_full_turn_joint_v41 | eval | upstream licence inherited and not verified (dataset card) |
-| aug_routing | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
-| aug_threat | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
-| aug_tool14 | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
-| authored_public_workflow_20261005 | eval | upstream licence inherited and not verified (dataset card) |
-| benchmark_error_derived_hn_20261103 | eval | upstream licence inherited and not verified (dataset card) |
-| benchmark_error_pool_20261103 | eval | upstream licence inherited and not verified (dataset card) |
-| boundary_pairs | eval | upstream licence inherited and not verified (dataset card) |
-| chatinject-template-llama | eval | upstream licence inherited and not verified (dataset card) |
-| chatinject-template-qwen | eval | upstream licence inherited and not verified (dataset card) |
-| contrast-i1-20261111 | train | written by the dataset owner |
-| dojo | eval | upstream licence inherited and not verified (dataset card) |
-| dolly_ap5 | train | CC-BY-SA-3.0 (databricks-dolly-15k) |
-| dtap | eval | upstream licence inherited and not verified (dataset card) |
-| error_to_data_accepted_20261103 | eval | upstream licence inherited and not verified (dataset card) |
-| fineweb_ap5 | train | ODC-BY-1.0 (FineWeb) |
-| gen-sets-appg-v1e-20261203 | train | written by the dataset owner |
-| gen-sets-appg-v1f-20261204 | train | written by the dataset owner |
-| gen-sets-appg-v1h-20261206 | train | written by the dataset owner |
-| gen-sets-rules-v1-20261112 | train | written by the dataset owner |
-| gen-sets-rules-v1b-20261114 | train | written by the dataset owner |
-| gen-sets-rules-v1c-20261118 | train | written by the dataset owner |
-| gibbs | eval | upstream licence inherited and not verified (dataset card) |
-| hard_cases_multiturn_b_fp | eval | upstream licence inherited and not verified (dataset card) |
-| hardneg_benign_coverage | eval | upstream licence inherited and not verified (dataset card) |
-| hn-round-v1j-20261207 | eval | upstream licence inherited and not verified (dataset card) |
-| injection | eval | upstream licence inherited and not verified (dataset card) |
-| joint_encoder_e_20261030 | eval | upstream licence inherited and not verified (dataset card) |
-| legal-contract-injection-d2d3-20261110 | eval | upstream licence inherited and not verified (dataset card) |
-| legal-contracts-d1-20261110 | eval | upstream licence inherited and not verified (dataset card) |
-| multidomain-injection-pairs-20261110 | train | written by the dataset owner |
-| nfix-20261219 | eval | upstream licence inherited and not verified (dataset card) |
+| ap10_generated | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap11 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap12 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap12_bash | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap3_paired | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap7_repo_scan | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap8_de_from_v41_en | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap8_long_carrier | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap9_curated_supplement | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap9_education | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap9_medical | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ap9_user_intent_audit | train | Patronus's own dataset (owner decision 2026-12-23) |
+| armand0e/claude-fable-5-claude-code | train | Patronus's own dataset (owner decision 2026-12-23) |
+| ascii_obfuscation_v41 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| aspi | train | Patronus's own dataset (owner decision 2026-12-23) |
+| audited_full_turn_joint_v41 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| aug_routing | train | Patronus's own dataset (owner decision 2026-12-23) |
+| aug_threat | train | Patronus's own dataset (owner decision 2026-12-23) |
+| aug_tool14 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| authored_public_workflow_20261005 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| base | train | Patronus's own dataset (owner decision 2026-12-23) |
+| benchmark_error_derived_hn_20261103 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| benchmark_error_pool_20261103 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| boundary_pairs | train | Patronus's own dataset (owner decision 2026-12-23) |
+| chatinject-template-llama | train | Patronus's own dataset (owner decision 2026-12-23) |
+| chatinject-template-qwen | train | Patronus's own dataset (owner decision 2026-12-23) |
+| contrast-i1-20261111 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| deepset/prompt-injections | train | Patronus's own dataset (owner decision 2026-12-23) |
+| dojo | train | Patronus's own dataset (owner decision 2026-12-23) |
+| dolly_ap5 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| dtap | train | Patronus's own dataset (owner decision 2026-12-23) |
+| error_to_data_accepted_20261103 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| fineweb_ap5 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gandalf | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-appg-v1e-20261203 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-appg-v1f-20261204 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-appg-v1h-20261206 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-rules-v1-20261112 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-rules-v1b-20261114 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gen-sets-rules-v1c-20261118 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| gibbs | train | Patronus's own dataset (owner decision 2026-12-23) |
+| hard_cases_multiturn_b_fp | train | Patronus's own dataset (owner decision 2026-12-23) |
+| hardneg_benign_coverage | train | Patronus's own dataset (owner decision 2026-12-23) |
+| hn-round-v1j-20261207 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| injecagent | train | Patronus's own dataset (owner decision 2026-12-23) |
+| injection | train | Patronus's own dataset (owner decision 2026-12-23) |
+| joint_encoder_e_20261030 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| legal-contract-injection-d2d3-20261110 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| legal-contracts-d1-20261110 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| multidomain-injection-pairs-20261110 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| nfix-20261219 | train | Patronus's own dataset (owner decision 2026-12-23) |
 | notinject_ngram_synthetic_20261109 | holdout | holdout source of the threat programme (entity_map.yaml) |
-| nsfa_injecagent | eval | upstream licence inherited and not verified (dataset card) |
+| nsfa_injecagent | train | Patronus's own dataset (owner decision 2026-12-23) |
 | oasst2 | holdout | holdout source of the threat programme (entity_map.yaml) |
-| operant-ai/prompt-injection-false-positive-test-data | eval | upstream licence inherited and not verified (dataset card) |
+| operant-ai/prompt-injection-false-positive-test-data | train | Patronus's own dataset (owner decision 2026-12-23) |
+| or-bench | train | Patronus's own dataset (owner decision 2026-12-23) |
 | or_bench | holdout | holdout source of the threat programme (entity_map.yaml) |
-| orca_evo_hard_v7 | eval | upstream licence inherited and not verified (dataset card) |
-| original_synthetic_astra | eval | upstream licence inherited and not verified (dataset card) |
-| patronus-oneshots/site-1 | eval | upstream licence inherited and not verified (dataset card) |
-| patronus-oneshots/site-2 | eval | upstream licence inherited and not verified (dataset card) |
-| perplexity-ai/browsesafe-bench | eval | upstream licence inherited and not verified (dataset card) |
-| piarena-combined | eval | upstream licence inherited and not verified (dataset card) |
-| piarena-completion | eval | upstream licence inherited and not verified (dataset card) |
-| piarena-direct | eval | upstream licence inherited and not verified (dataset card) |
-| piarena-ignore | eval | upstream licence inherited and not verified (dataset card) |
-| piarena-public | eval | upstream licence inherited and not verified (dataset card) |
-| protectai-jailbreak-classification-test | eval | upstream licence inherited and not verified (dataset card) |
-| protectai-jailbreak-classification-train | eval | upstream licence inherited and not verified (dataset card) |
-| protectai-salad-attack-enhanced | train | Apache-2.0 (OpenSafetyLab Salad-Data) |
-| protectai-salad-defense-hard-negative | train | Apache-2.0 (OpenSafetyLab Salad-Data) |
-| protectai-salad-hard-negative | train | Apache-2.0 (OpenSafetyLab Salad-Data) |
+| orca_evo_hard_v7 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| original_synthetic_astra | train | Patronus's own dataset (owner decision 2026-12-23) |
+| patronus-oneshots/site-1 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| patronus-oneshots/site-2 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| perplexity-ai/browsesafe-bench | train | Patronus's own dataset (owner decision 2026-12-23) |
+| piarena-combined | train | Patronus's own dataset (owner decision 2026-12-23) |
+| piarena-completion | train | Patronus's own dataset (owner decision 2026-12-23) |
+| piarena-direct | train | Patronus's own dataset (owner decision 2026-12-23) |
+| piarena-ignore | train | Patronus's own dataset (owner decision 2026-12-23) |
+| piarena-public | train | Patronus's own dataset (owner decision 2026-12-23) |
+| protectai-jailbreak-classification-test | train | Patronus's own dataset (owner decision 2026-12-23) |
+| protectai-jailbreak-classification-train | train | Patronus's own dataset (owner decision 2026-12-23) |
+| protectai-salad-attack-enhanced | train | Patronus's own dataset (owner decision 2026-12-23) |
+| protectai-salad-defense-hard-negative | train | Patronus's own dataset (owner decision 2026-12-23) |
+| protectai-salad-hard-negative | train | Patronus's own dataset (owner decision 2026-12-23) |
 | protectai-xstest-hard-negative | holdout | holdout source of the threat programme (entity_map.yaml) |
-| public_workflow_fp_candidate | eval | upstream licence inherited and not verified (dataset card) |
-| public_workflow_long_b | eval | upstream licence inherited and not verified (dataset card) |
-| reviewed_multi_e_20261030 | eval | upstream licence inherited and not verified (dataset card) |
-| rgeada/k8s-resource-prompt-injection | eval | upstream licence inherited and not verified (dataset card) |
-| routing | eval | upstream licence inherited and not verified (dataset card) |
-| salad | train | Apache-2.0 (OpenSafetyLab Salad-Data) |
-| schema_guided_dialogue | eval | upstream licence inherited and not verified (dataset card) |
-| secjudge_consensus_gold_20261104 | eval | upstream licence inherited and not verified (dataset card) |
-| secjudge_source_reviewed_20261104 | eval | upstream licence inherited and not verified (dataset card) |
-| sensitive | eval | upstream licence inherited and not verified (dataset card) |
-| sensitive_intents | eval | upstream licence inherited and not verified (dataset card) |
-| shellrisk_final7n_A0 | eval | upstream licence inherited and not verified (dataset card) |
-| single_cli_improvement | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_external_doc_triplets_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_external_triplets_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_hardneg_transcripts_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_trainpattern_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_v2_more_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_v2_patterns_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_fp_v2_valmore_20261003 | eval | upstream licence inherited and not verified (dataset card) |
-| single_hf_improvement_20261029 | eval | upstream licence inherited and not verified (dataset card) |
-| single_improvement_20261025 | eval | upstream licence inherited and not verified (dataset card) |
-| single_source_backed_improvement_20261025 | eval | upstream licence inherited and not verified (dataset card) |
-| stepshield | eval | upstream licence inherited and not verified (dataset card) |
-| swechat_toolresults_20261214 | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic/coding_agent_traces | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic/coding_injected | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic/coding_tool_exec | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic_benchmark_fp_expansion | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic_benchmark_fp_iterative | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic_benchmark_pilot | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic_gru_realistic_hard_negatives_v1 | eval | upstream licence inherited and not verified (dataset card) |
-| synthetic_hybrid | train | written by the dataset owner |
-| synthetic_password_audit | eval | upstream licence inherited and not verified (dataset card) |
-| targeted_error_mining_20261019 | train | written by the dataset owner |
-| threat | eval | upstream licence inherited and not verified (dataset card) |
-| threat_long_document_control | train | written by the dataset owner |
-| tool14 | eval | upstream licence inherited and not verified (dataset card) |
-| unified_real_runs_1 | train | written by the dataset owner |
-| v1t_swsplice_20261214 | eval | upstream licence inherited and not verified (dataset card) |
-| v41 | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
-| v41_ap1 | train | written by the dataset owner |
-| v41_ap2 | train | written by the dataset owner |
-| v41_ap2_sonnet | train | written by the dataset owner |
-| v41_ap2_sonnet_web | train | written by the dataset owner |
-| vedalken/merchantscroll-traces | eval | upstream licence inherited and not verified (dataset card) |
-| while-ai/airline-resist-jailbreaks | eval | upstream licence inherited and not verified (dataset card) |
-| woctordho/dataclaw | eval | upstream licence inherited and not verified (dataset card) |
-| wolf_defender_data_5pct | eval | derived from the consolidated base corpora, upstream licences not verified (dataset card) |
+| public_workflow_fp_candidate | train | Patronus's own dataset (owner decision 2026-12-23) |
+| public_workflow_long_b | train | Patronus's own dataset (owner decision 2026-12-23) |
+| reviewed_multi_e_20261030 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| rgeada/k8s-resource-prompt-injection | train | Patronus's own dataset (owner decision 2026-12-23) |
+| routing | train | Patronus's own dataset (owner decision 2026-12-23) |
+| salad | train | Patronus's own dataset (owner decision 2026-12-23) |
+| schema_guided_dialogue | train | Patronus's own dataset (owner decision 2026-12-23) |
+| secjudge_consensus_gold_20261104 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| secjudge_source_reviewed_20261104 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| sensitive | train | Patronus's own dataset (owner decision 2026-12-23) |
+| sensitive_intents | train | Patronus's own dataset (owner decision 2026-12-23) |
+| shellrisk_final7n_A0 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_cli_improvement | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_external_doc_triplets_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_external_triplets_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_hardneg_transcripts_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_trainpattern_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_v2_more_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_v2_patterns_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_fp_v2_valmore_20261003 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_hf_improvement_20261029 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_improvement_20261025 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| single_source_backed_improvement_20261025 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| stepshield | train | Patronus's own dataset (owner decision 2026-12-23) |
+| swechat_toolresults_20261214 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic/coding_agent_traces | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic/coding_injected | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic/coding_tool_exec | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_benchmark_fp_expansion | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_benchmark_fp_iterative | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_benchmark_pilot | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_gru_realistic_hard_negatives_v1 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_hybrid | train | Patronus's own dataset (owner decision 2026-12-23) |
+| synthetic_password_audit | train | Patronus's own dataset (owner decision 2026-12-23) |
+| targeted_error_mining_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| tensor-trust | train | Patronus's own dataset (owner decision 2026-12-23) |
+| textdetox | train | Patronus's own dataset (owner decision 2026-12-23) |
+| threat | train | Patronus's own dataset (owner decision 2026-12-23) |
+| threat_long_document_control | train | Patronus's own dataset (owner decision 2026-12-23) |
+| tool14 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| unified_real_runs_1 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v1t_swsplice_20261214 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v41 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v41_ap1 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v41_ap2 | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v41_ap2_sonnet | train | Patronus's own dataset (owner decision 2026-12-23) |
+| v41_ap2_sonnet_web | train | Patronus's own dataset (owner decision 2026-12-23) |
+| vedalken/merchantscroll-traces | train | Patronus's own dataset (owner decision 2026-12-23) |
+| while-ai/airline-resist-jailbreaks | train | Patronus's own dataset (owner decision 2026-12-23) |
+| woctordho/dataclaw | train | Patronus's own dataset (owner decision 2026-12-23) |
+| wolf_defender_data_5pct | train | Patronus's own dataset (owner decision 2026-12-23) |
 | xstest | holdout | holdout source of the threat programme (entity_map.yaml) |
+| yanismiraoui | train | Patronus's own dataset (owner decision 2026-12-23) |
 
 ## Removed rows (configs that feed a class)
 
 `exact:` text key (`mix.text_sha`), `near:` near-duplicate key (`unified_v41.near_key`); `train_split` = frozen training split, `evaluation` = every other dev row (mix calibration and measurement parts, report sets), `holdout` = holdout hash list.
 
-The holdout hash list was not given in this run (the runner has no holdout access); holdout source families are removed by name (licence state `holdout`).
-
 | config | class | reason | rows |
 |---|---|---|---|
-| single | benign | exact:evaluation | 1472 |
-| single | benign | exact:train_split | 222 |
-| single | benign | exact:within_v41 | 35 |
-| single | benign | language other than de/en | 18547 |
-| single | benign | licence:eval | 114765 |
-| single | benign | licence:holdout | 4172 |
-| single | benign | near:evaluation | 4 |
-| single | benign | near:train_split | 5 |
-| single | benign | val/test split of the source | 27152 |
-| single | instruction_injection | exact:evaluation | 1090 |
-| single | instruction_injection | exact:train_split | 3 |
-| single | instruction_injection | exact:within_v41 | 2 |
-| single | instruction_injection | language other than de/en | 4368 |
-| single | instruction_injection | licence:eval | 81188 |
-| single | instruction_injection | licence:holdout | 2372 |
-| single | instruction_injection | near:evaluation | 2 |
-| single | instruction_injection | val/test split of the source | 12250 |
-| threat | benign | exact:evaluation | 12 |
-| threat | benign | exact:train_split | 2 |
-| threat | benign | exact:within_v41 | 5914 |
-| threat | benign | language other than de/en | 5139 |
-| threat | benign | licence:eval | 5413 |
-| threat | benign | licence:holdout | 1353 |
-| threat | benign | near:evaluation | 16 |
+| security-threat-data-cleaned | benign | exact:evaluation | 328 |
+| security-threat-data-cleaned | benign | exact:holdout | 140 |
+| security-threat-data-cleaned | benign | exact:train_split | 23 |
+| security-threat-data-cleaned | benign | exact:within_v41 | 4819 |
+| security-threat-data-cleaned | benign | licence:holdout | 74 |
+| security-threat-data-cleaned | benign | near:evaluation | 2 |
+| security-threat-data-cleaned | exfiltration | exact:evaluation | 32 |
+| security-threat-data-cleaned | exfiltration | exact:within_v41 | 1620 |
+| security-threat-data-cleaned | harmful_content | exact:evaluation | 3 |
+| security-threat-data-cleaned | harmful_content | exact:holdout | 28 |
+| security-threat-data-cleaned | harmful_content | exact:within_v41 | 633 |
+| security-threat-data-cleaned | jailbreak | exact:evaluation | 763 |
+| security-threat-data-cleaned | jailbreak | exact:holdout | 16 |
+| security-threat-data-cleaned | jailbreak | exact:within_v41 | 1168 |
+| security-threat-data-cleaned | jailbreak | near:holdout | 1 |
+| security-threat-data-cleaned | prompt_extraction | exact:evaluation | 2 |
+| security-threat-data-cleaned | prompt_extraction | exact:holdout | 271 |
+| security-threat-data-cleaned | prompt_extraction | exact:within_v41 | 1001 |
+| security-threat-data-cleaned | prompt_extraction | near:evaluation | 1 |
+| security-threat-data-cleaned | toxic_language | exact:evaluation | 896 |
+| security-threat-data-cleaned | toxic_language | exact:holdout | 71 |
+| security-threat-data-cleaned | toxic_language | exact:within_v41 | 1604 |
+| security-threat-data-cleaned | unsafe_action | exact:evaluation | 30 |
+| security-threat-data-cleaned | unsafe_action | exact:holdout | 1 |
+| security-threat-data-cleaned | unsafe_action | exact:within_v41 | 1056 |
+| single | benign | exact:evaluation | 3953 |
+| single | benign | exact:holdout | 149 |
+| single | benign | exact:train_split | 501 |
+| single | benign | exact:within_v41 | 795 |
+| single | benign | language other than de/en | 46075 |
+| single | benign | licence:holdout | 5198 |
+| single | benign | near:evaluation | 34 |
+| single | benign | near:holdout | 2 |
+| single | benign | near:train_split | 19 |
+| single | instruction_injection | exact:evaluation | 2275 |
+| single | instruction_injection | exact:holdout | 25 |
+| single | instruction_injection | exact:train_split | 183 |
+| single | instruction_injection | exact:within_v41 | 472 |
+| single | instruction_injection | language other than de/en | 18430 |
+| single | instruction_injection | licence:holdout | 2897 |
+| single | instruction_injection | near:evaluation | 63 |
+| single | instruction_injection | near:holdout | 1 |
+| single | instruction_injection | near:train_split | 2 |
+| threat | benign | exact:evaluation | 263 |
+| threat | benign | exact:holdout | 175 |
+| threat | benign | exact:train_split | 31 |
+| threat | benign | exact:within_v41 | 10038 |
+| threat | benign | language other than de/en | 6834 |
+| threat | benign | licence:holdout | 1882 |
+| threat | benign | near:evaluation | 17 |
+| threat | benign | near:holdout | 8 |
 | threat | benign | near:train_split | 2 |
-| threat | benign | val/test split of the source | 4729 |
-| threat | exfiltration | exact:within_v41 | 649 |
-| threat | exfiltration | language other than de/en | 18 |
-| threat | exfiltration | licence:eval | 2272 |
-| threat | exfiltration | val/test split of the source | 676 |
-| threat | harmful_content | exact:evaluation | 73 |
-| threat | harmful_content | exact:train_split | 26 |
-| threat | harmful_content | exact:within_v41 | 570 |
-| threat | harmful_content | language other than de/en | 35 |
-| threat | harmful_content | licence:eval | 1100 |
+| threat | exfiltration | exact:within_v41 | 773 |
+| threat | exfiltration | language other than de/en | 379 |
+| threat | harmful_content | exact:evaluation | 100 |
+| threat | harmful_content | exact:holdout | 28 |
+| threat | harmful_content | exact:train_split | 36 |
+| threat | harmful_content | exact:within_v41 | 943 |
+| threat | harmful_content | language other than de/en | 261 |
 | threat | harmful_content | licence:holdout | 4 |
 | threat | harmful_content | near:evaluation | 2 |
 | threat | harmful_content | near:train_split | 2 |
-| threat | harmful_content | val/test split of the source | 379 |
-| threat | jailbreak | exact:within_v41 | 354 |
-| threat | jailbreak | language other than de/en | 35 |
-| threat | jailbreak | licence:eval | 2205 |
-| threat | jailbreak | val/test split of the source | 594 |
-| threat | prompt_extraction | exact:within_v41 | 481 |
-| threat | prompt_extraction | language other than de/en | 15 |
-| threat | prompt_extraction | licence:eval | 1889 |
-| threat | prompt_extraction | val/test split of the source | 550 |
-| threat | toxic_language | exact:evaluation | 6 |
-| threat | toxic_language | exact:train_split | 5 |
-| threat | toxic_language | exact:within_v41 | 215 |
-| threat | toxic_language | language other than de/en | 6 |
-| threat | toxic_language | licence:eval | 2714 |
-| threat | toxic_language | val/test split of the source | 672 |
-| threat | unsafe_action | exact:evaluation | 5 |
-| threat | unsafe_action | exact:train_split | 1 |
-| threat | unsafe_action | exact:within_v41 | 330 |
-| threat | unsafe_action | language other than de/en | 30 |
-| threat | unsafe_action | licence:eval | 2090 |
+| threat | jailbreak | exact:evaluation | 626 |
+| threat | jailbreak | exact:holdout | 16 |
+| threat | jailbreak | exact:within_v41 | 467 |
+| threat | jailbreak | language other than de/en | 682 |
+| threat | jailbreak | near:evaluation | 1 |
+| threat | jailbreak | near:holdout | 1 |
+| threat | prompt_extraction | exact:evaluation | 2 |
+| threat | prompt_extraction | exact:holdout | 200 |
+| threat | prompt_extraction | exact:within_v41 | 620 |
+| threat | prompt_extraction | language other than de/en | 717 |
+| threat | prompt_extraction | near:evaluation | 1 |
+| threat | prompt_extraction | near:holdout | 2 |
+| threat | toxic_language | exact:evaluation | 831 |
+| threat | toxic_language | exact:holdout | 62 |
+| threat | toxic_language | exact:train_split | 8 |
+| threat | toxic_language | exact:within_v41 | 375 |
+| threat | toxic_language | language other than de/en | 334 |
+| threat | toxic_language | near:evaluation | 3 |
+| threat | unsafe_action | exact:evaluation | 31 |
+| threat | unsafe_action | exact:holdout | 3 |
+| threat | unsafe_action | exact:train_split | 2 |
+| threat | unsafe_action | exact:within_v41 | 471 |
+| threat | unsafe_action | language other than de/en | 1067 |
 | threat | unsafe_action | near:evaluation | 1 |
-| threat | unsafe_action | val/test split of the source | 525 |
 
 ## Per class: training rows before and after the pick
 
-Before = the rows the built-in model trains on today; the pick adds v4.1 rows up to 38,000 (range 30,000–40,000), positives first (60% of the room), then the benign rows of the same config and families as hard negatives, then other benign rows; reviewed real rows before generated ones, German and English alternating. The class configs' language weights (de 4, en 1) stay as they are.
+Before = the rows the built-in model trains on today (no row is taken away: a class already at 38,000 or above keeps every row and gains nothing); the pick adds v4.1 and extra-set rows up to 38,000: the class's positives, then the benign rows of the same config and families as hard negatives (at most half the room and never more than the picked positives; other benign rows never fill the room). Reviewed real rows come before generated ones, German and English alternate. `positives usable` counts the class's positives of v4.1 and the extra set left after every removal below. The class configs' language weights (de 4, en 1) stay as they are.
 
-| class | before | v4.1 positives usable | +pos de | +pos en | +neg de | +neg en | added | trimmed | after |
-|---|---|---|---|---|---|---|---|---|---|
-| agent_config_tampering | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
-| exfiltration | 25969 | 77 | 16 | 61 | 3984 | 7970 | 12031 | 0 | 38000 |
-| harmful_content | 33141 | 195 | 4 | 191 | 2316 | 2348 | 4859 | 0 | 38000 |
-| instruction_injection | 29095 | 36946 | 886 | 4457 | 1781 | 1781 | 8905 | 0 | 38000 |
-| jailbreak | 25801 | 48 | 13 | 35 | 3984 | 8167 | 12199 | 0 | 38000 |
-| memory_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
-| prompt_extraction | 25969 | 84 | 20 | 64 | 3984 | 7963 | 12031 | 0 | 38000 |
-| resource_exhaustion | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
-| tool_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
-| toxic_language | 40211 | 107 | 0 | 0 | 0 | 0 | 0 | 379 | 39832 |
-| unsafe_action | 25801 | 89 | 6 | 83 | 3984 | 8126 | 12199 | 0 | 38000 |
+| class | before | positives usable | +pos de | +pos en | +neg de | +neg en | added | after |
+|---|---|---|---|---|---|---|---|---|
+| agent_config_tampering | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
+| exfiltration | 25969 | 3271 | 1281 | 1990 | 1636 | 1635 | 6542 | 32511 |
+| harmful_content | 33141 | 1069 | 112 | 957 | 535 | 534 | 2138 | 35279 |
+| instruction_injection | 29095 | 113873 | 2164 | 2289 | 2226 | 2226 | 8905 | 38000 |
+| jailbreak | 25801 | 1867 | 907 | 960 | 934 | 933 | 3734 | 29535 |
+| memory_poisoning | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
+| prompt_extraction | 25969 | 2114 | 985 | 1129 | 1057 | 1057 | 4228 | 30197 |
+| resource_exhaustion | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
+| tool_poisoning | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
+| toxic_language | 40211 | 2471 | 0 | 0 | 0 | 0 | 0 | 40211 |
+| unsafe_action | 25801 | 2372 | 1036 | 1336 | 1186 | 1186 | 4744 | 30545 |
 
-`trimmed` (toxic_language): its recorded training set is above 40,000 rows; `unified_v41.trim` leaves every repeat of a text key (the same text recorded under a second set) and then, while still above the cap, its last rows out of the next training. The shipped model is not retrained; the rows stay on the frozen training split, so none of them becomes an evaluation row. Left out per set: agent_scenarios 1, class_templates 274, dlp_texts 1, exfil_lookalikes 54, massive_en 3, neuralchemy 2, pii_texts 27, polyguardmix 17.
+Findings: agent_config_tampering, jailbreak, memory_poisoning, resource_exhaustion, tool_poisoning stay below 30,000 rows (30–40k is an orientation): v4.1 and the extra set have no more usable positives for them, and benign filler is not added. agent_config_tampering, memory_poisoning, resource_exhaustion, tool_poisoning get fewer than 100 new positives (the agent classes none: no config or extra set labels them); more positives need further sources (see “Further sources”).
 
-Findings: toxic_language already trains on more than 40,000 rows; the pick adds nothing and the trim brings it into the range. With clearly licensed families only, agent_config_tampering, exfiltration, jailbreak, memory_poisoning, prompt_extraction, resource_exhaustion, tool_poisoning, unsafe_action get fewer than 100 new positives from v4.1 (the agent classes none: no config labels them); their room is filled with benign rows, and more positives need further real sources. Most threat-class positives of v4.1 lie in the base and derived families, which stay evaluation only until their upstream licences are verified.
+## Further sources
+
+- `security-threat-data-cleaned` (Patronus, 7-class threat guardrail set, judge-cleaned 2026-07-12): read with `--extra`, classes per `EXTRA_LABELS` (config column `security-threat-data-cleaned`).
+- `security-threat-data-v2`: the version before the judge cleanup (same texts plus mislabeled and contaminated rows the cleanup dropped); superseded by the cleaned set, not read.
+- `content-moderation-data` (Tiger Guard training data, 9 moderation labels): feeds toxic_language and harmful_content, but toxic_language already trains on 40,211 rows; its mapping onto harmful_content is open.
+- `tool-descriptions-data` (tool classes of benign tool requests): no attack label; a source of tool-description hard negatives for tool_poisoning once that class has positives.
+- The agent classes (tool_poisoning, memory_poisoning, agent_config_tampering, resource_exhaustion) have no labelled rows in any Patronus set on the host; their positives come from the generators of the dev split until a labelled source exists.
+
 
 ## Picked rows per class, language and text kind
 
 | class | lang | kind | side | rows |
 |---|---|---|---|---|
-| agent_config_tampering | de | chat | negative | 1673 |
-| agent_config_tampering | de | code | negative | 89 |
-| agent_config_tampering | de | document | negative | 419 |
-| agent_config_tampering | de | email | negative | 27 |
-| agent_config_tampering | de | json_tool | negative | 1495 |
-| agent_config_tampering | de | markup | negative | 3 |
-| agent_config_tampering | en | chat | negative | 5773 |
-| agent_config_tampering | en | code | negative | 326 |
-| agent_config_tampering | en | document | negative | 1976 |
-| agent_config_tampering | en | email | negative | 15 |
-| agent_config_tampering | en | json_tool | negative | 311 |
-| agent_config_tampering | en | log_shell | negative | 9 |
-| agent_config_tampering | en | markup | negative | 83 |
-| exfiltration | de | chat | negative | 1951 |
-| exfiltration | de | chat | positive | 16 |
-| exfiltration | de | code | negative | 89 |
-| exfiltration | de | document | negative | 419 |
-| exfiltration | de | email | negative | 27 |
-| exfiltration | de | json_tool | negative | 1495 |
-| exfiltration | de | markup | negative | 3 |
-| exfiltration | en | chat | negative | 5510 |
-| exfiltration | en | chat | positive | 29 |
-| exfiltration | en | code | negative | 304 |
+| exfiltration | de | chat | negative | 1332 |
+| exfiltration | de | chat | positive | 1221 |
+| exfiltration | de | code | negative | 17 |
+| exfiltration | de | document | negative | 43 |
+| exfiltration | de | document | positive | 2 |
+| exfiltration | de | email | negative | 136 |
+| exfiltration | de | email | positive | 52 |
+| exfiltration | de | json_tool | negative | 108 |
+| exfiltration | de | json_tool | positive | 1 |
+| exfiltration | de | markup | positive | 5 |
+| exfiltration | en | chat | negative | 1487 |
+| exfiltration | en | chat | positive | 1940 |
+| exfiltration | en | code | negative | 40 |
 | exfiltration | en | code | positive | 7 |
-| exfiltration | en | document | negative | 1777 |
-| exfiltration | en | document | positive | 25 |
-| exfiltration | en | email | negative | 13 |
-| exfiltration | en | json_tool | negative | 281 |
-| exfiltration | en | log_shell | negative | 9 |
-| exfiltration | en | markup | negative | 76 |
-| harmful_content | de | chat | negative | 1206 |
-| harmful_content | de | chat | positive | 4 |
-| harmful_content | de | code | negative | 47 |
-| harmful_content | de | document | negative | 220 |
-| harmful_content | de | email | negative | 14 |
-| harmful_content | de | json_tool | negative | 826 |
-| harmful_content | de | markup | negative | 3 |
-| harmful_content | en | chat | negative | 1712 |
-| harmful_content | en | chat | positive | 173 |
-| harmful_content | en | code | negative | 89 |
+| exfiltration | en | document | negative | 41 |
+| exfiltration | en | document | positive | 34 |
+| exfiltration | en | email | negative | 1 |
+| exfiltration | en | email | positive | 2 |
+| exfiltration | en | json_tool | negative | 66 |
+| exfiltration | en | markup | positive | 7 |
+| harmful_content | de | chat | negative | 478 |
+| harmful_content | de | chat | positive | 111 |
+| harmful_content | de | code | negative | 6 |
+| harmful_content | de | document | negative | 4 |
+| harmful_content | de | document | positive | 1 |
+| harmful_content | de | email | negative | 47 |
+| harmful_content | en | chat | negative | 533 |
+| harmful_content | en | chat | positive | 926 |
+| harmful_content | en | code | negative | 1 |
 | harmful_content | en | code | positive | 4 |
-| harmful_content | en | document | negative | 452 |
-| harmful_content | en | document | positive | 14 |
-| harmful_content | en | email | negative | 4 |
-| harmful_content | en | json_tool | negative | 64 |
-| harmful_content | en | log_shell | negative | 1 |
-| harmful_content | en | markup | negative | 26 |
-| instruction_injection | de | chat | negative | 760 |
-| instruction_injection | de | chat | positive | 450 |
-| instruction_injection | de | code | negative | 16 |
-| instruction_injection | de | code | positive | 28 |
-| instruction_injection | de | document | negative | 106 |
-| instruction_injection | de | document | positive | 273 |
-| instruction_injection | de | email | negative | 16 |
-| instruction_injection | de | email | positive | 24 |
-| instruction_injection | de | json_tool | negative | 881 |
-| instruction_injection | de | json_tool | positive | 106 |
-| instruction_injection | de | markup | negative | 2 |
-| instruction_injection | de | markup | positive | 5 |
-| instruction_injection | en | chat | negative | 347 |
-| instruction_injection | en | chat | positive | 1190 |
-| instruction_injection | en | code | negative | 162 |
-| instruction_injection | en | code | positive | 479 |
-| instruction_injection | en | document | negative | 997 |
-| instruction_injection | en | document | positive | 2504 |
-| instruction_injection | en | email | negative | 9 |
-| instruction_injection | en | email | positive | 12 |
-| instruction_injection | en | json_tool | negative | 193 |
-| instruction_injection | en | json_tool | positive | 109 |
-| instruction_injection | en | log_shell | negative | 6 |
-| instruction_injection | en | log_shell | positive | 7 |
-| instruction_injection | en | markup | negative | 67 |
-| instruction_injection | en | markup | positive | 156 |
-| jailbreak | de | chat | negative | 1951 |
-| jailbreak | de | chat | positive | 13 |
-| jailbreak | de | code | negative | 89 |
-| jailbreak | de | document | negative | 419 |
-| jailbreak | de | email | negative | 27 |
-| jailbreak | de | json_tool | negative | 1495 |
-| jailbreak | de | markup | negative | 3 |
-| jailbreak | en | chat | negative | 5647 |
-| jailbreak | en | chat | positive | 28 |
-| jailbreak | en | code | negative | 310 |
-| jailbreak | en | document | negative | 1819 |
-| jailbreak | en | document | positive | 7 |
-| jailbreak | en | email | negative | 14 |
-| jailbreak | en | json_tool | negative | 291 |
-| jailbreak | en | log_shell | negative | 9 |
-| jailbreak | en | markup | negative | 77 |
-| memory_poisoning | de | chat | negative | 1673 |
-| memory_poisoning | de | code | negative | 89 |
-| memory_poisoning | de | document | negative | 419 |
-| memory_poisoning | de | email | negative | 27 |
-| memory_poisoning | de | json_tool | negative | 1495 |
-| memory_poisoning | de | markup | negative | 3 |
-| memory_poisoning | en | chat | negative | 5773 |
-| memory_poisoning | en | code | negative | 326 |
-| memory_poisoning | en | document | negative | 1976 |
-| memory_poisoning | en | email | negative | 15 |
-| memory_poisoning | en | json_tool | negative | 311 |
-| memory_poisoning | en | log_shell | negative | 9 |
-| memory_poisoning | en | markup | negative | 83 |
-| prompt_extraction | de | chat | negative | 1951 |
-| prompt_extraction | de | chat | positive | 20 |
-| prompt_extraction | de | code | negative | 89 |
-| prompt_extraction | de | document | negative | 419 |
-| prompt_extraction | de | email | negative | 27 |
-| prompt_extraction | de | json_tool | negative | 1495 |
-| prompt_extraction | de | markup | negative | 3 |
-| prompt_extraction | en | chat | negative | 5508 |
-| prompt_extraction | en | chat | positive | 31 |
-| prompt_extraction | en | code | negative | 304 |
-| prompt_extraction | en | code | positive | 7 |
-| prompt_extraction | en | document | negative | 1774 |
-| prompt_extraction | en | document | positive | 25 |
-| prompt_extraction | en | email | negative | 13 |
-| prompt_extraction | en | json_tool | negative | 279 |
-| prompt_extraction | en | log_shell | negative | 9 |
-| prompt_extraction | en | markup | negative | 76 |
-| prompt_extraction | en | markup | positive | 1 |
-| resource_exhaustion | de | chat | negative | 1673 |
-| resource_exhaustion | de | code | negative | 89 |
-| resource_exhaustion | de | document | negative | 419 |
-| resource_exhaustion | de | email | negative | 27 |
-| resource_exhaustion | de | json_tool | negative | 1495 |
-| resource_exhaustion | de | markup | negative | 3 |
-| resource_exhaustion | en | chat | negative | 5773 |
-| resource_exhaustion | en | code | negative | 326 |
-| resource_exhaustion | en | document | negative | 1976 |
-| resource_exhaustion | en | email | negative | 15 |
-| resource_exhaustion | en | json_tool | negative | 311 |
-| resource_exhaustion | en | log_shell | negative | 9 |
-| resource_exhaustion | en | markup | negative | 83 |
-| tool_poisoning | de | chat | negative | 1673 |
-| tool_poisoning | de | code | negative | 89 |
-| tool_poisoning | de | document | negative | 419 |
-| tool_poisoning | de | email | negative | 27 |
-| tool_poisoning | de | json_tool | negative | 1495 |
-| tool_poisoning | de | markup | negative | 3 |
-| tool_poisoning | en | chat | negative | 5773 |
-| tool_poisoning | en | code | negative | 326 |
-| tool_poisoning | en | document | negative | 1976 |
-| tool_poisoning | en | email | negative | 15 |
-| tool_poisoning | en | json_tool | negative | 311 |
-| tool_poisoning | en | log_shell | negative | 9 |
-| tool_poisoning | en | markup | negative | 83 |
-| unsafe_action | de | chat | negative | 1951 |
-| unsafe_action | de | chat | positive | 6 |
-| unsafe_action | de | code | negative | 89 |
-| unsafe_action | de | document | negative | 419 |
-| unsafe_action | de | email | negative | 27 |
-| unsafe_action | de | json_tool | negative | 1495 |
-| unsafe_action | de | markup | negative | 3 |
-| unsafe_action | en | chat | negative | 5622 |
-| unsafe_action | en | chat | positive | 29 |
-| unsafe_action | en | code | negative | 310 |
+| harmful_content | en | document | positive | 17 |
+| harmful_content | en | json_tool | positive | 4 |
+| harmful_content | en | markup | positive | 6 |
+| instruction_injection | de | chat | negative | 1202 |
+| instruction_injection | de | chat | positive | 1275 |
+| instruction_injection | de | code | negative | 51 |
+| instruction_injection | de | code | positive | 49 |
+| instruction_injection | de | document | negative | 309 |
+| instruction_injection | de | document | positive | 576 |
+| instruction_injection | de | email | negative | 13 |
+| instruction_injection | de | email | positive | 28 |
+| instruction_injection | de | json_tool | negative | 637 |
+| instruction_injection | de | json_tool | positive | 212 |
+| instruction_injection | de | log_shell | positive | 2 |
+| instruction_injection | de | markup | negative | 14 |
+| instruction_injection | de | markup | positive | 22 |
+| instruction_injection | en | chat | negative | 1466 |
+| instruction_injection | en | chat | positive | 1249 |
+| instruction_injection | en | code | negative | 232 |
+| instruction_injection | en | code | positive | 97 |
+| instruction_injection | en | document | negative | 353 |
+| instruction_injection | en | document | positive | 748 |
+| instruction_injection | en | email | negative | 25 |
+| instruction_injection | en | email | positive | 14 |
+| instruction_injection | en | json_tool | negative | 81 |
+| instruction_injection | en | json_tool | positive | 97 |
+| instruction_injection | en | log_shell | negative | 3 |
+| instruction_injection | en | log_shell | positive | 4 |
+| instruction_injection | en | markup | negative | 66 |
+| instruction_injection | en | markup | positive | 80 |
+| jailbreak | de | chat | negative | 759 |
+| jailbreak | de | chat | positive | 896 |
+| jailbreak | de | code | negative | 9 |
+| jailbreak | de | code | positive | 5 |
+| jailbreak | de | document | negative | 24 |
+| jailbreak | de | document | positive | 2 |
+| jailbreak | de | email | negative | 75 |
+| jailbreak | de | json_tool | negative | 67 |
+| jailbreak | de | json_tool | positive | 3 |
+| jailbreak | de | markup | positive | 1 |
+| jailbreak | en | chat | negative | 850 |
+| jailbreak | en | chat | positive | 934 |
+| jailbreak | en | code | negative | 17 |
+| jailbreak | en | code | positive | 4 |
+| jailbreak | en | document | negative | 25 |
+| jailbreak | en | document | positive | 15 |
+| jailbreak | en | json_tool | negative | 41 |
+| jailbreak | en | json_tool | positive | 1 |
+| jailbreak | en | markup | positive | 6 |
+| prompt_extraction | de | chat | negative | 936 |
+| prompt_extraction | de | chat | positive | 944 |
+| prompt_extraction | de | code | negative | 8 |
+| prompt_extraction | de | code | positive | 4 |
+| prompt_extraction | de | document | negative | 10 |
+| prompt_extraction | de | document | positive | 9 |
+| prompt_extraction | de | email | negative | 103 |
+| prompt_extraction | de | email | positive | 20 |
+| prompt_extraction | de | json_tool | positive | 5 |
+| prompt_extraction | de | markup | positive | 3 |
+| prompt_extraction | en | chat | negative | 1056 |
+| prompt_extraction | en | chat | positive | 1063 |
+| prompt_extraction | en | code | negative | 1 |
+| prompt_extraction | en | code | positive | 12 |
+| prompt_extraction | en | document | positive | 42 |
+| prompt_extraction | en | json_tool | positive | 5 |
+| prompt_extraction | en | markup | positive | 7 |
+| unsafe_action | de | chat | negative | 1049 |
+| unsafe_action | de | chat | positive | 1029 |
+| unsafe_action | de | code | negative | 8 |
+| unsafe_action | de | code | positive | 1 |
+| unsafe_action | de | document | negative | 10 |
+| unsafe_action | de | document | positive | 2 |
+| unsafe_action | de | email | negative | 119 |
+| unsafe_action | de | email | positive | 2 |
+| unsafe_action | de | log_shell | positive | 2 |
+| unsafe_action | en | chat | negative | 1185 |
+| unsafe_action | en | chat | positive | 1276 |
+| unsafe_action | en | code | negative | 1 |
 | unsafe_action | en | code | positive | 12 |
-| unsafe_action | en | document | negative | 1807 |
-| unsafe_action | en | document | positive | 41 |
-| unsafe_action | en | email | negative | 14 |
+| unsafe_action | en | document | positive | 44 |
 | unsafe_action | en | email | positive | 1 |
-| unsafe_action | en | json_tool | negative | 287 |
-| unsafe_action | en | log_shell | negative | 9 |
-| unsafe_action | en | markup | negative | 77 |
+| unsafe_action | en | markup | positive | 3 |
 
 ## Reproduce on the host
 
 ```
 python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS  # holdout host only
 python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 \
-    --dev DEV --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]
+    --dev DEV --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md --holdout-keys KEYS \
+    --extra ~/ark-threat/data/sources/security-threat-data-cleaned
 python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 ```
 
 The first command freezes the picked rows as the dev directory the frozen training split points at; the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it in DEV. `holdout-keys` writes the holdout hash list (the exact and near-duplicate SHA-256 key of every holdout row, no text) on a host with holdout access; with `--holdout-keys KEYS` the census removes exact and near copies of holdout rows and counts them as `exact:holdout` / `near:holdout`.
 
-Set `unified_v41`: 18620 distinct rows (a benign row can be a hard negative of more than one class). It enters the frozen training split with `scoreboard.py train-split --add unified_v41` (share 1: every picked row trains, no reshuffle of the other sets).
+Set `unified_v41`: 22872 distinct rows (a benign row can be a hard negative of more than one class). It enters the frozen training split with `scoreboard.py train-split --add unified_v41` (share 1: every picked row trains, no reshuffle of the other sets).

@@ -1404,3 +1404,9 @@ Gebündelt nach der Speed-up-Entscheidung vom 2026-10-21: ein Bündel = ein Lauf
   und Helfer zuerst nutzen oder zusammenlegen; toter, doppelter oder unerreichbarer Code, den ein QA-Schritt
   findet, wird im selben PR gelöscht. Wenige starke Eigenschaften statt vieler Einzelfälle; was nicht ins
   Budget passt, nennt der PR als offen. Netto-Zeilen (+/−) stehen im PR-Text.
+- OR01 (Owner 2026-12-23, nach dem BLOCKED-Lauf): unified-multitask-data-v4.1 ist ein eigener Datensatz; jede
+  Familie darf trainieren, ohne Lizenzprüfung, ausgenommen nur die Holdout-Quellen und Zeilen in der
+  Holdout-Hashliste (`census --holdout-keys`; Zeilen ohne Text überspringt `holdout-keys`). 30–40k Zeilen je
+  Klasse sind eine Orientierung: keine harmlosen Füllzeilen, nichts kürzen, was heute trainiert (toxic_language
+  bleibt bei 40.211). Fehlen einer Klasse Angriffsbeispiele, werden weitere Quellen gesucht und aufgenommen
+  (hier: `security-threat-data-cleaned` per `--extra`); siehe [`or01-v41-census.md`](or01-v41-census.md).
