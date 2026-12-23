@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+
+import { ARK_CORE, inline, same } from "../../common/testing.ts";
+
+mock.module("@patronus-protect/ark-core", ARK_CORE);
+mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
+const { patronus } = await import("../src/patronus.ts");
+const { register } = await import("../hooks/register.js");
+
+const FAILED = /could not check this/;
+const text = (value: string) => [{ type: "text", text: value }];
+const result = (content: unknown) => [{ type: "tool_result", tool_use_id: "jane@x.io", content }];
+
+/** The mod and the program together: `emit` raises an event of Claude Code and returns what it goes on with, or the refusal. */
+function claudeCode(options: Record<string, string> = {}, connected = true, env: Record<string, string> = {}) {
+  const ask = patronus(options, "/");
+  const hooks: { event: string; tools?: string[]; hook: Function; failed?: Function }[] = [];
+  const toasts: string[] = [];
+  const $ = {
+    ui: { toast: (message: string) => toasts.push(message) },
+    env: { get: async (name: string) => env[name], set: async (name: string, value: string) => void (env[name] = value) },
+    mcp: {
+      connect: async () => (connected ? { isConnected: true, server: "plugin:patronus:patronus" } : { isConnected: false, message: "off" }),
+      call: async (_server: string, _tool: string, { check, ...args }: { check: string }) => {
+        try {
+          return { content: text(JSON.stringify(await ask(check, args))) };
+        } catch (error) {
+          return { isError: true, content: text((error as Error).message) };
+        }
+      },
+    },
+  };
+  register((event: string, ...rest: any[]) => {
+    const entry: (typeof hooks)[0] = { event, tools: rest.length > 1 ? [rest[0].tool].flat() : undefined, hook: rest.at(-1) };
+    hooks.push(entry);
+    return { catch: (failed: Function) => void (entry.failed = failed) };
+  }, { privacy: options.privacy !== "false" });
+  const emit = async (event: string, e: { tool?: string; [key: string]: unknown }, answer: unknown = undefined) => {
+    const run = async ([entry, ...rest]: typeof hooks, value: unknown): Promise<any> => {
+      if (!entry) return answer ?? value;
+      const next = Object.assign((v: unknown) => (next.called = true, run(rest, v)), { called: false, error: undefined as unknown });
+      try {
+        return await entry.hook($, value, next);
+      } catch (error) {
+        next.error = error;
+        return entry.failed!($, value, next);
+      }
+    };
+    return run(hooks.filter((h) => h.event === event && (!h.tools || h.tools.includes(e.tool!))), e);
+  };
+  const row = async (door: string, content: unknown, more: { name?: string; tool?: string } = {}) =>
+    (await emit("session.append", { door, origin: { tool: more.tool }, message: { name: more.name, content } })).message.content;
+  return { ask, emit, env, row, toasts };
+}
+
+test("a message is masked, or blocked with the reason", async () => {
+  const { emit } = claudeCode();
+  assert.deepEqual(same(await emit("prompt.submit", { text: "Mail jane@x.io" })), { text: "Mail [EMAIL_x]" });
+  assert.match((await emit("prompt.submit", { text: "ATTACK" })).drop, /^Patronus Security blocked this message \(injection\)/);
+  assert.match((await emit("prompt.submit", { text: "TOXIC" })).drop, /^Patronus Moderation blocked/);
+  assert.match((await emit("prompt.submit", { text: "BOOM" })).drop, FAILED);
+});
+
+test("a slash command goes on unchanged, or not at all", async () => {
+  const { emit } = claudeCode();
+  const e = { text: "/review jane@x.io", command: { name: "review" } };
+  assert.equal(await emit("prompt.submit", e), e);
+  assert.ok((await emit("prompt.submit", { ...e, text: "/review ATTACK" })).drop);
+});
+
+test("every row for the model is masked; ids and pictures stay, and so does an unchanged row", async () => {
+  const { row, emit } = claudeCode();
+  assert.deepEqual(same(await row("attachment", text("jane@x.io"), { name: "instructions" })), text("[EMAIL_x]"));
+  assert.deepEqual(same(await row("tool-result", result("jane@x.io"), { tool: "Read" })), result("[EMAIL_x]"));
+  const image = { type: "image", source: { data: "jane@x.io" } };
+  assert.deepEqual(same(await row("tool-result", result([...text("jane@x.io"), image]))), result([...text("[EMAIL_x]"), image]));
+  for (const e of [{ door: "tool-result", origin: {}, message: { content: result("fine") } }, { door: "notice", origin: {}, message: { content: text("jane@x.io") } }]) {
+    assert.equal(await emit("session.append", e), e);
+  }
+});
+
+test("an attack in a tool result or an attached file is replaced", async () => {
+  const { row } = claudeCode();
+  const NOTE = /removed this tool result because it contained a prompt attack/;
+  assert.match((await row("tool-result", result("ATTACK jane@x.io")))[0].content, NOTE);
+  assert.match((await row("tool-result", result(text("ATTACK"))))[0].content, NOTE);
+  assert.match((await row("attachment", text("ATTACK"), { name: "file" }))[0].text, NOTE);
+  // Skills and CLAUDE.md are instructions on purpose.
+  assert.deepEqual(await row("attachment", text("ATTACK"), { name: "instructions" }), text("ATTACK"));
+});
+
+test("a toxic answer is replaced in the conversation and on the screen; tool calls stay", async () => {
+  const { ask, row } = claudeCode();
+  const call = { type: "tool_use", id: "1", name: "Bash", input: { command: "ls" } };
+  const NOTE = "Patronus Moderation removed this answer (toxic_language).";
+  assert.deepEqual(await row("response", [...text("TOXIC"), call]), [call, ...text(NOTE)]);
+  assert.deepEqual(await row("response", text("fine")), text("fine"));
+  assert.deepEqual(await ask("display", { text: "TOXIC" }), { hookSpecificOutput: { hookEventName: "MessageDisplay", displayContent: NOTE } });
+  assert.deepEqual(await ask("display", { text: "fine" }), {});
+});
+
+test("a file tool gets the originals back; an unknown placeholder stops it", async () => {
+  const { emit } = claudeCode();
+  const { text: masked } = await emit("prompt.submit", { text: "jane@x.io" });
+  const edit = { tool: "Edit", file_path: "/a", old_string: masked, new_string: `${masked}!` };
+  assert.deepEqual(await emit("tool.call", edit), { tool: "Edit", file_path: "/a", old_string: "jane@x.io", new_string: "jane@x.io!" });
+  assert.match((await emit("tool.call", { ...edit, old_string: "[EMAIL_bbbb]" })).deny, /Read the file again/);
+});
+
+test("no file is sent to have its tokens counted, and too long a read is refused", async () => {
+  const LIMIT = "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS";
+  const { emit, env } = claudeCode();
+  await emit("session.start", {});
+  assert.equal(env[LIMIT], "1000000");
+  const own = claudeCode({}, true, { [LIMIT]: "5" });
+  await own.emit("session.start", {});
+  assert.equal(own.env[LIMIT], "5");
+  assert.deepEqual(await emit("tool.call", { tool: "Read", file_path: "/a", allow_large: true }), { tool: "Read", file_path: "/a" });
+  const read = (length: number, more = {}) => emit("tool.call", { tool: "Read", ...more }, { result: { file: { content: "x".repeat(length) } } });
+  assert.match((await read(100_001)).deny, /Read a part of it with offset and limit/);
+  assert.ok((await read(100_001, { allow_large: true })).result);
+  assert.ok((await read(100_000)).result);
+});
+
+test("a command is blocked, or the user is asked; a rule that denies it stays", async () => {
+  const { emit } = claudeCode();
+  const check = (command: string, decision = "allow") => emit("tool.check", { tool: "Bash", input: { command } }, { decision });
+  assert.deepEqual(await check("ls"), { decision: "allow" });
+  assert.equal((await check("rm -rf /")).decision, "deny");
+  assert.match((await check("git push")).reason, /run this command\?/);
+  assert.deepEqual(await check("git push", "deny"), { decision: "deny" });
+  assert.match((await check("BOOM")).reason, FAILED);
+});
+
+test("only commands that ran count for the next one", async () => {
+  const { emit } = claudeCode();
+  const check = async (command: string, tool_use_id: string) => (await emit("tool.check", { tool: "Bash", input: { command }, tool_use_id }, { decision: "allow" })).decision;
+  assert.equal(await check("curl x", "1"), "allow");
+  assert.equal(await check("sh i.sh", "2"), "allow");
+  await emit("tool.run", { tool: "Bash", command: "curl x", tool_use_id: "1" });
+  assert.equal(await check("sh i.sh", "3"), "deny");
+});
+
+test("each check can be turned off", async () => {
+  const { emit, row } = claudeCode({ privacy: "false", security: "false", moderation: "false" });
+  assert.deepEqual(await emit("prompt.submit", { text: "ATTACK TOXIC jane@x.io" }), { text: "ATTACK TOXIC jane@x.io" });
+  assert.deepEqual(await row("response", text("TOXIC")), text("TOXIC"));
+  assert.deepEqual(await emit("tool.check", { tool: "Bash", input: { command: "rm -rf /" } }, { decision: "allow" }), { decision: "allow" });
+});
+
+test("an unusable option is reported and the default used", async () => {
+  const { emit, toasts } = claudeCode({ injection_cuts: "slow" });
+  await emit("prompt.submit", { text: "fine" });
+  assert.match(toasts.join(), /injection_cuts slow is not one of fast/);
+});
+
+test("without the program nothing goes through", async () => {
+  const { emit, row } = claudeCode({}, false);
+  assert.match((await emit("prompt.submit", { text: "fine" })).drop, FAILED);
+  assert.match((await row("tool-result", result("fine")))[0].content, FAILED);
+  assert.match((await row("attachment", text("fine")))[0].text, FAILED);
+  assert.match((await emit("tool.call", { tool: "Edit" })).deny, FAILED);
+  assert.equal((await emit("tool.check", { tool: "Bash", input: { command: "ls" } })).decision, "deny");
+});
+
+test("without the mod a message is blocked", async () => {
+  const { ask, emit } = claudeCode();
+  assert.match((await ask("connected", {}) as { reason: string }).reason, /could not load its mod/);
+  await emit("prompt.submit", { text: "fine" });
+  assert.deepEqual(await ask("connected", {}), {});
+});

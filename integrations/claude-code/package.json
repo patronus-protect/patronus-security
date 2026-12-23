@@ -1,0 +1,50 @@
+{
+  "name": "@patronus-protect/claude-code",
+  "version": "0.1.0",
+  "description": "Patronus for Claude Code: masks personal data and secrets, blocks prompt injection and dangerous shell commands, withholds toxic content. Local, no API key.",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "claude",
+    "prompt-injection",
+    "pii",
+    "dlp",
+    "redaction",
+    "moderation",
+    "guardrails",
+    "ai-security",
+    "llm-security",
+    "patronus"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/patronus-protect/patronus-security.git",
+    "directory": "integrations/claude-code"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    ".claude-plugin",
+    "hooks",
+    "dist",
+    "npm-shrinkwrap.json",
+    "README.md"
+  ],
+  "scripts": {
+    "bundle": "node ../common/bundle.mjs",
+    "typecheck": "npm run bundle && tsc --noEmit",
+    "pretest": "npm run bundle",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts",
+    "prepack": "npm run bundle && tsc"
+  },
+  "dependencies": {
+    "@patronus-protect/ark-core": "^0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
