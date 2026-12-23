@@ -31,6 +31,17 @@ class Detector:
         return detected(self.scan(text))
 
 
+def speed(model: str | None, threads: int, parallel_windows: bool) -> dict[str, Any]:
+    """The Core configuration keys for `threads` and for reading a long text's windows side by side with the L3
+    `model` (`"wolf"` or `"tiger_guard"`; `None`: switched off). Empty for Core's defaults."""
+    if threads < 1:
+        raise ValueError(f"`threads` must be at least 1, not {threads}.")
+    config: dict[str, Any] = {"onnx_runtime": {"intra_threads": threads}} if threads > 1 else {}
+    if model and parallel_windows:
+        config[model] = {"execution": {"parallel_windows": True}}
+    return config
+
+
 class Configured:
     """A component configured by `settings` (its init parameters) that detects with `detector`."""
 

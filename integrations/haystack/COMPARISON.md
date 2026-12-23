@@ -4,6 +4,10 @@ Measured on 2026-12-12 on an AWS c7i.4xlarge (16 vCPU, CPU only). Every text wen
 Haystack component: haystack-ai 3.6.0, our packages 0.1.0 from PyPI (Ark Core 0.1.21), every option
 with its default settings.
 
+**Patronus Security ran as version 0.1.0, which is `cuts="wolf"` today.** Since 0.1.1 the default is
+`cuts="fast"`: faster, but it catches far fewer prompt injections
+([how well it works](security/README.md#how-well-it-works)). Set `cuts="wolf"` for the results below.
+
 ## What ran against what
 
 | Topic | Haystack's option today | Ours |

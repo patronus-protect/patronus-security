@@ -178,13 +178,15 @@ default) is a string; `tools=["run_shell"]` limits the check to tools of these n
 |---|---|---|---|
 | `classes` | routers, security hook | all but `exfiltration` | classes to check |
 | `wolf` | routers, security hook | `True` | check a second time with Wolf Defender Edge; `False` uses the built-in models only |
+| `cuts` | routers, security hook | `"fast"` | how many texts go to Wolf: `fast` the fewest, so it is quick but misses most attacks; `wolf` all unclear ones; `wolf_hard` fewer than `wolf` at more false alarms |
+| `threads`, `parallel_windows` | routers, security hook | `1`, `False` | ONNX threads per model run; whether Wolf reads the parts of a long text side by side. Faster, on more cores |
 | `action` | both hooks | `block` | `block`, `stop` or `monitor` |
 | `on_error` | security hook | `block` | if a check fails: `block`, `stop` or `pass` |
 | `on_error` | shell hook | `block` | if a check fails: `block` the call or `pass` it |
 | `on_ask` | shell hook | `block` | Cat answers `ask` for commands a person should confirm: `block` or `allow` |
 | `block_message` | security hook | see Step 4 | the text that replaces a flagged message |
 | `model_dir`, `download` | all | Core's folder, `"missing"` | where models live; `"never"` works offline |
-| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults, for example Wolf's threshold or the L1 cuts |
+| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults, for example Wolf's or an L1 model's threshold |
 | `timeout_ms` | routers, security hook | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and the hook then follows `on_error` |
 
 ## Step 7: Fine-tune detection
@@ -222,7 +224,7 @@ result.
 
 ## How well it works
 
-Measured with the text router and the default settings on held-out texts that none of the models
+Measured with the text router and `cuts="wolf"` on held-out texts that none of the models
 was trained or calibrated on: 3,000 benign texts, 356 hard look-alikes (security articles, prompts
 about prompts) and attacks of each class, in English and German. An attack counts as caught when
 the router flags it under any class.
@@ -235,6 +237,10 @@ the router flags it under any class.
 | Jailbreak attempts caught (409) | 78 % |
 | Prompt extraction attempts caught (1,228) | 95 % |
 
+**These numbers are for `cuts="wolf"`, not for the default `fast`.** On public English test data `wolf`
+catches 90 % of the attacks at 2.3 % false alarms, `fast` 47 % at 0.8 % ([quality report](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md)).
+Choose `wolf` if your users or tools bring in text you do not trust.
+
 With `wolf=False` the attacks are caught as often (91 %, 78 %, 94 %), but 8.2 % of the hard
 look-alikes are flagged: Wolf Defender Edge clears most of them. Tool poisoning has no held-out
 data we may share, so it is not in the table. The Open WebUI filter of Patronus Security gives the
@@ -245,7 +251,7 @@ same results on the same machine.
 Measured on an AWS c7i.2xlarge (Intel Xeon, x86_64), Python 3.13, Haystack 3.5, one CPU core per
 check:
 
-| | Default | `wolf=False` |
+| | `cuts="wolf"` | `wolf=False` |
 |---|---:|---:|
 | A chat message, median | 0.2 ms | 0.2 ms |
 | A chat message, 95th percentile | 3 ms | 2 ms |

@@ -70,6 +70,8 @@ Every hook and component takes its settings as arguments. They are saved with th
 | `classes` | security, moderation | all but `exfiltration` / both | which classes are checked |
 | `action` | security, moderation, shell hooks | `block` | `block`, `stop` (end the run) or `monitor` (log only) |
 | `wolf` / `tiger_guard` | security / moderation | `True` | the second, model-based check; `False` uses the built-in models only |
+| `cuts` | security | `"fast"` | how many texts go to Wolf: `fast` the fewest, so it is quick but misses most attacks; `wolf` all unclear ones; `wolf_hard` fewer than `wolf` at more false alarms |
+| `threads`, `parallel_windows` | security, moderation | `1`, `False` | ONNX threads per model run; whether Wolf or Tiger Guard reads the parts of a long text side by side. Faster, on more cores |
 | `on_error` | all hooks | `block` | what happens when a check fails |
 | `model_dir`, `download` | security, moderation, shell | Core's folder, `"missing"` | where models live; `"never"` for machines without internet |
 | `arguments`, `tools`, `on_ask`, `cwd` | shell hook | `command`/`cmd`/`script`, all tools, `block`, none | which tool calls are commands, and how to treat Cat's `ask` |
@@ -85,7 +87,7 @@ models.
 
 ## Step 4: Fine-tune detection
 
-The settings above cover the usual choices. Everything else Ark Core can do, such as the cuts of
+The settings above cover the usual choices. Everything else Ark Core can do, such as the thresholds of
 the L1 models, Wolf's threshold, the scoring mode of the personal-data rules or how long texts are
 read, you set with `scanner_config`. It takes the same keys as a Core `Scanner` and lays them
 over the configuration the hook or component builds from its other settings:
@@ -156,4 +158,5 @@ the few messages they check a second time.
 routers, Llama Guard 3 1B through `LLMMessagesRouter`, `presidio-haystack` and `aicordon-haystack`,
 on our data sets and on theirs, with latency. In short: more prompt injection caught at 0.6 % false
 alarms and about 100 times faster; personal data F1 85.6 against 73.1 on Presidio's own data; Llama
-Guard catches more harmful content, at 17.5 % false alarms.
+Guard catches more harmful content, at 17.5 % false alarms. The prompt-injection numbers are for
+`cuts="wolf"`; the default `fast` catches far fewer.

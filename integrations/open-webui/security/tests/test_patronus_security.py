@@ -217,3 +217,27 @@ def test_a_check_past_timeout_ms_stops_the_request(flt):
             run(flt.request(body))
     finally:
         flt._scanner = scanner
+
+
+def test_cuts_threads_and_parallel_windows_reach_the_scanner(flt):
+    flt.valves.wolf = True
+    flt.valves.threads, flt.valves.parallel_windows = 2, True
+    config = flt._scanner_config()
+    assert config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
+    assert config["onnx_runtime"] == {"intra_threads": 2}
+    assert config["wolf"] == {"model": "edge", "execution": {"parallel_windows": True}}
+
+
+@pytest.mark.parametrize("off", ["wolf", "injection"])
+def test_the_wolf_settings_do_nothing_when_wolf_does_not_run(flt, off):
+    flt.valves.wolf = True
+    setattr(flt.valves, off, False)
+    without = flt._scanner_config()
+    flt.valves.cuts, flt.valves.parallel_windows = "wolf_hard", True
+    assert flt._scanner_config() == without
+
+
+@pytest.mark.parametrize("overrides", ['{"max_level": "l1"}', '{"wolf": null}', '{"l3": false}'])
+def test_a_scanner_config_that_switches_wolf_off_drops_the_cuts(flt, overrides):
+    flt.valves.wolf, flt.valves.scanner_config = True, overrides
+    assert "cuts" not in flt._scanner_config()["cascade"]["modules"]["injection"]["l1_model"]

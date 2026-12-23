@@ -54,6 +54,8 @@ Open the filter's **Valves** (gear icon):
 | `harmful_content` | on | instructions and content that help someone cause harm |
 | `scan_output` | on | also check the model's answer once it is complete |
 | `tiger_guard` | on | check unclear cases with Tiger Guard |
+| `threads` | `1` | ONNX threads per model run; more are faster on more cores |
+| `parallel_windows` | off | Tiger Guard reads the parts of a long text side by side: faster, on more cores |
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | show a notice when something was found |
 | `scanner_config` | empty | Patronus Ark Core settings laid over this filter's defaults, as a JSON object; see [Fine-tune detection](../README.md#fine-tune-detection) |

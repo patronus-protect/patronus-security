@@ -20,6 +20,12 @@ agent-firewall:
         classes: [injection, jailbreak, prompt_extraction, tool_poisoning]
         # Check unclear injection cases with Wolf Defender Edge, a local model of about 120 MB.
         wolf: true
+        # How many texts the built-in injection model hands to Wolf: fast the fewest, so it is quick but misses most
+        # attacks; wolf all unclear ones; wolf_hard fewer than wolf at more false alarms.
+        cuts: fast
+        # ONNX threads per model run, and whether Wolf reads the parts of a long text side by side: faster, on more cores.
+        threads: 1
+        parallel-windows: false
         # missing: download models once, when the agent first starts. never: work offline; the firewall does not
         # start if a model is missing.
         download: missing

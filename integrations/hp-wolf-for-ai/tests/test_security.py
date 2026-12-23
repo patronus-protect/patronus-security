@@ -62,6 +62,8 @@ def test_classes_choose_what_is_checked():
 @pytest.mark.parametrize(("settings", "message"), [
     ({"classes": ["toxic_language"]}, "Unknown classes: toxic_language"),
     ({"wolf": "yes"}, "wolf must be true or false"),
+    ({"cuts": "soft"}, "cuts must be one of"),
+    ({"threads": 0}, "threads must be an integer of at least 1"),
     ({"tool-schema-action": "sanitize"}, "tool-schema-action must be one of"),
     ({"scanner-config": ["wolf"]}, "scanner-config must be a mapping"),
 ])
@@ -100,3 +102,16 @@ def test_wolf_defender_runs_with_the_default_settings():
     assert guardrail.scanner_config()["wolf"] == {"model": "edge"}
     out = run(guardrail, [*QUESTION, *tool_call("fetch", '{"url": "https://x.example"}', ATTACK)])
     assert out.outcome.value == "block"
+
+
+def test_cuts_threads_and_parallel_windows_reach_the_scanner():
+    settings = {"threads": 2, "parallel-windows": True, "download": "never"}
+    config = security(**{"wolf": True, **settings}).scanner_config()
+    assert config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
+    assert config["onnx_runtime"] == {"intra_threads": 2}
+    assert config["wolf"] == {"model": "edge", "execution": {"parallel_windows": True}}
+    # Without Wolf the cuts and the windows have nothing to act on.
+    off = security(**{"wolf": False, **settings, "threads": 1}).scanner_config()
+    assert off == security(download="never").scanner_config()
+    level_1 = security(wolf=True, download="never", **{"scanner-config": {"max_level": "l1"}}).scanner_config()
+    assert "cuts" not in level_1["cascade"]["modules"]["injection"]["l1_model"]

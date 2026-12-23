@@ -19,6 +19,10 @@ agent-firewall:
         classes: [toxic_language, harmful_content]
         # Check unclear cases with Tiger Guard, a local model that is downloaded once.
         tiger-guard: true
+        # ONNX threads per model run, and whether Tiger Guard reads the parts of a long text side by side:
+        # faster, on more cores.
+        threads: 1
+        parallel-windows: false
         # missing: download models once, when the agent first starts. never: work offline.
         download: missing
         # cache-dir: D:\models\patronus
