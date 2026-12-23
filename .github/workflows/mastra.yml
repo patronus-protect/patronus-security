@@ -40,6 +40,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: The package carries the shared code
-        run: npm pack --dry-run --json | grep -q '"path": "dist/shared/guard.js"'
+        run: |
+          npm pack --dry-run --json | grep -q '"path": "dist/shared/guard.js"'
       - name: Typecheck against the oldest supported Mastra
         run: npm install --no-save --no-audit --no-fund @mastra/core@1.87.0 && npx tsc --noEmit
