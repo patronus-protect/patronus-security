@@ -11,6 +11,9 @@ on:
       - .github/workflows/core-python.yml
       # Last: a later pattern would match the docs again.
       - '!ark-core/**/*.md'
+  # The tests with real models, on main; pull requests skip them.
+  schedule:
+    - cron: "7 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -51,6 +54,8 @@ jobs:
       - name: End-to-end tests in Open WebUI
         env:
           E2E_LOG: open-webui.log
+          # Unset on pull requests: Wolf Defender Edge and Tiger Guard are off there.
+          PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && 'download' || '' }}
         run: integrations/open-webui/e2e/run.sh wheels '${{ matrix.image }}'
       - if: failure()
         uses: actions/upload-artifact@v4

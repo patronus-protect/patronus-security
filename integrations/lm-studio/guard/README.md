@@ -209,3 +209,6 @@ npm install
 npm run typecheck
 npm test
 ```
+
+The tests of the shell check with Cat's real model are skipped unless `PATRONUS_TEST_MODELS` names a folder for
+the downloaded model.

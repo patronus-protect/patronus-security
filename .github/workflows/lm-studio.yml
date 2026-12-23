@@ -6,6 +6,9 @@ on:
       - integrations/lm-studio/**
       - ark-core/**
       - .github/workflows/lm-studio.yml
+  # The tests with real models, on main; pull requests skip them.
+  schedule:
+    - cron: "37 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -38,10 +41,11 @@ jobs:
           npm install --no-audit --no-fund
       - run: npx tsc --noEmit
       - uses: actions/cache@v4
+        if: github.event_name != 'pull_request'
         with:
           path: ${{ runner.temp }}/patronus-models
           key: lm-studio-models-v1
       - name: Test
         env:
-          PATRONUS_TEST_MODELS: ${{ runner.temp }}/patronus-models
+          PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && format('{0}/patronus-models', runner.temp) || '' }}
         run: npm test
