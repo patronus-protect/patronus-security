@@ -1,0 +1,18 @@
+{
+  "name": "@patronus-protect/opencode-moderation",
+  "version": "0.1.0",
+  "description": "Content moderation for OpenCode: blocks toxic and harmful messages, and in OpenCode 1 replaces such answers. Local and offline, no API key.",
+  "license": "MIT",
+  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "coding-agent", "moderation", "content-moderation", "toxicity", "toxic", "harmful-content", "content-safety", "safety", "ai-safety", "guardrails", "offline", "patronus"],
+  "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/moderation" },
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./server": "./src/index.ts" },
+  "files": ["src", "README.md"],
+  "scripts": {
+    "bundle": "node ../../common/bundle.mjs ../common/opencode.ts",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" }
+}
