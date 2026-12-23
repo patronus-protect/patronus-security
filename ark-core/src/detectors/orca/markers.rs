@@ -132,7 +132,14 @@ fn json_string(s: &[u8], i: usize) -> Option<usize> {
 /// The end of the scalar at `i`: a literal or a number as Python's scanner
 /// reads it (`-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?`, ASCII digits).
 fn json_scalar(s: &[u8], i: usize) -> Option<usize> {
-    const LITERALS: [&[u8]; 6] = [b"null", b"true", b"false", b"NaN", b"Infinity", b"-Infinity"];
+    const LITERALS: [&[u8]; 6] = [
+        b"null",
+        b"true",
+        b"false",
+        b"NaN",
+        b"Infinity",
+        b"-Infinity",
+    ];
     for literal in LITERALS {
         if s[i..].starts_with(literal) {
             return Some(i + literal.len());
