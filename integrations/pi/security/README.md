@@ -51,7 +51,10 @@ Prompt injection in tool results, 500 public attacks and 500 harmless texts fetc
 
 Patronus checks the text with a local model and keeps an attack from the model. pi-warden looks for
 phrases and then holds calls that would send data out. The default lets most attacks through: use
-`--patronus-cuts wolf` if the agent reads pages or files you do not trust. [Method, versions and where the others are ahead](https://github.com/patronus-protect/patronus-security/blob/main/integrations/pi/COMPARISON.md).
+`--patronus-cuts wolf` if the agent reads pages or files you do not trust.
+
+In your own messages Patronus stopped 131 of 144 attacks with `wolf` and 42 by default, Little Canary's
+service 26. [Method, versions and where the others are ahead](https://github.com/patronus-protect/patronus-security/blob/main/integrations/pi/COMPARISON.md).
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld.
