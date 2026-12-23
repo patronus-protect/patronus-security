@@ -107,6 +107,9 @@ test("the injection model runs at injectionCuts in front of Wolf, at its own cut
   assert.equal(cuts({ wolf: true }), "fast");
   assert.equal(cuts({ wolf: true, injectionCuts: "wolf" }), "wolf");
   assert.equal(cuts({ wolf: false, injectionCuts: "wolf" }), undefined);
+  for (const security of [{ max_level: "l1" }, { wolf: null }, { l3: false }]) {
+    assert.equal(cuts({ wolf: true, scannerConfig: JSON.stringify({ security }) }), undefined);
+  }
 });
 
 test("only the chosen classes block", () => {
