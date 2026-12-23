@@ -93,12 +93,13 @@ FASTTEXT_TRAIN_SETS = frozenset({
 # training before the rest is dealt into calibration and measurement. Sources that make most of a class or language
 # today give a smaller share, so no single corpus dominates training; every other licensed dev source gives
 # ``TRAIN_SHARE``. The real-artefact sets keep their own frozen split (``real_agent.py``) and are not dealt here.
+# ``unified_v41`` holds only rows already picked per class for training (``unified_v41.py``, OR01): all of them train.
 TRAIN_SEED = "ark-l1-threat-m10-train-v1"
 TRAIN_SPLIT_SCHEMA = "ark-l1-threat-train-split-v1"
 TRAIN_SPLIT_PATH = ROOT / "research/l1-threat/labels/train_split.json"
 TRAIN_SHARE = 0.5
 TRAIN_SHARES = {"mosscap": 0.03, "wildjailbreak": 0.3, "spml": 0.3, "dolly_15k": 0.1, "germanquad": 0.1,
-                "massive_de": 0.1, "massive_en": 0.1}
+                "massive_de": 0.1, "massive_en": 0.1, "unified_v41": 1.0}
 TRAIN_SKIPPED = frozenset({"real_agent_quotes", "real_bfcl_memory", "real_bfcl_tools", "real_copilot_customizations",
                            "real_cursorrules"})
 
@@ -516,19 +517,23 @@ def train_split(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_
 
 def extend_train_split(frozen: dict[str, Any], dealt: dict[str, Any], added: Iterable[str]) -> dict[str, Any]:
     """The frozen training split ``frozen`` with the sets ``added`` taken from ``dealt`` (``train_split`` over today's
-    sources): every source it holds keeps its recorded keys, so the models trained on it stay valid. A set already
-    frozen, one the deal gave no training row or a deal of another seed or shares is refused."""
-    if {key: dealt[key] for key in ("schema", "seed", "share", "shares")} != \
-            {key: frozen[key] for key in ("schema", "seed", "share", "shares")}:
-        raise ValueError("the deal has another seed or other shares than the frozen training split")
+    sources): every source it holds keeps its recorded keys, so the models trained on it stay valid. An added set may
+    bring its own share (``TRAIN_SHARES``), recorded with it. A set already frozen, one the deal gave no training
+    row, a deal of another seed or one that changes the share of a set not added is refused."""
     added = sorted(set(added))
+    new_shares = {source: share for source, share in dealt["shares"].items() if source not in frozen["shares"]}
+    if {key: dealt[key] for key in ("schema", "seed", "share")} != {key: frozen[key] for key in ("schema", "seed", "share")} \
+            or {source: dealt["shares"].get(source) for source in frozen["shares"]} != frozen["shares"] \
+            or not set(new_shares) <= set(added):
+        raise ValueError("the deal has another seed or other shares than the frozen training split")
     for source in added:
         if source in frozen["keys"]:
             raise ValueError(f"{source} is already in the frozen training split")
         if not dealt["keys"].get(source):
             raise ValueError(f"{source} gives the training split no row")
     keys = dict(sorted({**frozen["keys"], **{source: dealt["keys"][source] for source in added}}.items()))
-    return {**frozen, "rows": {source: len(k) for source, k in keys.items()}, "keys": keys}
+    return {**frozen, "shares": dict(sorted({**frozen["shares"], **new_shares}.items())),
+            "rows": {source: len(k) for source, k in keys.items()}, "keys": keys}
 
 
 def train_keys(path: Path = TRAIN_SPLIT_PATH) -> frozenset[str]:
