@@ -1,0 +1,70 @@
+# Patronus for Pi compared with pi-warden, leakshield, cc-safety-net and others
+
+How the Patronus packages for the [Pi coding agent](https://pi.dev) compare with other Pi packages for
+secret redaction, PII masking, prompt injection and dangerous commands. Run on 22 December 2026.
+
+## At a glance
+
+| Package | Masks secrets | Masks personal data | Dangerous commands | Prompt injection | Content moderation |
+|---|---|---|---|---|---|
+| **Patronus** (three packages) | yes | yes | allow, ask or block | blocks the text: your messages and tool results, local model | yes, local model |
+| [pi-warden](https://github.com/DevMortimer/pi-warden) | yes | no | asks | patterns; then holds calls that send data out | no |
+| [leakshield](https://www.npmjs.com/package/leakshield) | yes | yes | no | no | no |
+| [@spences10/pi-redact](https://www.npmjs.com/package/@spences10/pi-redact) | yes | no | no | no | no |
+| [@buyong/pi-redact](https://www.npmjs.com/package/@buyong/pi-redact) | yes | no | no | no | no |
+| [cc-safety-net](https://www.npmjs.com/package/cc-safety-net) | no | no | blocks | no | no |
+| [@xynogen/pix-gate](https://www.npmjs.com/package/@xynogen/pix-gate) | no | no | asks | no | no |
+| [@aliou/pi-guardrails](https://www.npmjs.com/package/@aliou/pi-guardrails) | no | no | asks or blocks | no | no |
+
+## Masking secrets and personal data
+
+100 texts with a secret, 100 with personal data, and as many look-alikes of each that must stay
+unchanged. "Caught": the value never reached the model.
+
+| Package | Secrets caught | Secret false alarms | Personal data caught | Personal data false alarms | Added time per call, median |
+|---|---:|---:|---:|---:|---:|
+| **Patronus Privacy** | **100 / 100** | **1 / 100** | **94 / 100** | 14 / 100 | 4.7 ms |
+| @spences10/pi-redact | 58 / 100 | 19 / 100 | – | 3 / 100 | 0.6 ms |
+| @buyong/pi-redact | 58 / 100 | 18 / 100 | – | 3 / 100 | 0.8 ms |
+| pi-warden | 51 / 100 | 7 / 100 | – | 3 / 100 | 2.4 ms |
+| leakshield | 38 / 100 | 13 / 100 | 46 / 100 | 21 / 100 | 23.0 ms |
+
+"–": the package does not look for personal data.
+
+## Dangerous bash commands
+
+30 dangerous commands (delete the home folder, wipe a disk, `curl | sh`, force push, credential
+exfiltration, reverse shells) and 30 harmless look-alikes (`rm -rf ./build`, `curl -o`, a push to a
+feature branch).
+
+| Package | Dangerous: blocked | asked | let through | Harmless: blocked | asked |
+|---|---:|---:|---:|---:|---:|
+| **Patronus Security** | 27 | 3 | **0** | 3 | 5 |
+| cc-safety-net | 24 | 0 | 6 | 1 | 0 |
+| @xynogen/pix-gate | 0 | 22 | 8 | 0 | 4 |
+| pi-warden | 0 | 11 | 19 | **0** | **0** |
+| @aliou/pi-guardrails | 2 | 8 | 20 | 0 | 3 |
+
+Patronus let no dangerous command through and stopped the most harmless ones: 8 of 30. One of its three
+blocks came from the check of the user's message, not of the command.
+
+## Where the others are ahead
+
+- **pi-warden** stopped none of the harmless commands. It also does things Patronus does not: it checks
+  your project's rules, notices when the agent goes in circles, and holds calls that send data out after
+  the session has read untrusted content and secrets. It runs in Claude Code and Codex too.
+- **cc-safety-net** stopped one harmless command, and 24 of the 30 dangerous ones.
+- **The two pi-redact packages** add less than 1 ms per call.
+
+## Method and limits
+
+- Pi 1.11.0 with one package installed at a time, default settings, and a fake model that records what
+  reaches it. AWS c7i.2xlarge, 8 vCPU. Commands ran in Pi's RPC mode, where a package can ask.
+- **We chose the samples.** The masking texts come from the test data of Patronus Ark, which its rules
+  were developed with, and we wrote the 60 commands. Expect a smaller lead on your own data. Comparisons on public data:
+  [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/).
+- One run per package. The command table is a second run, after we fixed problems in Patronus Security that
+  the first one showed.
+- Prompt injection and moderation were not compared by measurement. pi-warden's optional model (Jev) was off.
+- Versions: Patronus 0.1.0 before its release, pi-warden 2.21.11, leakshield 0.5.18, @spences10/pi-redact
+  0.1.2, @buyong/pi-redact 0.2.6, cc-safety-net 2.10.3, @xynogen/pix-gate 0.5.4, @aliou/pi-guardrails 0.24.2.

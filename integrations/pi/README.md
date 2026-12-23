@@ -1,7 +1,8 @@
-# Patronus for Pi
+# Patronus for Pi: PII redaction, prompt injection protection and guardrails
 
-Three [Pi](https://pi.dev) packages that check what the coding agent reads and does, on your CPU, with
-nothing sent anywhere. Install the ones you want; each works without the others.
+Three open-source security packages for the [Pi coding agent](https://pi.dev). They redact secrets and
+personal data, stop prompt injection and dangerous `bash` commands, and moderate content. Everything runs
+on your CPU: no API key, nothing sent anywhere. Install the ones you want; each works without the others.
 
 | Package | What it does | Pi hooks |
 |---|---|---|
@@ -87,6 +88,25 @@ A toxic answer is replaced in the session:
 ```text
 Patronus Moderation removed this answer (toxic_language).
 ```
+
+## Compared with pi-warden, leakshield and cc-safety-net
+
+Measured in Pi 1.11 with default settings, one package at a time:
+
+| Package | Secrets masked, of 100 | Personal data masked, of 100 | Dangerous commands stopped, of 30 | Harmless commands stopped, of 30 |
+|---|---:|---:|---:|---:|
+| **Patronus** | **100** | **94** | **30** | 8 |
+| pi-warden | 51 | – | 11 | **0** |
+| leakshield | 38 | 46 | – | – |
+| @spences10/pi-redact | 58 | – | – | – |
+| @buyong/pi-redact | 58 | – | – | – |
+| cc-safety-net | – | – | 24 | 1 |
+| @xynogen/pix-gate | – | – | 22 | 4 |
+| @aliou/pi-guardrails | – | – | 10 | 3 |
+
+"–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples, partly
+from our own test data, so expect a smaller lead on yours. False alarms, method, versions and where the
+others are ahead: [COMPARISON.md](COMPARISON.md).
 
 ## How well and how fast it works
 
