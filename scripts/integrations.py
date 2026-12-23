@@ -3,12 +3,19 @@
 
     python scripts/integrations.py status
     python scripts/integrations.py bump --core X.Y.Z [--only pi,mastra] [--pr]
+    python scripts/integrations.py publish [--only pi,mastra] [--dry-run]
 
 `status` lists each package with its own version, the Core version it requires and whether that is
 behind the newest one on PyPI or npm. `bump` raises the required Core version in the manifests, the
 Open WebUI filters and the READMEs; a package whose current version is already published also gets the
 next patch version and a changelog entry. It refuses a Core version the registries do not have.
 `--pr` commits the change to a branch of its own and opens the pull request (needs `gh`).
+
+`publish` releases what is on `main`, from a fresh clone, so the state of this checkout does not matter.
+It starts the PyPI workflows, publishes to npm (run `npm login` first; npm asks for the one-time password
+of each package) and skips versions that are already published, so a stopped run can be repeated.
+LM Studio Hub cannot be asked what it has: that plugin is pushed only with `--only lm-studio` (run
+`lms login` first). openwebui.com has no publishing API; the files to paste there are listed.
 """
 
 from __future__ import annotations
@@ -19,10 +26,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 
-from publish_core_node import MAIN_PACKAGE as NPM_CORE, on_npm
+from publish_core_node import MAIN_PACKAGE as NPM_CORE, REPO, on_npm, publish as publish_npm, wait_until_listed
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPI_CORE = "patronus-ark-core"
@@ -34,6 +42,7 @@ MANIFESTS = ("pyproject.toml", "package.json", "patronus_*.py")
 
 @dataclass(frozen=True)
 class Package:
+    folder: str
     path: Path
     name: str
     version: str
@@ -61,7 +70,10 @@ def packages(root: Path = ROOT, only: set[str] | None = None) -> list[Package]:
         if "node_modules" in path.parts or not core or not version or (only and folder not in only):
             continue
         name = NAME.search(text)
-        found.append(Package(path, name[1] if name and path.suffix != ".py" else path.stem, version[2], core[2]))
+        found.append(Package(folder, path, name[1] if name and path.suffix != ".py" else path.stem, version[2], core[2]))
+    missing = (only or set()) - {p.folder for p in found}
+    if missing:
+        raise SystemExit(f"no integration requires Ark Core in: {', '.join(sorted(missing))}")
     return found
 
 
@@ -100,9 +112,6 @@ def add_changelog(path: Path, version: str, core: str) -> None:
 def bump(core: str, root: Path = ROOT, only: set[str] | None = None, is_published=published) -> list[str]:
     """Raise the required Core version to `core`; one line per changed package."""
     selected = packages(root, only)
-    missing = (only or set()) - {p.path.relative_to(root / "integrations").parts[0] for p in selected}
-    if missing:
-        raise SystemExit(f"no integration requires Ark Core in: {', '.join(sorted(missing))}")
     behind = [p for p in selected if parts(p.core) < parts(core)]
     for name, registry in ((PYPI_CORE, "pypi"), (NPM_CORE, "npm")):
         if any((p.path.name == "package.json") == (registry == "npm") for p in behind) and not is_published(name, core, registry):
@@ -136,6 +145,49 @@ def open_pr(core: str, lines: list[str], run=subprocess.run) -> None:
         run(command, cwd=ROOT, check=True)
 
 
+def publish(root: Path, only: set[str] | None = None, dry_run: bool = False, is_published=published,
+            run=subprocess.run, wait=wait_until_listed) -> None:
+    """Publish every selected package of the checkout `root` whose version its registry does not have."""
+    selected = packages(root, only)
+    due = [p for p in selected if p.registry and not is_published(p.name, p.version, p.registry)]
+    for package in selected:
+        if package.registry and package not in due:
+            print(f"{package.name} {package.version} is already published")
+    npm = [p for p in due if p.registry == "npm"]
+    if npm and not dry_run and run(["npm", "whoami"]).returncode:
+        raise SystemExit("not logged in to npm: run npm login first")
+    for folder in sorted({p.folder for p in due if p.registry == "pypi"}):
+        # PyPI trusts the workflow named after the folder; it tests, builds and uploads.
+        command = ["gh", "workflow", "run", f"{folder}.yml", "--repo", REPO, "--ref", "main", "-f", "publish=true"]
+        print(" ".join(command), flush=True)
+        if not dry_run:
+            run(command, check=True)
+            print(f"  result: https://github.com/{REPO}/actions/workflows/{folder}.yml")
+    for folder in sorted({p.folder for p in npm}):
+        run(["npm", "install", "--no-audit", "--no-fund"], cwd=root / "integrations" / folder, check=True)
+    publish_npm([p.path.parent for p in npm], dry_run, published=lambda *_: False, run=run)
+    unlisted = [] if dry_run else [p.name for p in npm if wait([p.name], p.version)]
+    if unlisted:
+        raise SystemExit(f"FAILED: npm does not list the new version of {', '.join(unlisted)}")
+    for package in selected:
+        if package.path.suffix == ".py":
+            print(f"paste into openwebui.com by hand: {package.path.relative_to(root)} {package.version}")
+        elif package.registry is None and package.folder in (only or ()):
+            print(f"{package.name}: lms push -y", flush=True)
+            if not dry_run:
+                run(["lms", "push", "-y"], cwd=package.path.parent, check=True)
+        elif package.registry is None:
+            print(f"{package.name} is pushed only with --only {package.folder}")
+
+
+def publish_main(only: set[str] | None, dry_run: bool) -> None:
+    with tempfile.TemporaryDirectory(prefix="ark-integrations-") as directory:
+        root = Path(directory) / "repo"
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", "main",
+                        f"https://github.com/{REPO}.git", str(root)], check=True)
+        publish(root, only, dry_run)
+
+
 def status() -> None:
     newest = {"pypi": pypi(PYPI_CORE), "npm": subprocess.check_output(["npm", "view", NPM_CORE, "version"], text=True).strip()}
     print(f"Newest Ark Core: {newest['pypi']} on PyPI, {newest['npm']} on npm\n")
@@ -152,11 +204,16 @@ def main() -> None:
     commands.add_parser("status", help="what each package requires and what is behind")
     raise_core = commands.add_parser("bump", help="raise the required Ark Core version")
     raise_core.add_argument("--core", required=True, metavar="X.Y.Z", help="the published Ark Core version to require")
-    raise_core.add_argument("--only", type=lambda v: set(v.split(",")), help="folders under integrations/, comma-separated")
     raise_core.add_argument("--pr", action="store_true", help="commit to a new branch and open the pull request")
+    release = commands.add_parser("publish", help="publish what is on main and not in the registries yet")
+    release.add_argument("--dry-run", action="store_true", help="pack and show everything, upload nothing")
+    for command in (raise_core, release):
+        command.add_argument("--only", type=lambda v: set(v.split(",")), help="folders under integrations/, comma-separated")
     args = parser.parse_args()
     if args.command == "status":
         return status()
+    if args.command == "publish":
+        return publish_main(args.only, args.dry_run)
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.core):
         parser.error(f"not a version: {args.core}")
     if args.pr and subprocess.check_output(["git", "status", "--porcelain", "-uno"], cwd=ROOT):
