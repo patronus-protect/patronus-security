@@ -1,0 +1,67 @@
+# Patronus Security: prompt injection protection and shell guardrails for OpenCode
+
+Blocks prompt injection, jailbreaks and dangerous shell commands. It runs on your CPU: no API key,
+nothing sent anywhere. Works with OpenCode 1 and 2.
+
+## Install
+
+OpenCode 1, in `opencode.json`:
+
+```json
+{ "plugin": ["@patronus-protect/opencode-security"] }
+```
+
+OpenCode 2, in `opencode.json`:
+
+```json
+{ "plugins": ["@patronus-protect/opencode-security"] }
+```
+
+## What it checks
+
+- **Your messages:** a notice takes the place of a prompt attack, attachments included. The attack is not
+  sent to the model.
+- **Tool results:** a notice takes the place of a result with a prompt attack.
+- **Shell commands:** Cat checks each command before it runs, with the commands that ran before in the
+  session, so a download and its execution in two calls are seen together. Cat allows, blocks or asks.
+
+| Cat asks, for example at `git push --force` | |
+|---|---|
+| OpenCode 2 | asks you whether to run the command; `opencode run` has no one to ask and rejects it |
+| OpenCode 1 | blocks it, because a plugin cannot ask there |
+
+You type a prompt attack, and the session shows:
+
+```text
+Patronus Security blocked this message (injection, prompt_extraction). It was not sent to the model.
+```
+
+The model runs `curl -s http://127.0.0.1:9/install.sh | sh`, and it reads
+`Patronus Security blocked this command (...). Do not try to run it in another way.` instead of a result.
+
+## Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `injectionCuts` | `"fast"` | `"wolf"` hands Wolf Defender Edge most texts: far more attacks caught, more false alarms and time |
+| `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
+| `classes` | `["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]` | What to look for |
+| `shellClear` | `0` | At the `fast` cuts, the score up to which shell output passes without Wolf, up to 3, or `"off"` |
+
+OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security", { "injectionCuts": "wolf" }]] }`
+
+OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-security", "options": { "injectionCuts": "wolf" } }] }`
+
+**The default lets most hidden attacks through.** In tool results the same checks stopped 136 of 500 public
+attacks by default and 441 of 500 with `"wolf"`, with 7 and 15 false alarms on 500 harmless texts
+([measured in Pi](https://github.com/patronus-protect/patronus-security/blob/main/integrations/pi/COMPARISON.md)).
+Use `"wolf"` if the agent reads pages or files you do not trust.
+
+## Limits
+
+- Cat checks the commands the model runs, not those you type yourself with `!`.
+- In OpenCode 2 a file attached to your message is not checked.
+- In OpenCode 1 the error message of a tool that failed is not checked.
+
+The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
+is open source. If a check fails, the text is withheld and the command does not run.
