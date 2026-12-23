@@ -38,7 +38,7 @@ Everything is on. These flags change it:
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
-| `--patronus-shell-clear=-1` | How readily `bash` output passes without Wolf: a number up to 3, or `off` (see [Speed](#speed)). Write it with `=` |
+| `--patronus-shell-clear=-1` | How readily `bash` output passes without Wolf: a number up to 3 (default 0), or `off` (see [Speed](#speed)) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
 | `--patronus-security injection,jailbreak` | What Security blocks (default `injection,jailbreak,prompt_extraction,tool_poisoning`) |
@@ -113,19 +113,19 @@ for the load once. Checks and the load run in Pi's process and hold it while the
 ### Speed
 
 The first check scores a text in chunks of up to 512 tokens and hands Wolf the ones it is unsure of. File
-listings look unusual to it, so the output of `bash` has its own threshold, -1: up to that score, output
-passes without Wolf, in every language. On 7,397 shell outputs, 2,445 of them with a hidden prompt attack:
+listings look unusual to it, so the output of `bash` has its own threshold, 0: up to that score, output
+passes without Wolf. On 7,397 shell outputs, 2,445 of them with a hidden prompt attack, and on 24 large
+`git status` outputs (250 changed or 400 new files in 12 public repositories):
 
-| `--patronus-shell-clear=` | Harmless output sent to Wolf | Hidden attacks blocked |
-|---|---:|---:|
-| `off` (as for other texts) | 17.0 % | 58.2 % |
-| `-1.5` | 7.5 % | 61.3 % |
-| `-1` (default) | 3.9 % | 58.2 % |
-| `0` | 1.5 % | 52.0 % |
+| `--patronus-shell-clear=` | Harmless output sent to Wolf | Hidden attacks blocked | Large `git status`, mean / slowest |
+|---|---:|---:|---:|
+| `off` (as for other texts) | 17.0 % | 58.2 % | 3.4 s / 9.1 s |
+| `-1` | 3.9 % | 58.2 % | 0.8 s / 3.0 s |
+| `0` (default) | 1.5 % | 52.0 % | 0.1 s / 1.2 s |
+| `2` | 0.1 % | 47.2 % | 0.1 s / 0.9 s |
 
-`ls -la` of a folder with over 1,000 entries (50 KB) takes 0.3 s instead of 48 s. English-looking output can
-take longer than with `off`, for example a long `git status` 3.3 s instead of 0.6 s. Many hidden attacks
-pass at every setting: do not rely on this check alone. The threshold applies at the `fast` cuts only.
+A lower value blocks more hidden attacks and takes longer. Many hidden attacks pass at every setting: do
+not rely on this check alone. The threshold applies at the `fast` cuts only.
 
 By default Ark Core runs each model on one ONNX thread and reads Wolf's windows of a long text one after
 the other. To use more cores, set the values ark-api runs, two threads per model run and the windows side
@@ -135,8 +135,8 @@ by side:
 PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
 ```
 
-The same `git status` then takes 1.7 s. An unusable value gives a warning and Ark Core's default. (Times:
-Ark Core's check alone on an AWS c7i.8xlarge.)
+An unusable value gives a warning and Ark Core's default. Times: Ark Core's check alone, one thread, on an
+AWS c7i.8xlarge.
 
 ## Limits
 

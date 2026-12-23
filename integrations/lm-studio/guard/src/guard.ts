@@ -16,7 +16,7 @@ export interface Settings {
   injectionCuts: InjectionCuts;
   /**
    * At the `fast` cuts, the score up to which the injection model clears shell output without Wolf
-   * Edge, in every language; unset: as for any other text. Above `SHELL_CLEAR_MAX` Ark Core refuses it.
+   * Edge; unset: as for any other text. Above `SHELL_CLEAR_MAX` Ark Core refuses it.
    */
   shellClear?: number;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */

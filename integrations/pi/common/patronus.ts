@@ -10,8 +10,8 @@ type Content = string | { type: string; text?: string }[];
 
 /** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
 const LOAD_AFTER_MS = 1000;
-/** Measured on 7,397 shell outputs: a fifth of the harmless ones that `fast` sends to Wolf, as many hidden attacks blocked. */
-const SHELL_CLEAR = -1;
+/** One value for all shell output: large `git status` and `ls -la` pass in about 0.1 s (Pi README, Speed). */
+const SHELL_CLEAR = 0;
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
@@ -60,7 +60,7 @@ export class Patronus {
       pi.registerFlag("patronus-cuts", { type: "string",
         description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")} (default ${DEFAULTS.injectionCuts})` });
       pi.registerFlag("patronus-shell-clear", { type: "string",
-        description: `At the fast cuts, the score up to which shell output passes without Wolf, up to ${SHELL_CLEAR_MAX}, or off (default ${SHELL_CLEAR}); write it with =` });
+        description: `At the fast cuts, the score up to which shell output passes without Wolf, up to ${SHELL_CLEAR_MAX}, or off (default ${SHELL_CLEAR})` });
     }
     pi.on("session_start", (_event, ctx) => {
       this.guard = undefined;

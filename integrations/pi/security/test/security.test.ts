@@ -123,8 +123,8 @@ for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "
 
 
 // Shell output has a clear threshold of its own, at the fast cuts only; other tool results keep the model's.
-for (const [i, [flags, clear, warned]] of ([[{}, -1, false], [{ "patronus-shell-clear": "0.5" }, 0.5, false],
-  [{ "patronus-shell-clear": "off" }, undefined, false], [{ "patronus-shell-clear": "4" }, -1, true], [{ "patronus-shell-clear": true }, -1, true],
+for (const [i, [flags, clear, warned]] of ([[{}, 0, false], [{ "patronus-shell-clear": "-1.5" }, -1.5, false],
+  [{ "patronus-shell-clear": "off" }, undefined, false], [{ "patronus-shell-clear": "4" }, 0, true], [{ "patronus-shell-clear": true }, 0, true],
   [{ "patronus-cuts": "wolf" }, undefined, false], [{ "patronus-no-wolf": true }, undefined, false]] as const).entries()) {
   test(`shell output with ${JSON.stringify(flags)}: clear threshold ${clear ?? "as for other texts"}`, async () => {
     const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": `injection,shell${i}` });
