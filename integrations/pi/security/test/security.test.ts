@@ -162,3 +162,21 @@ for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {
     }
   });
 }
+
+for (const [i, [value, threshold, warned]] of ([['{"security": {"wolf": {"threshold": 0.7}}}', 0.7, 0], ["{wolf}", undefined, 1]] as const).entries()) {
+  test(`PATRONUS_SCANNER_CONFIG=${value} and PATRONUS_MODEL_DIR reach the scanner`, async () => {
+    Object.assign(process.env, { PATRONUS_SCANNER_CONFIG: value, PATRONUS_MODEL_DIR: "/models" });
+    try {
+      const { pi, emit, notes } = fakePi({ "patronus-security": `injection,config${i}` });
+      security(pi);
+      await emit("tool_result", result("README"));
+      const built = configs.findLast((c) => c.cascade?.modules?.injection);
+      assert.equal(built.wolf.threshold, threshold);
+      assert.equal(built.cache_root, "/models");
+      assert.equal(notes.filter((n) => n.includes("PATRONUS_SCANNER_CONFIG")).length, warned, notes.join("\n"));
+    } finally {
+      delete process.env.PATRONUS_SCANNER_CONFIG;
+      delete process.env.PATRONUS_MODEL_DIR;
+    }
+  });
+}

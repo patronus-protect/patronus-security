@@ -52,7 +52,7 @@ export interface Settings {
 export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
-export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard", "calibrated"] as const;
+export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard"] as const;
 /** Just below the lowest detect cut of the injection model (German, 3.42). */
 export const SHELL_CLEAR_MAX = 3;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];

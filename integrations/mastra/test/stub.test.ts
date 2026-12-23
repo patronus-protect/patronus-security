@@ -105,3 +105,12 @@ test('ONNX threads and parallel windows are Ark Core defaults unless set', () =>
   assert.equal('onnx_runtime' in config(new PatronusSecurityProcessor()), false);
   assert.throws(() => new PatronusSecurityProcessor({ threads: 0 }), /onnxThreads must be a positive whole number/);
 });
+
+test('modelDir and scannerConfig reach the scanner', () => {
+  const config = (p: object, check: string) => (p as any).guard.config(check);
+  const security = new PatronusSecurityProcessor({ modelDir: '/models', scannerConfig: { wolf: { threshold: 0.7 } } });
+  assert.deepEqual(config(security, 'security').wolf, { model: 'edge', threshold: 0.7 });
+  assert.equal(config(security, 'security').cache_root, '/models');
+  assert.equal(config(new PatronusPrivacyProcessor({ scannerConfig: { pii_mode: 'high_recall' } }), 'privacy').pii_mode, 'high_recall');
+  assert.equal(config(new PatronusModerationProcessor({ scannerConfig: { max_level: 'l1' } }), 'moderation').max_level, 'l1');
+});

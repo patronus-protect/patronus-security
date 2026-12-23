@@ -139,7 +139,7 @@ With Wolf Defender on, **Wolf Defender: first check** sets how many texts go on 
 | `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
 
 `fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
-and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+is also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
 and "Ark L1 (wolf) -> Wolf Edge").
 
 A check whose classes are all off is off, as if you switched it off in the chat.
