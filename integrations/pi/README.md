@@ -174,19 +174,21 @@ AWS c7i.8xlarge.
 
 ### Memory
 
-Only what is switched on is loaded. Memory of the checks on top of Node's own 82 MB, measured with the
-packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself:
+Only what is switched on is loaded. The next release of Ark Core, not on npm yet, needs less memory. Memory of
+the checks on top of Node's own 82 MB, after loading and after 32 texts, one of them 16,000 characters long:
 
-| Packages and flags | Loaded | After 32 texts, one of 16,000 characters |
-|---|---:|---:|
-| Privacy | 95 MB | 143 MB |
-| Security | 302 MB | 353 MB |
-| Security with `--patronus-no-wolf` | 203 MB | 248 MB |
-| Moderation | 266 MB | 334 MB |
-| Moderation with `--patronus-no-tiger` | 173 MB | 244 MB |
-| All three | 544 MB | 698 MB |
-| All three with `--patronus-no-wolf --patronus-no-tiger` | 404 MB | 552 MB |
-| All three with `--patronus-cuts wolf` | 544 MB | 1,044 MB |
+| Packages and flags | Ark Core 0.2.1: loaded | after 32 texts | Next release: loaded | after 32 texts |
+|---|---:|---:|---:|---:|
+| Privacy | 100 MB | 145 MB | 101 MB | 145 MB |
+| Security | 281 MB | 343 MB | 197 MB | 248 MB |
+| Security with `--patronus-no-wolf` | 179 MB | 220 MB | 83 MB | 126 MB |
+| Moderation | 237 MB | 291 MB | 112 MB | 136 MB |
+| Moderation with `--patronus-no-tiger` | 145 MB | 199 MB | 21 MB | 41 MB |
+| All three | 491 MB | 671 MB | 296 MB | 417 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 338 MB | 496 MB | 150 MB | 243 MB |
+| All three with `--patronus-cuts wolf` | 485 MB | 1,016 MB | 291 MB | 762 MB |
+
+Measured with the packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself.
 
 Wolf keeps the working memory of the longest text it has read until Pi ends, so a long text that reaches
 it adds about 350 MB once; `PATRONUS_PARALLEL_WINDOWS=1` adds about 600 MB. At the default cuts few texts
