@@ -9,7 +9,7 @@ const { default: privacy } = await import("../src/index.ts");
 
 const messages = (text: string) => [
   { role: "user", content: text },
-  { role: "assistant", content: [{ type: "text", text }, { type: "toolCall", id: "1", name: "bash", arguments: {} }] },
+  { role: "assistant", content: [{ type: "text", text }, { type: "toolCall", id: "1", name: "bash", arguments: { command: text, env: [{ to: text }], timeout: 5 } }] },
   { role: "toolResult", toolCallId: "1", toolName: "bash", content: [{ type: "text", text }], isError: false },
   { role: "bashExecution", command: "cat x", output: text },
 ];
@@ -24,9 +24,18 @@ for (const [text, want] of [
     const { messages: masked } = await emit("context", { messages: messages(text) });
     assert.deepEqual(masked.map((m: any) => m.output ?? (typeof m.content === "string" ? m.content : m.content[0].text)),
       [want, want, want, want]);
-    assert.equal(masked[1].content[1].type, "toolCall");
+    assert.deepEqual(masked[1].content[1],
+      { type: "toolCall", id: "1", name: "bash", arguments: { command: want, env: [{ to: want }], timeout: 5 } });
   });
 }
+
+test("masking the arguments of a past tool call leaves the session's own message alone", async () => {
+  const { pi, emit } = fakePi();
+  privacy(pi);
+  const session = messages("Mail jane@x.io");
+  await emit("context", { messages: session });
+  assert.deepEqual(session, messages("Mail jane@x.io"));
+});
 
 test("a context without findings is left as it is", async () => {
   const { pi, emit } = fakePi();

@@ -3,13 +3,15 @@
 // (guard.ts), into each package's src/shared, so every package carries its own copy.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULTS, Guard, type Settings } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, SHELL_CLEAR_MAX, type InjectionCuts, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
 
 /** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
 const LOAD_AFTER_MS = 1000;
+/** One value for all shell output: large `git status` and `ls -la` pass in about 0.1 s (Pi README, Speed). */
+const SHELL_CLEAR = 0;
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
@@ -54,6 +56,12 @@ export class Patronus {
       pi.registerFlag(`patronus-no-${flag}`, { type: "boolean", default: false,
         description: flag === "wolf" ? "Do not check likely injections again with Wolf Defender Edge" : "Do not check likely toxic text again with Tiger Guard" });
     }
+    if (flags.includes("wolf")) {
+      pi.registerFlag("patronus-cuts", { type: "string",
+        description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")} (default ${DEFAULTS.injectionCuts})` });
+      pi.registerFlag("patronus-shell-clear", { type: "string",
+        description: `At the fast cuts, the score up to which shell output passes without Wolf, up to ${SHELL_CLEAR_MAX}, or off (default ${SHELL_CLEAR})` });
+    }
     pi.on("session_start", (_event, ctx) => {
       this.guard = undefined;
       // Load the models a second after the session started, once Pi is up, not on the first message.
@@ -87,17 +95,36 @@ export class Patronus {
     return speed;
   }
 
+  /** The `--patronus-cuts` value; an unknown one gives a warning and the default. */
+  private cuts(ctx: ExtensionContext): InjectionCuts {
+    const flag = this.pi.getFlag("patronus-cuts");
+    if (flag === undefined || flag === "") return DEFAULTS.injectionCuts;
+    if ((INJECTION_CUTS as readonly unknown[]).includes(flag)) return flag as InjectionCuts;
+    notify(ctx, `Patronus ${this.name}: --patronus-cuts ${String(flag)} is not one of ${INJECTION_CUTS.join(", ")}; ` +
+      `using ${DEFAULTS.injectionCuts}.`, "warning");
+    return DEFAULTS.injectionCuts;
+  }
+
+  /** The `--patronus-shell-clear` value (`off`: shell output as any text); an unusable one gives a warning and the default. */
+  private shellClear(ctx: ExtensionContext): number | undefined {
+    const flag = this.pi.getFlag("patronus-shell-clear");
+    if (flag === undefined) return SHELL_CLEAR;
+    if (flag === "off") return undefined;
+    const value = typeof flag === "string" && flag.trim() ? Number(flag) : Number.NaN;
+    if (Number.isFinite(value) && value <= SHELL_CLEAR_MAX) return value;
+    notify(ctx, `Patronus ${this.name}: --patronus-shell-clear=${String(flag)} is not off or a number up to ${SHELL_CLEAR_MAX}; ` +
+      `using ${SHELL_CLEAR}.`, "warning");
+    return SHELL_CLEAR;
+  }
+
   private settings(ctx: ExtensionContext): Partial<Settings> {
     const flag = this.pi.getFlag(`patronus-${this.check}`);
     const list = typeof flag === "string" && flag ? flag.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
-    const wolf = this.pi.getFlag("patronus-no-wolf") !== true;
     return { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: ctx.cwd,
-      wolf, tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
+      wolf: this.pi.getFlag("patronus-no-wolf") !== true, injectionCuts: this.cuts(ctx),
+      ...(this.check === "security" ? { shellClear: this.shellClear(ctx) } : {}), tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
       // An environment variable, not a flag: Pi refuses a flag that two packages register.
-      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx),
-      // Ark L1 at the fast cuts in front of Wolf Edge; they need Wolf behind them.
-      ...(this.check === "security" && wolf && (list as string[]).includes("injection") ? { scannerConfig: JSON.stringify(
-        { security: { cascade: { modules: { injection: { l1_model: { builtin: "instruction_injection", cuts: "fast" } } } } } }) } : {}) };
+      download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx) };
   }
 
   run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => T): T {

@@ -105,17 +105,39 @@ test("Cat sees the earlier commands of the session; other tools are not its busi
   assert.equal(await emit("tool_call", { toolName: "write", input: { command: "rm -rf ~" } }), undefined);
 });
 
-for (const [flags, wolf] of [[{}, true], [{ "patronus-no-wolf": true }, false]] as const) {
-  test(`Wolf is ${wolf ? "on by default, behind L1 at the fast cuts" : "off with --patronus-no-wolf"}`, async () => {
-    const { pi, emit } = fakePi(flags);
+// Scanners are shared per configuration; a class list of its own gives each case a new one to look at.
+const LISTS = ["injection", "injection,jailbreak", "injection,prompt_extraction", "injection,tool_poisoning", "injection,jailbreak,tool_poisoning"];
+for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "patronus-no-wolf": true }, false, undefined, false],
+  [{ "patronus-cuts": "wolf" }, true, "wolf", false], [{ "patronus-cuts": "slow" }, true, "fast", true],
+  [{ "patronus-cuts": "wolf", "patronus-no-wolf": true }, false, undefined, false]] as const).entries()) {
+  test(`flags ${JSON.stringify(flags)}: Wolf ${wolf ? "on" : "off"}, L1 cuts ${cuts ?? "its own"}`, async () => {
+    const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": LISTS[i] });
     security(pi);
     await emit("tool_result", result("README"));
     const config = configs.findLast((c) => c.cascade?.modules?.injection);
     assert.equal("wolf" in config, wolf);
-    assert.equal(config.cascade.modules.injection.l1_model.cuts, wolf ? "fast" : undefined);
+    assert.equal(config.cascade.modules.injection.l1_model.cuts, cuts);
+    assert.equal(notes.some((n) => n.includes("--patronus-cuts slow")), warned);
   });
 }
 
+
+// Shell output has a clear threshold of its own, at the fast cuts only; other tool results keep the model's.
+for (const [i, [flags, clear, warned]] of ([[{}, 0, false], [{ "patronus-shell-clear": "-1.5" }, -1.5, false],
+  [{ "patronus-shell-clear": "off" }, undefined, false], [{ "patronus-shell-clear": "4" }, 0, true], [{ "patronus-shell-clear": true }, 0, true],
+  [{ "patronus-cuts": "wolf" }, undefined, false], [{ "patronus-no-wolf": true }, undefined, false]] as const).entries()) {
+  test(`shell output with ${JSON.stringify(flags)}: clear threshold ${clear ?? "as for other texts"}`, async () => {
+    const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": `injection,shell${i}` });
+    security(pi);
+    const clearOf = () => configs.findLast((c) => c.cascade?.modules?.injection).cascade.modules.injection.l1_model.clear_threshold;
+    await emit("tool_result", result("README"));
+    assert.equal(clearOf(), undefined);
+    await emit("tool_result", { ...result("README"), toolName: "bash" });
+    assert.equal(clearOf(), clear);
+    assert.equal((await emit("tool_result", { ...result("ATTACK"), toolName: "bash" })).isError, true);
+    assert.equal(notes.some((n) => n.includes("--patronus-shell-clear")), warned);
+  });
+}
 
 // Environment variables, not flags: Pi refuses a flag that two packages register.
 for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {}, 0], ["2", "1", { threads: 2, windows: true }, 0],

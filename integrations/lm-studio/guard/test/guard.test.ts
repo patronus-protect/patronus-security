@@ -100,6 +100,15 @@ test("ONNX threads and parallel windows are Ark Core's defaults unless set", () 
   }
 });
 
+test("the injection model runs at injectionCuts in front of Wolf, at its own cuts without Wolf", () => {
+  type Modules = { modules: { injection: { l1_model: { cuts?: string } } } };
+  const cuts = (settings: object) => (new Guard({ ...FAST, securityClasses: ["injection"], ...settings })
+    .config("security").cascade as Modules).modules.injection.l1_model.cuts;
+  assert.equal(cuts({ wolf: true }), "fast");
+  assert.equal(cuts({ wolf: true, injectionCuts: "wolf" }), "wolf");
+  assert.equal(cuts({ wolf: false, injectionCuts: "wolf" }), undefined);
+});
+
 test("only the chosen classes block", () => {
   assert.equal(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC).blocked, false);
   assert.deepEqual(new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK).found, ["prompt_extraction"]);
@@ -140,7 +149,7 @@ test("scannerConfig is laid over each check's configuration", () => {
   assert.deepEqual(security.wolf, { model: "edge", threshold: 0.7 });
   assert.equal("download_categories" in security, false);
   assert.deepEqual((security.cascade as { modules: Record<string, unknown> }).modules.injection,
-    { l1_model: { builtin: "instruction_injection", detect_threshold: 0.9 } });
+    { l1_model: { builtin: "instruction_injection", cuts: "fast", detect_threshold: 0.9 } });
   assert.deepEqual(guard.config("privacy"), { categories: ["pii", "dlp"], pii_mode: "balanced" });
   assert.deepEqual(guard.config("moderation"), new Guard({ ...FAST, wolf: true }).config("moderation"));
 });

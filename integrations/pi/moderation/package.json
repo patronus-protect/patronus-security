@@ -1,0 +1,19 @@
+{
+  "name": "@patronus-protect/pi-moderation",
+  "version": "0.1.0",
+  "description": "Content moderation for Pi: blocks toxic, hateful or harmful messages and answers. Local and offline, no API key.",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi-extension", "moderation", "content-moderation", "toxicity", "toxic", "harmful-content", "safety", "guardrails", "offline", "patronus"],
+  "repository": { "type": "git", "url": "https://github.com/patronus-protect/patronus-security", "directory": "integrations/pi/moderation" },
+  "type": "module",
+  "files": ["src", "README.md"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "bundle": "node ../common/bundle.mjs",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
+}

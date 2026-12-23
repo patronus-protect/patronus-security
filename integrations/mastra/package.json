@@ -1,0 +1,51 @@
+{
+  "name": "@patronus-protect/mastra",
+  "version": "0.1.0",
+  "description": "Mastra processors that mask personal data and stop prompt attacks, toxic text and dangerous shell commands locally with Patronus Ark Core",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/patronus-protect/patronus-security.git",
+    "directory": "integrations/mastra"
+  },
+  "keywords": [
+    "mastra",
+    "guardrails",
+    "pii",
+    "prompt-injection"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "bundle": "node -e \"const fs = require('node:fs'); fs.mkdirSync('src/shared', { recursive: true }); fs.cpSync('../lm-studio/guard/src/guard.ts', 'src/shared/guard.ts')\"",
+    "build": "tsc -p tsconfig.build.json",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle && npm run build",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts",
+    "typecheck": "npm run bundle && tsc --noEmit"
+  },
+  "dependencies": {
+    "@patronus-protect/ark-core": "^0.2.0"
+  },
+  "peerDependencies": {
+    "@mastra/core": "^1.87.0"
+  },
+  "devDependencies": {
+    "@mastra/core": "^1.91.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
