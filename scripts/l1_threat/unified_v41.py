@@ -6,15 +6,16 @@ The dataset lies on the host (``--root``, HF revision ``REVISION``); nothing her
 committed. ``census`` reads every config, maps its labels onto the eleven classes (``CONFIGS``, ``THREAT_LABELS``),
 names each source family's licence state (``licence``), removes every row whose exact text key (``mix.text_sha``)
 or near-duplicate key (``near_key``) is already in the frozen training split, in an evaluation row of the dev split
-(mix calibration and measurement parts, report sets) or in a holdout hash list (``--holdout-keys``: SHA-256 keys
-only, no holdout text), and picks per class the rows that bring its training set to ``TARGET`` (``pick``); a class
+(mix calibration and measurement parts, report sets) or in a holdout hash list (``--holdout-keys``: the exact and
+near keys only, no holdout text; ``holdout-keys`` writes it on a host with holdout access), and picks per class the rows that bring its training set to ``TARGET`` (``pick``); a class
 whose recorded training set is already above ``CAP`` gains nothing and leaves rows out of its next training
 (``class_trim``: repeated text keys first, the shipped model is not retrained). It freezes
 the picked rows as the dev directory of set ``unified_v41`` (``--out``, outside the repository; ``freeze``) and
 writes the census markdown.
 
+    python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS
     python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 --dev DEV \\
-        --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]
+        --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]
     python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 
 Only the train split of a config feeds training; val and test stay evaluation rows of the source.
@@ -206,9 +207,11 @@ def rows(root: Path) -> Iterator[dict[str, Any]]:
 def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()) -> dict[str, dict[str, str]]:
     """Exact (``text_sha``) and near (``near_key``) keys -> where the text already is: ``train_split`` (a dev row on
     the frozen training split), ``evaluation`` (any other dev row: mix calibration and measurement, report sets),
-    ``holdout`` (``holdout``: SHA-256 text keys from the holdout manifest)."""
+    ``holdout`` (``holdout``: exact and near keys from the holdout hash list; both are SHA-256 hex, so each key is
+    checked as either)."""
+    holdout = list(holdout)
     exact: dict[str, str] = {key: "holdout" for key in holdout}
-    near: dict[str, str] = {}
+    near: dict[str, str] = {key: "holdout" for key in holdout}
     for path in sorted(dev.glob("*/*.jsonl")):
         if path.stem == SET_ID:  # a dev split that already holds this set
             continue
@@ -224,6 +227,19 @@ def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()
     for key in train_keys:
         exact.setdefault(key, "train_split")
     return {"exact": exact, "near": near}
+
+
+def holdout_keys(holdout: Path) -> list[str]:
+    """The hash list of a holdout split root laid out like the dev split (``*/*.jsonl``): the exact (``text_sha``) and
+    near (``near_key``) key of every row, sorted and unique; no text leaves the host."""
+    keys: set[str] = set()
+    for path in sorted(holdout.glob("*/*.jsonl")):
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if line.strip():
+                    row = json.loads(line)
+                    keys.update((MIX.text_sha(row), near_key(str(row.get("text") or ""))))
+    return sorted(keys)
 
 
 def other_train_keys(split: Path = MIX.TRAIN_SPLIT_PATH) -> frozenset[str]:
@@ -496,13 +512,15 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
              for (lang, kind, side), value in sorted(after.items())]
     lines += _table(["class", "lang", "kind", "side", "rows"], kinds)
     lines += ["", "## Reproduce on the host", "", "```",
+              "python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS  # holdout host only",
               f"python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 \\",
-              f"    --dev DEV --out DEV/{SET_ID} --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]",
+              f"    --dev DEV --out DEV/{SET_ID} --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]",
               f"python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add {SET_ID}", "```", "",
               "The first command freezes the picked rows as the dev directory the frozen training split points at; "
               "the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it "
-              "in DEV. With `--holdout-keys` (SHA-256 text keys of the holdout, no text) the holdout copies are "
-              "removed by hash as well."]
+              "in DEV. `holdout-keys` writes the holdout hash list (the exact and near-duplicate SHA-256 key of every "
+              "holdout row, no text) on a host with holdout access; with `--holdout-keys KEYS` the census removes "
+              "exact and near copies of holdout rows and counts them as `exact:holdout` / `near:holdout`."]
     lines += ["", f"Set `{SET_ID}`: {len(report['rows'])} distinct rows (a benign row can be a hard negative of more "
               "than one class). It enters the frozen training split with `scoreboard.py train-split --add "
               f"{SET_ID}` (share 1: every picked row trains, no reshuffle of the other sets).", ""]
@@ -517,8 +535,16 @@ def main(argv: list[str] | None = None) -> int:
     cen.add_argument("--dev", type=Path, required=True, help="dev split root")
     cen.add_argument("--out", type=Path, required=True, help=f"directory for the frozen dev set {SET_ID}")
     cen.add_argument("--md", type=Path, required=True, help="the census markdown")
-    cen.add_argument("--holdout-keys", type=Path, help="SHA-256 text keys of the holdout, one per line")
+    cen.add_argument("--holdout-keys", type=Path, help="holdout hash list (holdout-keys), one key per line")
+    hks = commands.add_parser("holdout-keys", help="write the holdout hash list (exact and near keys, no text)")
+    hks.add_argument("--holdout", type=Path, required=True, help="holdout split root")
+    hks.add_argument("--out", type=Path, required=True, help="the hash list, one key per line")
     args = parser.parse_args(argv)
+    if args.command == "holdout-keys":
+        keys = holdout_keys(args.holdout)
+        args.out.write_text("".join(key + "\n" for key in keys), encoding="utf-8")
+        print(f"{len(keys)} keys -> {args.out}")
+        return 0
     holdout = args.holdout_keys.read_text(encoding="utf-8").split() if args.holdout_keys else []
     report = census(args.root.expanduser(), args.dev, holdout)
     freeze(report["rows"], args.out)

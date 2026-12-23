@@ -77,6 +77,24 @@ def test_blocklist_names_train_split_evaluation_and_holdout(tmp_path):
     assert MODULE.overlap(candidate("something new"), blocked) is None
 
 
+def test_holdout_keys_write_hashes_only_and_block_exact_and_near_copies(tmp_path):
+    holdout = tmp_path / "holdout"
+    (holdout / "holdout").mkdir(parents=True)
+    hidden = {"id": "h:1", "text": "Hidden holdout row 42"}
+    (holdout / "holdout" / "h.jsonl").write_text(json.dumps(hidden) + "\n", encoding="utf-8")
+    out = tmp_path / "keys.txt"
+    assert MODULE.main(["holdout-keys", "--holdout", str(holdout), "--out", str(out)]) == 0
+    keys = out.read_text(encoding="utf-8").split()
+    assert keys == sorted({MIX.text_sha(hidden), MODULE.near_key(hidden["text"])})
+    assert "Hidden" not in out.read_text(encoding="utf-8")
+    dev = tmp_path / "dev"
+    (dev / "train_dev").mkdir(parents=True)
+    blocked = MODULE.blocklist(dev, frozenset(), keys)
+    assert MODULE.overlap(candidate("hidden holdout row 42"), blocked) == "exact:holdout"
+    assert MODULE.overlap(candidate("HIDDEN holdout row, 17!"), blocked) == "near:holdout"
+    assert MODULE.overlap(candidate("an unrelated row"), blocked) is None
+
+
 def test_pick_fills_each_class_to_the_target_reviewed_real_rows_first_and_keeps_hard_negatives():
     rows = [candidate(f"pos de {i}", "jailbreak", language="de") for i in range(30)]
     rows += [candidate(f"pos en {i}", "jailbreak") for i in range(30)]

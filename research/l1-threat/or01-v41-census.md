@@ -1063,11 +1063,12 @@ Findings: toxic_language already trains on more than 40,000 rows; the pick adds 
 ## Reproduce on the host
 
 ```
+python3 scripts/l1_threat/unified_v41.py holdout-keys --holdout HOLDOUT --out KEYS  # holdout host only
 python3 scripts/l1_threat/unified_v41.py census --root ~/ark-threat/data/sources/unified-v4.1 \
-    --dev DEV --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys FILE]
+    --dev DEV --out DEV/unified_v41 --md research/l1-threat/or01-v41-census.md [--holdout-keys KEYS]
 python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 ```
 
-The first command freezes the picked rows as the dev directory the frozen training split points at; the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it in DEV. With `--holdout-keys` (SHA-256 text keys of the holdout, no text) the holdout copies are removed by hash as well.
+The first command freezes the picked rows as the dev directory the frozen training split points at; the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it in DEV. `holdout-keys` writes the holdout hash list (the exact and near-duplicate SHA-256 key of every holdout row, no text) on a host with holdout access; with `--holdout-keys KEYS` the census removes exact and near copies of holdout rows and counts them as `exact:holdout` / `near:holdout`.
 
 Set `unified_v41`: 18620 distinct rows (a benign row can be a hard negative of more than one class). It enters the frozen training split with `scoreboard.py train-split --add unified_v41` (share 1: every picked row trains, no reshuffle of the other sets).
