@@ -9,7 +9,7 @@
   "files": ["src", "README.md"],
   "pi": { "extensions": ["./src/index.ts"] },
   "scripts": {
-    "bundle": "node ../common/bundle.mjs",
+    "bundle": "node ../../common/bundle.mjs ../common/patronus.ts",
     "pretest": "npm run bundle",
     "prepack": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts"

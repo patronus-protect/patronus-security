@@ -2,17 +2,11 @@
 // Patronus Privacy for Pi: masks personal data and secrets in every message before the model reads it.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { maskCache, maskStrings } from "./shared/agent.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 type Part = { type: string; text?: string; thinking?: string; arguments?: unknown };
 type Message = { role: string; content?: string | Part[]; summary?: string; command?: string; output?: string };
-
-/** `value` with `mask` applied to every string in it. */
-const maskStrings = (value: unknown, mask: (text: string) => string): unknown =>
-  typeof value === "string" ? mask(value)
-    : Array.isArray(value) ? value.map((v) => maskStrings(v, mask))
-    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]))
-    : value;
 
 /** `message` with `mask` applied to each of its texts; the same object if nothing changed. */
 function maskMessage(message: Message, maskText: (text: string) => string): Message {
@@ -35,20 +29,11 @@ function maskMessage(message: Message, maskText: (text: string) => string): Mess
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "privacy");
-  // Masked texts by original, so the history is not scanned again before each call.
-  const cache = new Map<string, string>();
+  const recall = maskCache();
 
   pi.on("context", (event, ctx) => {
     const masked = patronus.run(ctx, (guard) => {
-      const mask = (text: string) => {
-        let result = cache.get(text);
-        if (result === undefined) {
-          result = guard.input(text).text;
-          if (cache.size >= 10_000) cache.clear();
-          cache.set(text, result);
-        }
-        return result;
-      };
+      const mask = (text: string) => recall(text, (original) => guard.input(original).text);
       return (event.messages as Message[]).map((m) => maskMessage(m, mask));
     }, (note) => (event.messages as Message[]).map((m) => maskMessage(m, () => note)));
     return masked.some((m, i) => m !== event.messages[i]) ? { messages: masked as typeof event.messages } : undefined;

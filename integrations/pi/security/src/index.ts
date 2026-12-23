@@ -3,8 +3,9 @@
 // bash commands before they run (or asks the user first, where Cat asks).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { NOTE, textOf } from "./shared/agent.ts";
 import type { Guard } from "./shared/guard.ts";
-import { NOTE, Patronus, textOf } from "./shared/patronus.ts";
+import { Patronus } from "./shared/patronus.ts";
 
 // Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together.
 const PRIOR = 64;

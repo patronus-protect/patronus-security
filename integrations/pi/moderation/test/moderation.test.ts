@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, fakePi } from "../../common/testing.ts";
+import { ARK_CORE, configs } from "../../../common/testing.ts";
+import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 const { default: moderation } = await import("../src/index.ts");
