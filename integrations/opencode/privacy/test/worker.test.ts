@@ -26,3 +26,8 @@ test("when the thread ends, waiting calls fail and the next call starts a new on
   await assert.rejects(guard.input("Hello"), /the check thread ended/);
   assert.equal((await guard.input("Hello")).text, "Hello");
 });
+
+test("findings come back as pieces of the text, counted in bytes", async () => {
+  assert.deepEqual(await new WorkerGuard(PRIVACY).pieces("Grüße an jane.doe@example.com – bye"),
+    ["Grüße an ", { label: "EMAIL", value: "jane.doe@example.com" }, " – bye"]);
+});

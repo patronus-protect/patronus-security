@@ -2,8 +2,8 @@
 
 Masks PII and secrets before the model reads them: emails, phone numbers, card numbers, IBANs, API
 keys, passwords and private keys, in your messages, tool results and answers. It runs on your CPU: no
-API key, nothing sent anywhere. Findings become `[EMAIL]`, `[CREDENTIAL]` and so on. Your session keeps
-the originals. Works with OpenCode 1 and 2.
+API key, nothing sent anywhere. Findings become placeholders such as
+`[EMAIL_kfqt]`. Your session keeps the originals. Works with OpenCode 1 and 2.
 
 ## Install
 
@@ -23,8 +23,13 @@ OpenCode 2, in `opencode.json`:
 
 ```text
 customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.
-the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
+the model reads: Invoice 2041 goes to [EMAIL_kfqt]. The staging database password is [CREDENTIAL_zwbn].
 ```
+
+A value keeps its placeholder, so the model can tell two addresses apart. When the model edits, writes or
+reads a file, that tool gets the value back, so the file holds no placeholder. Shell commands and web requests
+get no values back. The values stay in memory; after a restart, an edit with an old placeholder is stopped
+and the model is told to read the file again.
 
 Compaction is masked too, and in OpenCode 2 the request for a session title. OpenCode 1 sends that request
 before a plugin can mask it, so the package turns it off there: your first message, masked, is the title.
@@ -45,9 +50,6 @@ In OpenCode 2:
 
 ## Limits
 
-- The model cannot edit a line that holds a masked value: it only knows `[EMAIL]`, and the file holds the
-  address. The edit fails, and the file stays as it is.
-- When the model writes a masked value into a new file, the file holds `[EMAIL]`.
 - Masking covers messages and tool results, not OpenCode's system prompt with your `AGENTS.md`.
 - Images and other attached files are not read.
 

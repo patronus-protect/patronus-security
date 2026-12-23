@@ -78,8 +78,13 @@ A file with personal data reaches the model masked; your session keeps the origi
 
 ```text
 customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.
-the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
+the model reads: Invoice 2041 goes to [EMAIL_kfqt]. The staging database password is [CREDENTIAL_zwbn].
 ```
+
+A value keeps its placeholder, so the model can tell two addresses apart. When the model edits, writes or
+reads a file, that tool gets the value back, so the file holds no placeholder. Shell commands and web requests
+get no values back. The values stay in memory; after a restart, an edit with an old placeholder is stopped
+and the model is told to read the file again.
 
 Cat allows, blocks or asks. When it asks (for example `git push --force origin main`), Pi asks you whether
 to run the command; in print mode (`pi -p`) there is no one to ask, so the command is blocked. When the

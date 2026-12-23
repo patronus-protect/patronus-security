@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Patronus Privacy for OpenCode: masks personal data and secrets in every message before the model reads it.
-import { maskCache, maskStrings } from "./shared/agent.ts";
+import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
 import { plugin, type Patronus } from "./shared/opencode.ts";
 
 type Mask = (text: string) => string;
@@ -27,12 +27,15 @@ function maskPart(part: Part, mask: Mask): Part {
   return out;
 }
 
-/** Masks the parts of each message; the history is not scanned again. If the check fails, every text becomes the note. */
+/** `mask` masks the parts of each message (if the check fails, every text becomes the note); `restore` undoes it for a file tool. */
 function masker({ run }: Patronus) {
-  const recall = maskCache();
-  return (messages: readonly (readonly Part[])[]): Promise<Part[][]> => {
-    const all = (mask: Mask) => messages.map((parts) => parts.map((part) => maskPart(part, mask)));
-    return run((guard) => recall(all, async (text) => (await guard.input(text)).text), (note) => all(() => note));
+  const masker = new Masker();
+  return {
+    mask: (messages: readonly (readonly Part[])[]): Promise<Part[][]> => {
+      const all = (mask: Mask) => messages.map((parts) => parts.map((part) => maskPart(part, mask)));
+      return run((guard) => masker.mask(all, guard.pieces), (note) => all(() => note));
+    },
+    restore: <T>(tool: string, input: T): T => (FILE_TOOLS.includes(tool) ? masker.restore(input) : input),
   };
 }
 
@@ -40,7 +43,7 @@ function masker({ run }: Patronus) {
 const UNTITLED = /^New session - /;
 
 export default plugin("privacy", (patronus, { client }) => {
-  const mask = masker(patronus);
+  const { mask, restore } = masker(patronus);
   return {
     // OpenCode 1 asks the model for a title with the first message before a plugin can mask it. So that
     // request is off, and the masked message gives the title.
@@ -58,9 +61,12 @@ export default plugin("privacy", (patronus, { client }) => {
     "experimental.chat.messages.transform": async (_input, { messages }) => {
       (await mask(messages.map((m) => m.parts))).forEach((parts, i) => (messages[i].parts = parts as typeof messages[number]["parts"]));
     },
+    "tool.execute.before": async ({ tool }, output) => {
+      Object.assign(output.args, restore(tool, output.args));
+    },
   };
-}, async (patronus, { session }) => {
-  const mask = masker(patronus);
+}, async (patronus, { session, tool }) => {
+  const { mask, restore } = masker(patronus);
   // Each kind of model request has a hook of its own; one left out would send the originals.
   for (const kind of ["context", "compaction", "generate", "title"] as const) {
     await session.hook(kind, async (event) => {
@@ -68,4 +74,7 @@ export default plugin("privacy", (patronus, { client }) => {
       event.messages = event.messages.map((m, i) => ({ ...m, content: masked[i] }) as unknown as typeof m);
     });
   }
+  await tool.hook("execute.before", (event) => {
+    event.input = restore(event.tool, event.input);
+  });
 });

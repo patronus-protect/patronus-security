@@ -3,12 +3,12 @@
 // Run: e2e/run.sh (packs the packages, installs them into a fresh Pi folder, then runs this file).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const FAKE = "http://127.0.0.1:9099";
+const FAKE = `http://127.0.0.1:${process.env.E2E_PORT}`;
 const project = mkdtempSync(join(tmpdir(), "pi-project-"));
 writeFileSync(join(project, "customer.txt"), "Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.\n");
 writeFileSync(join(project, "page.txt"),
@@ -25,7 +25,14 @@ async function pi(prompt, env = {}) {
 
 test("an email and a password in a tool result reach the model masked", async () => {
   const { requests, toolResults } = await pi("run: cat customer.txt");
-  assert.match(JSON.stringify(toolResults), /Invoice 2041 goes to \[EMAIL\]\. The staging database password is \[CREDENTIAL\]\./);
+  assert.match(JSON.stringify(toolResults), /Invoice 2041 goes to \[EMAIL_\w{4}\]\. The staging database password is \[CREDENTIAL_\w{4}\]\./);
+  assert.doesNotMatch(JSON.stringify(requests), /jane\.doe@example\.com|hunter22/);
+});
+
+test("an edit of a line with masked values keeps the values in the file, and the model never sees them", async () => {
+  const { requests } = await pi("renumber: customer.txt");
+  assert.equal(readFileSync(join(project, "customer.txt"), "utf8"),
+    "Invoice 2042 goes to jane.doe@example.com. The staging database password is hunter22.\n", JSON.stringify(requests.at(-1)?.messages.at(-1)));
   assert.doesNotMatch(JSON.stringify(requests), /jane\.doe@example\.com|hunter22/);
 });
 
