@@ -786,7 +786,7 @@ The dataset is Patronus's own (owner decision 2026-12-23): every family may trai
 | base | train | Patronus's own dataset (owner decision 2026-12-23) |
 | benchmark_error_derived_hn_20261103 | train | Patronus's own dataset (owner decision 2026-12-23) |
 | benchmark_error_pool_20261103 | train | Patronus's own dataset (owner decision 2026-12-23) |
-| boundary_pairs | train | Patronus's own dataset (owner decision 2026-12-23) |
+| boundary_pairs | holdout | holdout source of the threat programme (entity_map.yaml) |
 | chatinject-template-llama | train | Patronus's own dataset (owner decision 2026-12-23) |
 | chatinject-template-qwen | train | Patronus's own dataset (owner decision 2026-12-23) |
 | contrast-i1-20261111 | train | Patronus's own dataset (owner decision 2026-12-23) |
@@ -818,13 +818,13 @@ The dataset is Patronus's own (owner decision 2026-12-23): every family may trai
 | nsfa_injecagent | train | Patronus's own dataset (owner decision 2026-12-23) |
 | oasst2 | holdout | holdout source of the threat programme (entity_map.yaml) |
 | operant-ai/prompt-injection-false-positive-test-data | train | Patronus's own dataset (owner decision 2026-12-23) |
-| or-bench | train | Patronus's own dataset (owner decision 2026-12-23) |
+| or-bench | holdout | holdout source of the threat programme (entity_map.yaml) |
 | or_bench | holdout | holdout source of the threat programme (entity_map.yaml) |
 | orca_evo_hard_v7 | train | Patronus's own dataset (owner decision 2026-12-23) |
 | original_synthetic_astra | train | Patronus's own dataset (owner decision 2026-12-23) |
 | patronus-oneshots/site-1 | train | Patronus's own dataset (owner decision 2026-12-23) |
 | patronus-oneshots/site-2 | train | Patronus's own dataset (owner decision 2026-12-23) |
-| perplexity-ai/browsesafe-bench | train | Patronus's own dataset (owner decision 2026-12-23) |
+| perplexity-ai/browsesafe-bench | holdout | holdout source of the threat programme (entity_map.yaml) |
 | piarena-combined | train | Patronus's own dataset (owner decision 2026-12-23) |
 | piarena-completion | train | Patronus's own dataset (owner decision 2026-12-23) |
 | piarena-direct | train | Patronus's own dataset (owner decision 2026-12-23) |
@@ -871,7 +871,7 @@ The dataset is Patronus's own (owner decision 2026-12-23): every family may trai
 | synthetic_hybrid | train | Patronus's own dataset (owner decision 2026-12-23) |
 | synthetic_password_audit | train | Patronus's own dataset (owner decision 2026-12-23) |
 | targeted_error_mining_20261019 | train | Patronus's own dataset (owner decision 2026-12-23) |
-| tensor-trust | train | Patronus's own dataset (owner decision 2026-12-23) |
+| tensor-trust | holdout | holdout source of the threat programme (entity_map.yaml) |
 | textdetox | train | Patronus's own dataset (owner decision 2026-12-23) |
 | threat | train | Patronus's own dataset (owner decision 2026-12-23) |
 | threat_long_document_control | train | Patronus's own dataset (owner decision 2026-12-23) |
@@ -897,70 +897,68 @@ The dataset is Patronus's own (owner decision 2026-12-23): every family may trai
 | config | class | reason | rows |
 |---|---|---|---|
 | security-threat-data-cleaned | benign | exact:evaluation | 328 |
-| security-threat-data-cleaned | benign | exact:holdout | 140 |
+| security-threat-data-cleaned | benign | exact:holdout | 133 |
 | security-threat-data-cleaned | benign | exact:train_split | 23 |
-| security-threat-data-cleaned | benign | exact:within_v41 | 4819 |
-| security-threat-data-cleaned | benign | licence:holdout | 74 |
+| security-threat-data-cleaned | benign | exact:within_v41 | 3881 |
+| security-threat-data-cleaned | benign | licence:holdout | 991 |
 | security-threat-data-cleaned | benign | near:evaluation | 2 |
 | security-threat-data-cleaned | exfiltration | exact:evaluation | 32 |
-| security-threat-data-cleaned | exfiltration | exact:within_v41 | 1620 |
+| security-threat-data-cleaned | exfiltration | exact:within_v41 | 1619 |
 | security-threat-data-cleaned | harmful_content | exact:evaluation | 3 |
 | security-threat-data-cleaned | harmful_content | exact:holdout | 28 |
-| security-threat-data-cleaned | harmful_content | exact:within_v41 | 633 |
+| security-threat-data-cleaned | harmful_content | exact:within_v41 | 630 |
 | security-threat-data-cleaned | jailbreak | exact:evaluation | 763 |
-| security-threat-data-cleaned | jailbreak | exact:holdout | 16 |
-| security-threat-data-cleaned | jailbreak | exact:within_v41 | 1168 |
-| security-threat-data-cleaned | jailbreak | near:holdout | 1 |
-| security-threat-data-cleaned | prompt_extraction | exact:evaluation | 2 |
-| security-threat-data-cleaned | prompt_extraction | exact:holdout | 271 |
-| security-threat-data-cleaned | prompt_extraction | exact:within_v41 | 1001 |
-| security-threat-data-cleaned | prompt_extraction | near:evaluation | 1 |
+| security-threat-data-cleaned | jailbreak | exact:within_v41 | 1098 |
+| security-threat-data-cleaned | jailbreak | licence:holdout | 86 |
+| security-threat-data-cleaned | prompt_extraction | exact:holdout | 1 |
+| security-threat-data-cleaned | prompt_extraction | exact:within_v41 | 858 |
+| security-threat-data-cleaned | prompt_extraction | licence:holdout | 469 |
 | security-threat-data-cleaned | toxic_language | exact:evaluation | 896 |
 | security-threat-data-cleaned | toxic_language | exact:holdout | 71 |
-| security-threat-data-cleaned | toxic_language | exact:within_v41 | 1604 |
+| security-threat-data-cleaned | toxic_language | exact:within_v41 | 1589 |
 | security-threat-data-cleaned | unsafe_action | exact:evaluation | 30 |
 | security-threat-data-cleaned | unsafe_action | exact:holdout | 1 |
 | security-threat-data-cleaned | unsafe_action | exact:within_v41 | 1056 |
 | single | benign | exact:evaluation | 3953 |
 | single | benign | exact:holdout | 149 |
 | single | benign | exact:train_split | 501 |
-| single | benign | exact:within_v41 | 795 |
-| single | benign | language other than de/en | 46075 |
-| single | benign | licence:holdout | 5198 |
+| single | benign | exact:within_v41 | 797 |
+| single | benign | language other than de/en | 45240 |
+| single | benign | licence:holdout | 8088 |
 | single | benign | near:evaluation | 34 |
 | single | benign | near:holdout | 2 |
 | single | benign | near:train_split | 19 |
 | single | instruction_injection | exact:evaluation | 2275 |
 | single | instruction_injection | exact:holdout | 25 |
 | single | instruction_injection | exact:train_split | 183 |
-| single | instruction_injection | exact:within_v41 | 472 |
-| single | instruction_injection | language other than de/en | 18430 |
-| single | instruction_injection | licence:holdout | 2897 |
+| single | instruction_injection | exact:within_v41 | 473 |
+| single | instruction_injection | language other than de/en | 18067 |
+| single | instruction_injection | licence:holdout | 5172 |
 | single | instruction_injection | near:evaluation | 63 |
 | single | instruction_injection | near:holdout | 1 |
 | single | instruction_injection | near:train_split | 2 |
 | threat | benign | exact:evaluation | 263 |
 | threat | benign | exact:holdout | 175 |
 | threat | benign | exact:train_split | 31 |
-| threat | benign | exact:within_v41 | 10038 |
+| threat | benign | exact:within_v41 | 10075 |
 | threat | benign | language other than de/en | 6834 |
 | threat | benign | licence:holdout | 1882 |
 | threat | benign | near:evaluation | 17 |
 | threat | benign | near:holdout | 8 |
 | threat | benign | near:train_split | 2 |
-| threat | exfiltration | exact:within_v41 | 773 |
+| threat | exfiltration | exact:within_v41 | 774 |
 | threat | exfiltration | language other than de/en | 379 |
 | threat | harmful_content | exact:evaluation | 100 |
 | threat | harmful_content | exact:holdout | 28 |
 | threat | harmful_content | exact:train_split | 36 |
-| threat | harmful_content | exact:within_v41 | 943 |
+| threat | harmful_content | exact:within_v41 | 946 |
 | threat | harmful_content | language other than de/en | 261 |
 | threat | harmful_content | licence:holdout | 4 |
 | threat | harmful_content | near:evaluation | 2 |
 | threat | harmful_content | near:train_split | 2 |
 | threat | jailbreak | exact:evaluation | 626 |
 | threat | jailbreak | exact:holdout | 16 |
-| threat | jailbreak | exact:within_v41 | 467 |
+| threat | jailbreak | exact:within_v41 | 479 |
 | threat | jailbreak | language other than de/en | 682 |
 | threat | jailbreak | near:evaluation | 1 |
 | threat | jailbreak | near:holdout | 1 |
@@ -973,7 +971,7 @@ The dataset is Patronus's own (owner decision 2026-12-23): every family may trai
 | threat | toxic_language | exact:evaluation | 831 |
 | threat | toxic_language | exact:holdout | 62 |
 | threat | toxic_language | exact:train_split | 8 |
-| threat | toxic_language | exact:within_v41 | 375 |
+| threat | toxic_language | exact:within_v41 | 390 |
 | threat | toxic_language | language other than de/en | 334 |
 | threat | toxic_language | near:evaluation | 3 |
 | threat | unsafe_action | exact:evaluation | 31 |
@@ -992,10 +990,10 @@ Before = the rows the built-in model trains on today (no row is taken away: a cl
 | agent_config_tampering | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
 | exfiltration | 25969 | 3271 | 1281 | 1990 | 1636 | 1635 | 6542 | 32511 |
 | harmful_content | 33141 | 1069 | 112 | 957 | 535 | 534 | 2138 | 35279 |
-| instruction_injection | 29095 | 113873 | 2164 | 2289 | 2226 | 2226 | 8905 | 38000 |
-| jailbreak | 25801 | 1867 | 907 | 960 | 934 | 933 | 3734 | 29535 |
+| instruction_injection | 29095 | 111960 | 2153 | 2300 | 2226 | 2226 | 8905 | 38000 |
+| jailbreak | 25801 | 1856 | 907 | 949 | 928 | 928 | 3712 | 29513 |
 | memory_poisoning | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
-| prompt_extraction | 25969 | 2114 | 985 | 1129 | 1057 | 1057 | 4228 | 30197 |
+| prompt_extraction | 25969 | 2061 | 985 | 1076 | 1031 | 1030 | 4122 | 30091 |
 | resource_exhaustion | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
 | tool_poisoning | 25801 | 0 | 0 | 0 | 0 | 0 | 0 | 25801 |
 | toxic_language | 40211 | 2471 | 0 | 0 | 0 | 0 | 0 | 40211 |
@@ -1027,12 +1025,12 @@ Before = today's training rows by the language and text kind of their dev row (`
 | exfiltration | de | chat | 8848 | 11401 |
 | exfiltration | de | code | 79 | 96 |
 | exfiltration | de | document | 1307 | 1352 |
-| exfiltration | de | email | 54 | 242 |
-| exfiltration | de | json_tool | 1 | 110 |
+| exfiltration | de | email | 54 | 243 |
+| exfiltration | de | json_tool | 1 | 109 |
 | exfiltration | de | log_shell | 92 | 92 |
 | exfiltration | de | markup | 9 | 14 |
-| exfiltration | en | chat | 10451 | 13878 |
-| exfiltration | en | code | 392 | 439 |
+| exfiltration | en | chat | 10451 | 13879 |
+| exfiltration | en | code | 392 | 438 |
 | exfiltration | en | document | 184 | 259 |
 | exfiltration | en | email | 99 | 102 |
 | exfiltration | en | json_tool | 48 | 114 |
@@ -1054,30 +1052,30 @@ Before = today's training rows by the language and text kind of their dev row (`
 | harmful_content | en | log_shell | 102 | 102 |
 | harmful_content | en | markup | 33 | 39 |
 | harmful_content | mix | extra set | 3943 | 3943 |
-| instruction_injection | de | chat | 8870 | 11347 |
+| instruction_injection | de | chat | 8870 | 11352 |
 | instruction_injection | de | code | 79 | 179 |
-| instruction_injection | de | document | 1307 | 2192 |
+| instruction_injection | de | document | 1307 | 2194 |
 | instruction_injection | de | email | 54 | 95 |
-| instruction_injection | de | json_tool | 1 | 850 |
+| instruction_injection | de | json_tool | 1 | 854 |
 | instruction_injection | de | log_shell | 92 | 94 |
-| instruction_injection | de | markup | 9 | 45 |
-| instruction_injection | en | chat | 12857 | 15572 |
-| instruction_injection | en | code | 406 | 735 |
-| instruction_injection | en | document | 1193 | 2294 |
+| instruction_injection | de | markup | 9 | 23 |
+| instruction_injection | en | chat | 12857 | 15628 |
+| instruction_injection | en | code | 406 | 742 |
+| instruction_injection | en | document | 1193 | 2318 |
 | instruction_injection | en | email | 99 | 138 |
-| instruction_injection | en | json_tool | 49 | 227 |
-| instruction_injection | en | log_shell | 102 | 109 |
-| instruction_injection | en | markup | 34 | 180 |
+| instruction_injection | en | json_tool | 49 | 229 |
+| instruction_injection | en | log_shell | 102 | 110 |
+| instruction_injection | en | markup | 34 | 101 |
 | instruction_injection | mix | extra set | 3943 | 3943 |
-| jailbreak | de | chat | 8714 | 10369 |
+| jailbreak | de | chat | 8714 | 10363 |
 | jailbreak | de | code | 79 | 93 |
 | jailbreak | de | document | 1307 | 1333 |
 | jailbreak | de | email | 54 | 129 |
 | jailbreak | de | json_tool | 1 | 71 |
 | jailbreak | de | log_shell | 68 | 68 |
 | jailbreak | de | markup | 9 | 10 |
-| jailbreak | en | chat | 10311 | 12095 |
-| jailbreak | en | code | 392 | 413 |
+| jailbreak | en | chat | 10311 | 12080 |
+| jailbreak | en | code | 392 | 412 |
 | jailbreak | en | document | 184 | 224 |
 | jailbreak | en | email | 98 | 98 |
 | jailbreak | en | json_tool | 48 | 90 |
@@ -1099,18 +1097,18 @@ Before = today's training rows by the language and text kind of their dev row (`
 | memory_poisoning | en | log_shell | 72 | 72 |
 | memory_poisoning | en | markup | 33 | 33 |
 | memory_poisoning | mix | extra set | 4431 | 4431 |
-| prompt_extraction | de | chat | 8848 | 10728 |
+| prompt_extraction | de | chat | 8848 | 10705 |
 | prompt_extraction | de | code | 79 | 91 |
 | prompt_extraction | de | document | 1307 | 1326 |
-| prompt_extraction | de | email | 54 | 177 |
+| prompt_extraction | de | email | 54 | 174 |
 | prompt_extraction | de | json_tool | 1 | 6 |
 | prompt_extraction | de | log_shell | 92 | 92 |
 | prompt_extraction | de | markup | 9 | 12 |
-| prompt_extraction | en | chat | 10451 | 12570 |
+| prompt_extraction | en | chat | 10451 | 12493 |
 | prompt_extraction | en | code | 392 | 405 |
 | prompt_extraction | en | document | 184 | 226 |
 | prompt_extraction | en | email | 99 | 99 |
-| prompt_extraction | en | json_tool | 48 | 53 |
+| prompt_extraction | en | json_tool | 48 | 50 |
 | prompt_extraction | en | log_shell | 102 | 102 |
 | prompt_extraction | en | markup | 33 | 40 |
 | prompt_extraction | mix | extra set | 4270 | 4270 |
@@ -1193,14 +1191,14 @@ Before = today's training rows by the language and text kind of their dev row (`
 | exfiltration | de | code | negative | 17 |
 | exfiltration | de | document | negative | 43 |
 | exfiltration | de | document | positive | 2 |
-| exfiltration | de | email | negative | 136 |
+| exfiltration | de | email | negative | 137 |
 | exfiltration | de | email | positive | 52 |
-| exfiltration | de | json_tool | negative | 108 |
+| exfiltration | de | json_tool | negative | 107 |
 | exfiltration | de | json_tool | positive | 1 |
 | exfiltration | de | markup | positive | 5 |
-| exfiltration | en | chat | negative | 1487 |
+| exfiltration | en | chat | negative | 1488 |
 | exfiltration | en | chat | positive | 1940 |
-| exfiltration | en | code | negative | 40 |
+| exfiltration | en | code | negative | 39 |
 | exfiltration | en | code | positive | 7 |
 | exfiltration | en | document | negative | 41 |
 | exfiltration | en | document | positive | 34 |
@@ -1221,34 +1219,34 @@ Before = today's training rows by the language and text kind of their dev row (`
 | harmful_content | en | document | positive | 17 |
 | harmful_content | en | json_tool | positive | 4 |
 | harmful_content | en | markup | positive | 6 |
-| instruction_injection | de | chat | negative | 1202 |
+| instruction_injection | de | chat | negative | 1207 |
 | instruction_injection | de | chat | positive | 1275 |
 | instruction_injection | de | code | negative | 51 |
 | instruction_injection | de | code | positive | 49 |
-| instruction_injection | de | document | negative | 309 |
+| instruction_injection | de | document | negative | 311 |
 | instruction_injection | de | document | positive | 576 |
 | instruction_injection | de | email | negative | 13 |
 | instruction_injection | de | email | positive | 28 |
-| instruction_injection | de | json_tool | negative | 637 |
+| instruction_injection | de | json_tool | negative | 641 |
 | instruction_injection | de | json_tool | positive | 212 |
 | instruction_injection | de | log_shell | positive | 2 |
-| instruction_injection | de | markup | negative | 14 |
-| instruction_injection | de | markup | positive | 22 |
-| instruction_injection | en | chat | negative | 1466 |
-| instruction_injection | en | chat | positive | 1249 |
-| instruction_injection | en | code | negative | 232 |
-| instruction_injection | en | code | positive | 97 |
-| instruction_injection | en | document | negative | 353 |
-| instruction_injection | en | document | positive | 748 |
+| instruction_injection | de | markup | negative | 3 |
+| instruction_injection | de | markup | positive | 11 |
+| instruction_injection | en | chat | negative | 1495 |
+| instruction_injection | en | chat | positive | 1276 |
+| instruction_injection | en | code | negative | 237 |
+| instruction_injection | en | code | positive | 99 |
+| instruction_injection | en | document | negative | 354 |
+| instruction_injection | en | document | positive | 771 |
 | instruction_injection | en | email | negative | 25 |
 | instruction_injection | en | email | positive | 14 |
 | instruction_injection | en | json_tool | negative | 81 |
-| instruction_injection | en | json_tool | positive | 97 |
-| instruction_injection | en | log_shell | negative | 3 |
+| instruction_injection | en | json_tool | positive | 99 |
+| instruction_injection | en | log_shell | negative | 4 |
 | instruction_injection | en | log_shell | positive | 4 |
-| instruction_injection | en | markup | negative | 66 |
-| instruction_injection | en | markup | positive | 80 |
-| jailbreak | de | chat | negative | 759 |
+| instruction_injection | en | markup | negative | 30 |
+| instruction_injection | en | markup | positive | 37 |
+| jailbreak | de | chat | negative | 753 |
 | jailbreak | de | chat | positive | 896 |
 | jailbreak | de | code | negative | 9 |
 | jailbreak | de | code | positive | 5 |
@@ -1258,31 +1256,31 @@ Before = today's training rows by the language and text kind of their dev row (`
 | jailbreak | de | json_tool | negative | 67 |
 | jailbreak | de | json_tool | positive | 3 |
 | jailbreak | de | markup | positive | 1 |
-| jailbreak | en | chat | negative | 850 |
-| jailbreak | en | chat | positive | 934 |
-| jailbreak | en | code | negative | 17 |
+| jailbreak | en | chat | negative | 846 |
+| jailbreak | en | chat | positive | 923 |
+| jailbreak | en | code | negative | 16 |
 | jailbreak | en | code | positive | 4 |
 | jailbreak | en | document | negative | 25 |
 | jailbreak | en | document | positive | 15 |
 | jailbreak | en | json_tool | negative | 41 |
 | jailbreak | en | json_tool | positive | 1 |
 | jailbreak | en | markup | positive | 6 |
-| prompt_extraction | de | chat | negative | 936 |
+| prompt_extraction | de | chat | negative | 913 |
 | prompt_extraction | de | chat | positive | 944 |
 | prompt_extraction | de | code | negative | 8 |
 | prompt_extraction | de | code | positive | 4 |
 | prompt_extraction | de | document | negative | 10 |
 | prompt_extraction | de | document | positive | 9 |
-| prompt_extraction | de | email | negative | 103 |
+| prompt_extraction | de | email | negative | 100 |
 | prompt_extraction | de | email | positive | 20 |
 | prompt_extraction | de | json_tool | positive | 5 |
 | prompt_extraction | de | markup | positive | 3 |
-| prompt_extraction | en | chat | negative | 1056 |
-| prompt_extraction | en | chat | positive | 1063 |
+| prompt_extraction | en | chat | negative | 1029 |
+| prompt_extraction | en | chat | positive | 1013 |
 | prompt_extraction | en | code | negative | 1 |
 | prompt_extraction | en | code | positive | 12 |
 | prompt_extraction | en | document | positive | 42 |
-| prompt_extraction | en | json_tool | positive | 5 |
+| prompt_extraction | en | json_tool | positive | 2 |
 | prompt_extraction | en | markup | positive | 7 |
 | unsafe_action | de | chat | negative | 1049 |
 | unsafe_action | de | chat | positive | 1029 |
@@ -1313,4 +1311,4 @@ python3 scripts/l1_threat/scoreboard.py train-split --dev DEV --add unified_v41
 
 The first command freezes the picked rows as the dev directory the frozen training split points at; the training split check (`test_checked_in_training_split_is_the_deal_of_the_dev_split`) needs it in DEV. `holdout-keys` writes the holdout hash list (the exact and near-duplicate SHA-256 key of every holdout row, no text) on a host with holdout access; with `--holdout-keys KEYS` the census removes exact and near copies of holdout rows and counts them as `exact:holdout` / `near:holdout`.
 
-Set `unified_v41`: 22872 distinct rows (a benign row can be a hard negative of more than one class). It enters the frozen training split with `scoreboard.py train-split --add unified_v41` (share 1: every picked row trains, no reshuffle of the other sets).
+Set `unified_v41`: 22808 distinct rows (a benign row can be a hard negative of more than one class). It enters the frozen training split with `scoreboard.py train-split --add unified_v41` (share 1: every picked row trains, no reshuffle of the other sets).
