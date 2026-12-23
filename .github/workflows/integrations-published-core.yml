@@ -7,6 +7,8 @@ on:
     paths:
       - integrations/**
       - .github/workflows/integrations-published-core.yml
+      - scripts/integrations.py
+      - scripts/publish_core_node.py
   workflow_dispatch:
 
 permissions:
@@ -58,3 +60,13 @@ jobs:
           npm ls @patronus-protect/ark-core
       - run: npm run typecheck
       - run: npm test
+
+  # Packs the npm packages of main and names every other step of a release, without uploading anything.
+  publish-dry-run:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 scripts/integrations.py publish --dry-run

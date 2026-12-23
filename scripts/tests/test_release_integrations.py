@@ -1,6 +1,7 @@
 """Checks for raising the Ark Core version that the integrations require."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 
 import pytest
@@ -15,6 +16,8 @@ FILES = {
     "haystack/privacy/CHANGELOG.md": "# Changelog\n\n## 0.1.0\n\n- First version.\n",
     "open-webui/privacy/patronus_privacy.py": '"""\nversion: 0.1.9\nrequirements: patronus-ark-core>=0.1.21\n"""\n',
     "open-webui/privacy/README.md": 'pip install "patronus-ark-core>=0.1.21"\nMeasured with Ark Core 0.1.21.\n',
+    "lm-studio/guard/package.json": '{\n  "name": "patronus-lmstudio-guard",\n  "version": "0.1.0",\n'
+    '  "dependencies": { "@patronus-protect/ark-core": "^0.3.0" }\n}\n',
     "pi/security/package.json": '{\n  "name": "@patronus-protect/pi-security",\n  "version": "0.1.0",\n'
     '  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" }\n}\n',
     "pi/node_modules/x/package.json": '{\n  "name": "x",\n  "version": "1.0.0",\n'
@@ -46,7 +49,7 @@ def core_only(name, version, registry):
 def test_every_integration_folder_is_found():
     base = ROOT / "integrations"
     folders = {p.name for p in base.iterdir() if p.is_dir()}
-    assert {p.path.relative_to(base).parts[0] for p in integrations.packages()} == folders
+    assert {p.folder for p in integrations.packages()} == folders
 
 
 def test_bump_raises_core_and_the_own_version_of_published_packages(root):
@@ -95,3 +98,73 @@ def test_pr_commits_only_the_integrations():
     assert [c[:2] for c in calls] == [["git", "switch"], ["git", "commit"], ["git", "push"], ["gh", "pr"]]
     assert calls[1][-2:] == ["--", "integrations"]
     assert "- x 0.1.0 -> 0.1.1" in calls[-1][-1]
+
+
+class Runs:
+    """Records the commands of a publish; `npm whoami` answers with `login`."""
+
+    def __init__(self, login=0):
+        self.commands, self.folders, self.login = [], [], login
+
+    def __call__(self, command, cwd=None, check=False):
+        self.commands.append(" ".join(command))
+        self.folders.append(cwd)
+        return SimpleNamespace(returncode=self.login)
+
+
+def listed(names, version):
+    return []
+
+
+def test_every_pypi_package_has_a_workflow_that_publishes():
+    for package in integrations.packages():
+        if package.registry == "pypi":
+            workflow = (ROOT / ".github/workflows" / f"{package.folder}.yml").read_text()
+            assert "inputs.publish" in workflow and "gh-action-pypi-publish" in workflow
+
+
+def test_publish_starts_the_workflow_and_publishes_to_npm(root, capsys):
+    run = Runs()
+    integrations.publish(root, is_published=core_only, run=run, wait=listed)
+    assert run.commands == [
+        "npm whoami",
+        f"gh workflow run haystack.yml --repo {integrations.REPO} --ref main -f publish=true",
+        "npm install --no-audit --no-fund",
+        "npm publish --access public",
+    ]
+    assert run.folders[2:] == [root / "integrations/pi", root / "integrations/pi/security"]
+    out = capsys.readouterr().out
+    assert "by hand: integrations/open-webui/privacy/patronus_privacy.py 0.1.9" in out
+    assert "patronus-lmstudio-guard is pushed only with --only lm-studio" in out
+
+
+def test_publish_skips_what_is_published(root):
+    run = Runs()
+    integrations.publish(root, is_published=everything, run=run, wait=listed)
+    assert run.commands == []
+
+
+def test_publish_without_npm_login_starts_nothing(root):
+    run = Runs(login=1)
+    with pytest.raises(SystemExit, match="npm login"):
+        integrations.publish(root, is_published=core_only, run=run, wait=listed)
+    assert run.commands == ["npm whoami"]
+
+
+def test_publish_fails_when_npm_never_lists_the_version(root):
+    with pytest.raises(SystemExit, match="pi-security"):
+        integrations.publish(root, only={"pi"}, is_published=core_only, run=Runs(), wait=lambda names, version: names)
+
+
+def test_lm_studio_is_pushed_only_when_named(root):
+    run = Runs()
+    integrations.publish(root, only={"lm-studio"}, run=run, wait=listed)
+    assert run.commands == ["lms push -y"]
+    assert run.folders == [root / "integrations/lm-studio/guard"]
+
+
+def test_dry_run_uploads_nothing(root):
+    run = Runs()
+    integrations.publish(root, only={"haystack", "pi"}, dry_run=True, is_published=core_only, run=run, wait=listed)
+    integrations.publish(root, only={"lm-studio"}, dry_run=True, run=run, wait=listed)
+    assert run.commands == ["npm install --no-audit --no-fund", "npm publish --access public --dry-run"]

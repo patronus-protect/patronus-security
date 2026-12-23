@@ -11,8 +11,8 @@ on:
       - .github/workflows/core-python.yml
       # Last: a later pattern would match the docs again.
       - '!ark-core/**/*.md'
-  # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
-  # file for patronus-haystack-privacy, -security and -moderation, which needs that Core release.
+  # `scripts/integrations.py publish` starts this workflow on main with `publish`: PyPI trusts this
+  # file for patronus-haystack-privacy, -security and -moderation.
   workflow_dispatch:
     inputs:
       publish:
