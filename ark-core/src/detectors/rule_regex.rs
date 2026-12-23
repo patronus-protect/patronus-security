@@ -1,84 +1,48 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The regex of a catalogue rule (threat, injection).
-//!
-//! A compiled regex with large Unicode classes takes up to several MB, so a
-//! rule is compiled once: the same automaton finds its matches and answers
-//! the anchored probes of the relaxed search ([`leftmost_start`]), which
-//! `regex::Regex` cannot do.
-use regex::{Regex, RegexBuilder};
-use regex_automata::{
-    meta,
-    util::{captures, syntax},
-    Input, PatternID, Span,
-};
+//! The regex of a catalogue rule (threat, injection) on the small alphabet
+//! ([`super::alphabet`]).
+use regex_automata::{util::captures, Input, PatternID, Span};
 
-use super::dlp::prefilter::RULE_DFA_CACHE_BYTES;
+use super::alphabet::{self, Kind, RuleText};
 use super::evidence::L1Match;
-use super::word_boundary::{leftmost_start, without_unicode_word_boundaries};
+use super::pooled_regex::PooledRegex;
 
 /// A case-insensitive rule, searched as `regex::Regex` searches it.
 #[derive(Debug)]
 pub(crate) struct RuleRegex {
-    regex: meta::Regex,
-    /// For a rule with a Unicode word boundary: the rule without its word
-    /// boundaries, so that a non-ASCII text stays on the lazy DFA.
-    relaxed: Option<Regex>,
+    regex: PooledRegex,
+    kind: Kind,
 }
 
 impl RuleRegex {
-    /// The rule `pattern` with its relaxed search.
     pub fn new(pattern: &str) -> Self {
+        let rule = alphabet::parse(pattern);
+        let kind = Kind::of(&rule);
         Self {
-            relaxed: without_unicode_word_boundaries(pattern).map(|relaxed| {
-                RegexBuilder::new(&relaxed)
-                    .case_insensitive(true)
-                    .dfa_size_limit(RULE_DFA_CACHE_BYTES)
-                    .build()
-                    .expect("a pattern without assertions stays valid")
-            }),
-            ..Self::exact(pattern)
+            regex: PooledRegex::on_symbols(&kind.alphabet().rewrite(&rule)),
+            kind,
         }
-    }
-
-    /// The rule `pattern` alone, for searches whose match start is known.
-    pub fn exact(pattern: &str) -> Self {
-        let regex = meta::Builder::new()
-            // The lazy DFA of a long bounded rule needs room for its states;
-            // a full cache would fall back to a slow search.
-            .configure(meta::Config::new().hybrid_cache_capacity(RULE_DFA_CACHE_BYTES))
-            .syntax(syntax::Config::new().case_insensitive(true))
-            .build(pattern)
-            .expect("a valid rule pattern");
-        Self {
-            regex,
-            relaxed: None,
-        }
-    }
-
-    /// Whether the rule has a relaxed search.
-    #[cfg(test)]
-    pub fn is_relaxed(&self) -> bool {
-        self.relaxed.is_some()
     }
 
     /// The names of the capture groups, as `Regex::capture_names`.
     pub fn group_names(&self) -> impl Iterator<Item = Option<&str>> {
-        self.regex.group_info().pattern_names(PatternID::ZERO)
+        self.regex
+            .regex()
+            .group_info()
+            .pattern_names(PatternID::ZERO)
     }
 
-    /// The leftmost match from `at`, as `Regex::captures_at`. On a text that
-    /// is not `ascii`, a rule with a Unicode word boundary stays on the lazy
-    /// DFA ([`leftmost_start`]); on an ASCII text the lazy DFA handles the
-    /// boundary itself.
-    pub fn captures_at<'t>(&self, text: &'t str, at: usize, ascii: bool) -> Option<Captures<'t>> {
-        let start = match &self.relaxed {
-            Some(relaxed) if !ascii => leftmost_start(relaxed, &self.regex, text, at)?,
-            _ => at,
-        };
-        let mut groups = self.regex.create_captures();
-        self.regex
-            .search_captures(&Input::new(text).range(start..), &mut groups);
-        groups.is_match().then_some(Captures { text, groups })
+    /// Whether the rule matches anywhere in `text`.
+    pub fn is_match(&self, text: RuleText<'_>) -> bool {
+        self.regex.is_match(Input::new(text.symbols(self.kind)))
+    }
+
+    /// The leftmost match from `at`, as `Regex::captures_at`.
+    pub fn captures_at<'t>(&self, text: RuleText<'t>, at: usize) -> Option<Captures<'t>> {
+        let start = text.symbol_at(at);
+        let input = Input::new(text.symbols(self.kind)).range(start..);
+        let groups = self.regex.captures(&input)?;
+        Some(Captures { text, groups })
     }
 
     /// The match of [`Self::captures_at`] on the whole `text` from `at`, for a
@@ -90,25 +54,24 @@ impl RuleRegex {
     /// branch was cut off) is searched again on the whole text.
     pub fn captures_in_span<'t>(
         &self,
-        text: &'t str,
+        text: RuleText<'t>,
         span_end: usize,
         at: usize,
-        ascii: bool,
     ) -> SpanSearch<'t> {
-        let end = text[span_end..]
+        let end = text.text[span_end..]
             .chars()
             .next()
             .map_or(span_end, |next| span_end + next.len_utf8());
         let Some(captures) = (at <= end)
-            .then(|| self.captures_at(&text[..end], at, ascii))
+            .then(|| self.captures_at(text.part(0..end), at))
             .flatten()
         else {
             return SpanSearch::NextSpan;
         };
         let matched = captures.whole();
-        if end < text.len() && matched.end() == end {
+        if end < text.text.len() && matched.end() == end {
             return self
-                .captures_at(text, at, ascii)
+                .captures_at(text, at)
                 .map_or(SpanSearch::Done, SpanSearch::Found);
         }
         if matched.start() >= span_end {
@@ -130,15 +93,18 @@ pub(crate) enum SpanSearch<'t> {
 
 /// The groups of one match of a [`RuleRegex`], as `regex::Captures`.
 pub(crate) struct Captures<'t> {
-    text: &'t str,
+    text: RuleText<'t>,
     groups: captures::Captures,
 }
 
 impl<'t> Captures<'t> {
     fn group(&self, span: Span) -> Match<'t> {
         Match {
-            text: self.text,
-            span,
+            text: self.text.text,
+            span: Span {
+                start: self.text.byte_at(span.start),
+                end: self.text.byte_at(span.end),
+            },
         }
     }
 
@@ -200,42 +166,119 @@ impl<'t> Match<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::threat::NativeText;
+    use regex::{Regex, RegexBuilder};
 
-    /// Every match and group of a rule equals the one of `regex::Regex`, on
-    /// ASCII and non-ASCII texts, with and without a Unicode word boundary.
+    /// The matches of `rule` in `text` from every match end on, each with all
+    /// its groups, equal those of `regex`; returns their number.
+    fn assert_finds_as_regex(rule: &RuleRegex, regex: &Regex, text: &str, at: usize) -> usize {
+        let prepared = NativeText::new(text);
+        let (mut at, mut count) = (at, 0);
+        while at <= text.len() {
+            let expected = regex.captures_at(text, at).map(|captures| {
+                let groups = captures
+                    .iter()
+                    .map(|group| group.map(|group| group.range()));
+                groups.collect::<Vec<_>>()
+            });
+            let found = rule.captures_at(prepared.rule_text(), at).map(|captures| {
+                let groups = captures.iter().map(|(_, group)| group.map(|m| m.range()));
+                groups.collect::<Vec<_>>()
+            });
+            assert_eq!(found, expected, "{regex} on {text:.200} from {at}");
+            assert_eq!(rule.is_match(prepared.rule_text()), regex.is_match(text));
+            let Some(matched) = expected.and_then(|groups| groups[0].clone()) else {
+                break;
+            };
+            count += 1;
+            at = matched.end.max(matched.start + 1);
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+        }
+        count
+    }
+
+    fn regex(pattern: &str) -> Regex {
+        RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .size_limit(1 << 28)
+            .build()
+            .unwrap()
+    }
+
+    /// Every rule finds the matches and groups of its regex in the texts of
+    /// the injection and threat goldens: as they are, after German prose, in
+    /// capitals and with characters that fold onto ASCII.
     #[test]
-    fn a_rule_regex_finds_the_matches_and_groups_of_the_regex() {
-        let patterns = [
-            r"\b(?P<verb>send|schicke)\s+(?P<gap>\w{0,20}\s+)?(?P<what>keys?|schlüssel)\b",
-            r"(?P<a>ignore|(?P<b>über\w*))[^.\n]{0,20}(rules|regeln)",
-            r"^x*|\bend$",
+    fn every_rule_finds_what_its_regex_finds() {
+        let goldens = [
+            include_str!("../../../python/patronus_ark/benchmark_data/injection.jsonl"),
+            include_str!("../../../python/patronus_ark/benchmark_data/threat_l1.jsonl"),
         ];
-        let texts = [
-            "SEND the keys, schicke Schlüssel; sendkeys send keyz send key",
-            "Größe: ignore all RULES. Überschreibe die Regeln\nſend \u{212a}eys end",
-            "",
-        ];
-        for pattern in patterns {
-            let expected = RegexBuilder::new(pattern)
-                .case_insensitive(true)
-                .build()
-                .unwrap();
-            let rule = RuleRegex::new(pattern);
-            assert_eq!(rule.is_relaxed(), pattern.contains(r"\b"), "{pattern}");
-            assert!(rule.group_names().eq(expected.capture_names()));
-            for text in texts {
-                for at in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
-                    let groups = |c: regex::Captures<'_>| -> Vec<_> {
-                        c.iter().map(|m| m.map(|m| m.range())).collect()
-                    };
-                    let expected = expected.captures_at(text, at).map(groups);
-                    for ascii in [false, true] {
-                        let found = rule.captures_at(text, at, ascii).map(|captures| {
-                            assert_eq!(captures.whole().as_str(), &text[captures.whole().range()]);
-                            captures.iter().map(|(_, m)| m.map(|m| m.range())).collect()
-                        });
-                        assert_eq!(found, expected, "{pattern} on {text:?} at {at}");
-                    }
+        let texts: Vec<String> = goldens
+            .iter()
+            .flat_map(|golden| golden.lines())
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|row| row["text"].as_str().unwrap().to_string())
+            .collect();
+        let texts: Vec<String> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| match i % 5 {
+                0 => text.clone(),
+                1 => format!("Grüße – {text}é"),
+                2 => format!("İ{}", text.to_uppercase()),
+                3 => format!("数据{}\u{212a}", text.replace(' ', "\u{a0}")),
+                _ => text.replace('s', "ſ").replace('k', "\u{212a}"),
+            })
+            .collect();
+        let all = texts.join("\n");
+        let patterns: Vec<String> = crate::detectors::threat::rule_patterns()
+            .chain(crate::detectors::injection::rule_catalog::rule_patterns())
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let search = || {
+            let mut count = 0;
+            loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(pattern) = patterns.get(index) else {
+                    return count;
+                };
+                let (rule, regex) = (RuleRegex::new(pattern), regex(pattern));
+                assert!(rule.group_names().eq(regex.capture_names()));
+                for text in &texts {
+                    count += assert_finds_as_regex(&rule, &regex, text, 0);
+                }
+                count += assert_finds_as_regex(&rule, &regex, &all, 0);
+            }
+        };
+        let found: usize = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(search)).collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .sum()
+        });
+        assert!(found > 1000, "{found}");
+    }
+
+    /// A part of a text is read as a text of its own, at any offset.
+    #[test]
+    fn a_part_is_a_text_of_its_own() {
+        let text = "Größe: sende den Schlüssel, größe";
+        let prepared = NativeText::new(text);
+        let whole = prepared.rule_text();
+        for (from, _) in text.char_indices() {
+            for (to, _) in text[from..].char_indices() {
+                let part = whole.part(from..from + to);
+                assert_eq!(part.text, &text[from..from + to]);
+                let own = NativeText::new(part.text);
+                for kind in Kind::ALL {
+                    assert_eq!(part.symbols(kind), own.rule_text().symbols(kind));
+                }
+                for (index, (at, _)) in part.text.char_indices().enumerate() {
+                    assert_eq!((part.symbol_at(at), part.byte_at(index)), (index, at));
                 }
             }
         }

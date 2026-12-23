@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+pub(crate) mod alphabet;
 pub mod anchor_gate;
 mod anchors;
 pub mod context;
@@ -11,6 +12,7 @@ pub mod lexical_anchors;
 pub mod mcp;
 pub mod obfuscation;
 pub mod pii;
+mod pooled_regex;
 mod rule_regex;
 pub mod rule_scorer;
 pub mod score;

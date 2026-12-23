@@ -21,11 +21,12 @@
 //! regex (H03-2, as the PII rules since H03).
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, MatchKind};
 use regex::{Captures, Regex};
-use regex_automata::{meta, Anchored, Input};
+use regex_automata::{Anchored, Input};
 use regex_syntax::hir::{Class, Hir, HirKind};
 use std::{collections::BTreeSet, sync::OnceLock};
 
 use super::dlp::DlpPattern;
+use crate::detectors::pooled_regex::PooledRegex;
 use crate::detectors::word_boundary::{leftmost_start, without_unicode_word_boundaries};
 
 /// Characters outside ASCII that case-insensitive regexes fold onto an ASCII
@@ -240,24 +241,15 @@ pub fn required_value_run(pattern: &str, class: ValueClass) -> usize {
 /// Searches a rule near its keywords.
 struct Local {
     pattern: &'static str,
-    /// The rule's regex for anchored probes, built on first use; the same
-    /// syntax and semantics as the `regex::Regex` of the rule.
-    anchored: OnceLock<meta::Regex>,
+    /// The rule's regex for anchored probes, built on first use.
+    anchored: OnceLock<PooledRegex>,
     lead: usize,
 }
 
 impl Local {
-    fn anchored(&self) -> &meta::Regex {
-        self.anchored.get_or_init(|| anchored_regex(self.pattern))
+    fn anchored(&self) -> &PooledRegex {
+        self.anchored.get_or_init(|| PooledRegex::new(self.pattern))
     }
-}
-
-/// The regex of a rule for anchored probes.
-fn anchored_regex(pattern: &str) -> meta::Regex {
-    meta::Builder::new()
-        .configure(meta::Config::new().hybrid_cache_capacity(RULE_DFA_CACHE_BYTES))
-        .build(pattern)
-        .expect("valid DLP rule regex")
 }
 
 /// Searches a rule with a Unicode word boundary on a non-ASCII text: a
@@ -268,7 +260,7 @@ struct Relaxed {
     pattern: &'static str,
     /// The rule without its word boundaries and the rule for anchored probes,
     /// built on first use.
-    regexes: OnceLock<(Regex, meta::Regex)>,
+    regexes: OnceLock<(PooledRegex, PooledRegex)>,
 }
 
 impl Relaxed {
@@ -288,17 +280,12 @@ impl Relaxed {
         let (relaxed, anchored) = self.regexes.get_or_init(|| {
             let relaxed = without_unicode_word_boundaries(self.pattern)
                 .expect("checked when the rule was set up");
-            (
-                regex::RegexBuilder::new(&relaxed)
-                    .dfa_size_limit(RULE_DFA_CACHE_BYTES)
-                    .build()
-                    .expect("a pattern without assertions stays valid"),
-                anchored_regex(self.pattern),
-            )
+            (PooledRegex::new(&relaxed), PooledRegex::new(self.pattern))
         });
         let mut matches = Vec::new();
         let mut at = 0;
-        while let Some(start) = leftmost_start(relaxed, anchored, text, at) {
+        while let Some(start) = leftmost_start(|at| relaxed.start_at(text, at), anchored, text, at)
+        {
             // The match starts here, so the leftmost one from here.
             let Some(captures) = regex.captures_at(text, start) else {
                 break;
@@ -483,7 +470,7 @@ impl RulePrefilter {
             while start <= hit {
                 if text.is_char_boundary(start) {
                     let input = Input::new(text).range(start..).anchored(Anchored::Yes);
-                    if let Some(found) = local.anchored().find(input) {
+                    if let Some(found) = local.anchored().find(&input) {
                         // The match starts here, so the leftmost one from here.
                         if let Some(captures) = regex.captures_at(text, start) {
                             let matched = captures.get(0).map(|m| m.range());

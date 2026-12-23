@@ -9,6 +9,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Changed
+
+- **Less memory and faster L1:** all of L1 takes about a third of the memory after loading, and its
+  memory no longer keeps growing with every new kind of text. Findings do not change.
+
 ### Fixed
 
 - **Ark Core for Node 0.2.1 (npm only), macOS:** Node no longer aborts with `missing symbol called` when Wolf Defender Edge or
