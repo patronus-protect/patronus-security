@@ -3,10 +3,10 @@ title: Patronus Security
 author: Patronus
 author_url: https://github.com/patronus-protect/patronus-security
 funding_url: https://github.com/patronus-protect/patronus-security
-version: 0.1.0
+version: 0.1.1
 license: MIT
 description: Stops prompt injection, jailbreaks, prompt extraction and tool poisoning (data exfiltration optional) in user messages, files and tool results before the model acts on them. Local CPU, no external API.
-requirements: patronus-ark-core>=0.1.21
+requirements: patronus-ark-core>=0.2.0
 """
 # SPDX-License-Identifier: MIT
 import asyncio

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "patronus-hp-wolf-for-ai"
-version = "0.1.0"
+version = "0.1.1"
 description = "Patronus guardrails for the agent firewall of HP Wolf for AI: personal data, secrets, prompt attacks, harmful content and shell commands, checked locally on the CPU"
 readme = "README.md"
 license = "MIT"
@@ -12,7 +12,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     # The guardrail API; 'sail addons' resolves it to the installed HP Wolf for AI.
     "hp-sail>=0.3",
-    "patronus-ark-core>=0.1.21",
+    "patronus-ark-core>=0.2.0",
 ]
 
 [project.urls]
