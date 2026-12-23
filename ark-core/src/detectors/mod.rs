@@ -11,6 +11,7 @@ pub mod lexical_anchors;
 pub mod mcp;
 pub mod obfuscation;
 pub mod pii;
+mod pooled_regex;
 mod rule_regex;
 pub mod rule_scorer;
 pub mod score;

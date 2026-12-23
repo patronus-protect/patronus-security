@@ -5,52 +5,35 @@
 //! rule is compiled once: the same automaton finds its matches and answers
 //! the anchored probes of the relaxed search ([`leftmost_start`]), which
 //! `regex::Regex` cannot do.
-use regex::{Regex, RegexBuilder};
-use regex_automata::{
-    meta,
-    util::{captures, syntax},
-    Input, PatternID, Span,
-};
+use regex_automata::{util::captures, Input, PatternID, Span};
 
-use super::dlp::prefilter::RULE_DFA_CACHE_BYTES;
 use super::evidence::L1Match;
+use super::pooled_regex::PooledRegex;
 use super::word_boundary::{leftmost_start, without_unicode_word_boundaries};
 
 /// A case-insensitive rule, searched as `regex::Regex` searches it.
 #[derive(Debug)]
 pub(crate) struct RuleRegex {
-    regex: meta::Regex,
+    regex: PooledRegex,
     /// For a rule with a Unicode word boundary: the rule without its word
     /// boundaries, so that a non-ASCII text stays on the lazy DFA.
-    relaxed: Option<Regex>,
+    relaxed: Option<PooledRegex>,
 }
 
 impl RuleRegex {
     /// The rule `pattern` with its relaxed search.
     pub fn new(pattern: &str) -> Self {
         Self {
-            relaxed: without_unicode_word_boundaries(pattern).map(|relaxed| {
-                RegexBuilder::new(&relaxed)
-                    .case_insensitive(true)
-                    .dfa_size_limit(RULE_DFA_CACHE_BYTES)
-                    .build()
-                    .expect("a pattern without assertions stays valid")
-            }),
+            relaxed: without_unicode_word_boundaries(pattern)
+                .map(|relaxed| PooledRegex::case_insensitive(&relaxed)),
             ..Self::exact(pattern)
         }
     }
 
     /// The rule `pattern` alone, for searches whose match start is known.
     pub fn exact(pattern: &str) -> Self {
-        let regex = meta::Builder::new()
-            // The lazy DFA of a long bounded rule needs room for its states;
-            // a full cache would fall back to a slow search.
-            .configure(meta::Config::new().hybrid_cache_capacity(RULE_DFA_CACHE_BYTES))
-            .syntax(syntax::Config::new().case_insensitive(true))
-            .build(pattern)
-            .expect("a valid rule pattern");
         Self {
-            regex,
+            regex: PooledRegex::case_insensitive(pattern),
             relaxed: None,
         }
     }
@@ -63,7 +46,10 @@ impl RuleRegex {
 
     /// The names of the capture groups, as `Regex::capture_names`.
     pub fn group_names(&self) -> impl Iterator<Item = Option<&str>> {
-        self.regex.group_info().pattern_names(PatternID::ZERO)
+        self.regex
+            .regex()
+            .group_info()
+            .pattern_names(PatternID::ZERO)
     }
 
     /// The leftmost match from `at`, as `Regex::captures_at`. On a text that
@@ -72,13 +58,13 @@ impl RuleRegex {
     /// boundary itself.
     pub fn captures_at<'t>(&self, text: &'t str, at: usize, ascii: bool) -> Option<Captures<'t>> {
         let start = match &self.relaxed {
-            Some(relaxed) if !ascii => leftmost_start(relaxed, &self.regex, text, at)?,
+            Some(relaxed) if !ascii => {
+                leftmost_start(|at| relaxed.start_at(text, at), &self.regex, text, at)?
+            }
             _ => at,
         };
-        let mut groups = self.regex.create_captures();
-        self.regex
-            .search_captures(&Input::new(text).range(start..), &mut groups);
-        groups.is_match().then_some(Captures { text, groups })
+        let groups = self.regex.captures(&Input::new(text).range(start..))?;
+        Some(Captures { text, groups })
     }
 
     /// The match of [`Self::captures_at`] on the whole `text` from `at`, for a
@@ -200,6 +186,7 @@ impl<'t> Match<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regex::RegexBuilder;
 
     /// Every match and group of a rule equals the one of `regex::Regex`, on
     /// ASCII and non-ASCII texts, with and without a Unicode word boundary.

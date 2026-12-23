@@ -18,12 +18,12 @@ use crate::detectors::anchors;
 use crate::detectors::context::Evidence;
 use crate::detectors::dlp::prefilter::{required_value_run, RuleScan, ValueClass, ValueRun};
 use crate::detectors::obfuscation::{Deobfuscated, Level};
+use crate::detectors::pooled_regex::PooledRegex;
 use crate::detectors::score::{self, Category, ScoredPattern, ValidatorStrength};
 use crate::detectors::word_boundary::{self, without_unicode_word_boundaries, BoundarySearch};
 use crate::native::ScoreMode;
 use crate::EvidenceSpan;
 use regex::Regex;
-use regex_automata::meta;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -327,7 +327,7 @@ struct CompiledRule {
     regex: Regex,
     /// For a rule with a Unicode word boundary: the rule without it, the
     /// candidate search, and the rule's own regex for anchored probes (H03).
-    relaxed: Option<(Regex, meta::Regex)>,
+    relaxed: Option<(Regex, PooledRegex)>,
     /// The `value` group: field-bound rules capture their value after the
     /// field name, the IPv6 rules after what opens the address (B-IP).
     capture_group: Option<usize>,
@@ -341,7 +341,7 @@ impl CompiledRule {
         let relaxed = without_unicode_word_boundaries(pattern.pattern).map(|relaxed| {
             (
                 Regex::new(&relaxed).expect("a pattern without assertions stays valid"),
-                meta::Regex::new(pattern.pattern).unwrap(),
+                PooledRegex::new(pattern.pattern),
             )
         });
         let capture_group = regex.capture_names().position(|name| name == Some("value"));
@@ -743,6 +743,7 @@ impl PiiPipeline {
     ) -> Option<regex::Captures<'t>> {
         let start = match &self.rule(index).relaxed {
             Some((relaxed, anchored)) => {
+                let relaxed = |at| relaxed.find_at(text, at).map(|found| found.start());
                 word_boundary::leftmost_start(relaxed, anchored, text, at)?
             }
             None => at,

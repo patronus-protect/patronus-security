@@ -7,27 +7,25 @@
 //! pattern does: each of its match starts is probed anchored with the pattern
 //! itself, and only a start that holds is searched with it (H03, H06-6).
 use regex::Regex;
-use regex_automata::{meta, Anchored, Input};
+use regex_automata::{Anchored, Input};
 use regex_syntax::ast;
 use regex_syntax::hir::{Hir, HirKind, Look};
+
+use super::pooled_regex::PooledRegex;
 
 /// A regex searched like [`Regex::find_at`], on the lazy DFA also when it has
 /// a Unicode word boundary.
 pub struct BoundarySearch {
     regex: Regex,
-    relaxed: Option<(Regex, meta::Regex)>,
+    relaxed: Option<(PooledRegex, PooledRegex)>,
 }
 
 impl BoundarySearch {
     pub fn new(pattern: &str) -> Self {
         Self {
             regex: Regex::new(pattern).unwrap(),
-            relaxed: without_unicode_word_boundaries(pattern).map(|relaxed| {
-                (
-                    Regex::new(&relaxed).expect("a pattern without assertions stays valid"),
-                    meta::Regex::new(pattern).unwrap(),
-                )
-            }),
+            relaxed: without_unicode_word_boundaries(pattern)
+                .map(|relaxed| (PooledRegex::new(&relaxed), PooledRegex::new(pattern))),
         }
     }
 
@@ -36,14 +34,18 @@ impl BoundarySearch {
         let Some((relaxed, anchored)) = &self.relaxed else {
             return self.regex.find_at(text, at);
         };
-        self.regex
-            .find_at(text, leftmost_start(relaxed, anchored, text, at)?)
+        self.regex.find_at(
+            text,
+            leftmost_start(|at| relaxed.start_at(text, at), anchored, text, at)?,
+        )
     }
 
     /// Whether the pattern matches anywhere in `text`, as `Regex::is_match`.
     pub fn is_match(&self, text: &str) -> bool {
         match &self.relaxed {
-            Some((relaxed, anchored)) => leftmost_start(relaxed, anchored, text, 0).is_some(),
+            Some((relaxed, anchored)) => {
+                leftmost_start(|at| relaxed.start_at(text, at), anchored, text, 0).is_some()
+            }
             None => self.regex.is_match(text),
         }
     }
@@ -64,17 +66,18 @@ impl BoundarySearch {
     }
 }
 
-/// The start of the leftmost match from `at` of the pattern that `relaxed`
-/// is without its word boundaries and `anchored` is with them.
+/// The start of the leftmost match from `at` of the pattern `anchored`, where
+/// `relaxed` finds the leftmost match start from an offset of the pattern
+/// without its word boundaries.
 pub(crate) fn leftmost_start(
-    relaxed: &Regex,
-    anchored: &meta::Regex,
+    relaxed: impl Fn(usize) -> Option<usize>,
+    anchored: &PooledRegex,
     text: &str,
     at: usize,
 ) -> Option<usize> {
     let mut start = at;
     loop {
-        let candidate = relaxed.find_at(text, start)?.start();
+        let candidate = relaxed(start)?;
         if anchored.is_match(Input::new(text).range(candidate..).anchored(Anchored::Yes)) {
             // The match starts here, so it is the leftmost one from here.
             return Some(candidate);
