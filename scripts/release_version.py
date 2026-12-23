@@ -67,9 +67,19 @@ def versions(root: Path = ROOT) -> dict[str, str]:
 
 def release_version(root: Path = ROOT) -> str:
     found = versions(root)
-    if len(set(found.values())) != 1:
+    version, node = found[CARGO_MANIFESTS[0]], found[NODE_MANIFEST]
+    shared = {value for path, value in found.items() if path not in (NODE_MANIFEST, NODE_PACKAGE)}
+    if shared != {version} or found[NODE_PACKAGE] != node or not node_follows(node, version):
         raise ValueError(f"version sources disagree: {found}")
-    return found[CARGO_MANIFESTS[0]]
+    return version
+
+
+def node_follows(node: str, version: str) -> bool:
+    """Whether the Node package has the release version or a later patch of it (an npm-only release)."""
+    (*minor, patch), (*release_minor, release_patch) = (
+        [int(part) for part in value.split(".")] for value in (node, version)
+    )
+    return minor == release_minor and patch >= release_patch
 
 
 if __name__ == "__main__":

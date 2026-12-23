@@ -50,6 +50,27 @@ def test_any_stale_source_is_rejected(tmp_path, stale):
         RELEASE_VERSION.release_version(tmp_path)
 
 
+NODE_SOURCES = (RELEASE_VERSION.NODE_MANIFEST, RELEASE_VERSION.NODE_PACKAGE)
+
+
+def test_the_node_package_may_be_a_later_patch(tmp_path):
+    write_sources(tmp_path, dict.fromkeys(NODE_SOURCES, "1.2.10"))
+    assert RELEASE_VERSION.release_version(tmp_path) == "1.2.3"
+
+
+@pytest.mark.parametrize("node", ["1.2.2", "1.3.3", "2.2.3"])
+def test_the_node_package_is_never_older_or_of_another_minor_version(tmp_path, node):
+    write_sources(tmp_path, dict.fromkeys(NODE_SOURCES, node))
+    with pytest.raises(ValueError, match="disagree"):
+        RELEASE_VERSION.release_version(tmp_path)
+
+
+def test_the_two_node_sources_must_agree(tmp_path):
+    write_sources(tmp_path, {RELEASE_VERSION.NODE_PACKAGE: "1.2.4"})
+    with pytest.raises(ValueError, match="disagree"):
+        RELEASE_VERSION.release_version(tmp_path)
+
+
 @pytest.mark.parametrize("omitted", RELEASE_VERSION.CARGO_MANIFESTS)
 def test_every_workspace_package_must_be_checked(tmp_path, monkeypatch, omitted):
     write_sources(tmp_path, {})

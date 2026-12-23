@@ -16,7 +16,8 @@ after `npm login`, with one command that needs no checkout (only Python 3, git, 
 the terminal).
 
 It clones the tag, downloads the `core-node-*` addons of the tag's Release run (the newest one whose
-Node builds succeeded, or `--run ID`) and publishes; npm prompts for the code of each package.
+Node builds succeeded, or `--run ID`) and publishes; npm prompts for the code of each package. A
+release of the npm packages alone has the tag node-vX.Y.Z and takes its addons from core-node.yml.
 
     python scripts/publish_core_node.py --dry-run DIR
 
@@ -37,6 +38,7 @@ from typing import Callable
 
 REPO = "patronus-protect/patronus-security"
 MAIN_PACKAGE = "@patronus-protect/ark-core"
+NODE_TAG = "node-"
 # Job names of core-node.yml as the Release workflow calls it (its `core-node` job).
 NODE_JOBS = "Build Core Node package"
 # npm lists a new version only a few minutes after its publish ("Your package is being processed").
@@ -123,16 +125,18 @@ def wait_until_listed(
 
 
 def release_run(tag: str, out: Callable[[list[str]], str] = output) -> str:
-    """The newest Release run of `tag` whose Node addon builds all succeeded."""
-    runs = json.loads(out(["gh", "run", "list", "--repo", REPO, "--workflow", "release.yml",
+    """The newest run of `tag` whose Node addon builds all succeeded: of the Release workflow, or of
+    core-node.yml for the tag of an npm-only release."""
+    workflow, jobs_prefix = ("core-node.yml", "") if tag.startswith(NODE_TAG) else ("release.yml", NODE_JOBS)
+    runs = json.loads(out(["gh", "run", "list", "--repo", REPO, "--workflow", workflow,
                            "--branch", tag, "--limit", "20", "--json", "databaseId"]))
     for run in runs:
         run_id = str(run["databaseId"])
         jobs = json.loads(out(["gh", "run", "view", run_id, "--repo", REPO, "--json", "jobs"]))["jobs"]
-        node = [job for job in jobs if job["name"].startswith(NODE_JOBS)]
+        node = [job for job in jobs if job["name"].startswith(jobs_prefix)]
         if node and all(job["conclusion"] == "success" for job in node):
             return run_id
-    raise ValueError(f"no Release run of {tag} built the Node addons")
+    raise ValueError(f"no {workflow} run of {tag} built the Node addons")
 
 
 def download_addons(run_id: str, directory: Path, out: Callable[[list[str]], str] = output) -> Path:
@@ -165,10 +169,10 @@ def publish_tag(
          f"https://github.com/{REPO}.git", str(checkout)])
     node = checkout / "ark-core" / "node"
     version = read(node)["version"]
-    if tag != f"v{version}":
+    if tag.removeprefix(NODE_TAG) != f"v{version}":
         raise ValueError(f"{tag} holds {MAIN_PACKAGE} {version}")
     run_id = run_id or release_run(tag, out)
-    print(f"addons from Release run {run_id}")
+    print(f"addons from run {run_id}")
     addons = download_addons(run_id, directory, out)
     run(["npm", "ci", "--no-audit", "--no-fund"], cwd=node, check=True)
     create_npm_dirs(node, run)
@@ -185,9 +189,9 @@ def publish_tag(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--tag", help="publish this release tag, for example v0.2.0")
+    mode.add_argument("--tag", help="publish this release tag, for example v0.2.0 or node-v0.2.1")
     mode.add_argument("--dry-run", type=Path, metavar="ADDONS", help="pack this checkout without uploading")
-    parser.add_argument("--run", help="Release run to take the addons from (default: newest successful)")
+    parser.add_argument("--run", help="workflow run to take the addons from (default: newest successful)")
     args = parser.parse_args()
     if args.tag:
         with tempfile.TemporaryDirectory(prefix="ark-core-npm-") as directory:
