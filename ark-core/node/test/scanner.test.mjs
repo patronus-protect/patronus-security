@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const { Scanner, redact } = createRequire(import.meta.url)("../index.js");
-// CI keeps downloaded models between runs here.
-const models = process.env.PATRONUS_TEST_MODELS ?? mkdtempSync(join(tmpdir(), "ark-models-"));
-mkdirSync(models, { recursive: true });
+// The folder for downloaded models. Without it the tests that need one are skipped, as on pull requests.
+const models = process.env.PATRONUS_TEST_MODELS;
+const needsModels = { skip: !models && "downloads models: set PATRONUS_TEST_MODELS" };
+if (models) mkdirSync(models, { recursive: true });
 const TEXT = "Grüße an anna.schmidt@example.com, password=hunter22";
 
 test("scan reports findings as a plain object", () => {
@@ -53,7 +53,7 @@ test("an injection is detected with the built-in L1 model", () => {
   assert.ok(report.decision.some((d) => d.module === "injection" && d.outcome === "detected"));
 });
 
-test("Wolf Defender Edge loads and scans", { skip: !process.env.PATRONUS_TEST_WOLF && "release builds only" }, () => {
+test("Wolf Defender Edge loads and scans", needsModels, () => {
   const scanner = new Scanner({
     categories: ["injection"], wolf: { model: "edge" }, max_level: "l3", download: "missing",
     download_categories: ["injection"], cache_root: models,
@@ -71,7 +71,7 @@ test("on macOS only Node's own symbols are left for Node to provide",
     assert.deepEqual(missing, []);
   });
 
-test("shellVerdict blocks piping a download into a shell and allows git status", () => {
+test("shellVerdict blocks piping a download into a shell and allows git status", needsModels, () => {
   const scanner = new Scanner({
     categories: ["pii"], shell: {}, download: "missing", download_categories: ["shell_command"], cache_root: models,
   });
@@ -89,7 +89,7 @@ test("shellVerdict blocks piping a download into a shell and allows git status",
 
 test("verdicts throw GatedOff while the gates switch Cat and Husky off", () => {
   // The blocks are never read: a gated-off model is not loaded.
-  const missing = { block_path: join(models, "missing.safetensors"), block_sha256: "0".repeat(64) };
+  const missing = { block_path: "missing.safetensors", block_sha256: "0".repeat(64) };
   const scanner = new Scanner({ categories: ["pii"], l1: false, shell: missing, tool: missing });
   assert.throws(() => scanner.shellVerdict("ls"), { code: "GatedOff" });
   assert.throws(() => scanner.toolVerdict({ tool: "send", arguments: {} }), { code: "GatedOff" });

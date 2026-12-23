@@ -29,13 +29,24 @@ type Opts = {
 type Held = [string, string] | { role: "tool"; content: { type: "toolCallResult"; content: string; toolCallId: string }[] };
 const held = (m: Held) => (Array.isArray(m) ? { role: m[0], content: [{ type: "text", text: m[1] }] } : m);
 
+/** Guard with a stand-in for Cat, whose model is a download: it blocks DANGEROUS and records the facts it is given. */
+class StandInCat extends Guard {
+  given: string[][] = [];
+  override command(command: string, prior: object[] = []) {
+    this.given.push(prior.map((f) => (f as { command: string }).command));
+    const blocked = command === DANGEROUS;
+    return { decision: blocked ? "block" as const : "allow" as const,
+      policies: blocked ? ["core.remote_to_exec", "CMD-PIPE-CURL"] : [], facts: { command } };
+  }
+}
+
 /**
  * One chat turn: `history` is what LM Studio holds, `script` what the model does with the tools it
  * gets, `confirm` what the user answers when LM Studio asks to confirm a tool call.
  */
 async function turn(
   history: Held[], script: Step[], confirm: Confirm = { type: "allow" }, skips: SkipsConfirmation = () => false,
-  guard: Guard = new Guard(FAST),
+  guard: Guard = new StandInCat(FAST),
 ) {
   const ran: string[] = [];
   const results: unknown[] = [];
@@ -227,20 +238,13 @@ test("tool results already in the history are checked too", async () => {
 
 test("Cat gets the facts of the commands that ran earlier in the turn, not of denied ones", async () => {
   // Whether Cat links them is Cat's test (guard.test.ts); here: which facts it is given.
-  const given: string[][] = [];
-  const guard = new (class extends Guard {
-    override command(command: string, prior: object[] = []) {
-      given.push(prior.map((f) => (f as { command: string }).command));
-      const blocked = command === DANGEROUS;
-      return { decision: blocked ? "block" as const : "allow" as const, policies: blocked ? ["CMD-PIPE-CURL"] : [], facts: { command } };
-    }
-  })(FAST);
+  const guard = new StandInCat(FAST);
   const { shown } = await turn([["user", "Set it up."]], [
     { call: ["run_shell", { command: DOWNLOAD }] }, { call: ["run_shell", { command: DANGEROUS }] },
     { call: ["run_shell", { command: RUN_DOWNLOAD }] }, say("done"),
   ], { type: "allow" }, () => true, guard);
   assert.equal(shown, "done");
-  assert.deepEqual(given, [[], [DOWNLOAD], [DOWNLOAD]]);
+  assert.deepEqual(guard.given, [[], [DOWNLOAD], [DOWNLOAD]]);
 });
 
 test("the answer is checked before it is shown; reasoning is not shown", async () => {

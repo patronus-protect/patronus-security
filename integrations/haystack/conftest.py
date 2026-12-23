@@ -60,9 +60,9 @@ class Tools:
 
 
 @pytest.fixture(scope="session")
-def model_dir(tmp_path_factory):
-    # CI and the measurement host keep the models between runs in PATRONUS_TEST_MODELS.
-    return os.environ.get("PATRONUS_TEST_MODELS") or str(tmp_path_factory.mktemp("models"))
+def model_dir():
+    """The folder for downloaded models. Without it the tests that need one are skipped, as on pull requests."""
+    return os.environ.get("PATRONUS_TEST_MODELS") or pytest.skip("downloads models: set PATRONUS_TEST_MODELS")
 
 
 @pytest.fixture
