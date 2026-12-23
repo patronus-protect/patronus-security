@@ -97,6 +97,27 @@ def test_pick_fills_each_class_to_the_target_reviewed_real_rows_first_and_keeps_
     assert len(short) == 100 and [row["family"] for row in short[70:]] == ["gen-sets-x"] * 30
 
 
+def test_trim_leaves_repeated_keys_then_the_last_rows_out_of_a_set_above_the_cap(tmp_path):
+    recorded = [["a", "k1"], ["b", "k2"], ["c", "k1"], ["a", "k3"], ["b", "k2"], ["a", "k4"]]
+    assert MODULE.trim(recorded, cap=6) == []
+    assert MODULE.trim(recorded, cap=5) == [["c", "k1"], ["b", "k2"]]
+    assert MODULE.trim(recorded, cap=3) == [["c", "k1"], ["b", "k2"], ["a", "k4"]]
+    (tmp_path / "train_keys").mkdir()
+    (tmp_path / "train_keys" / "toxic_language.json").write_text(json.dumps({"rows": recorded}), encoding="utf-8")
+    (tmp_path / "toxic_language.json").write_text(json.dumps({"class": "toxic_language", "sources": ["a"],
+                                                              "training_keys": "toxic_language.json"}),
+                                                  encoding="utf-8")
+    (tmp_path / "jailbreak.json").write_text(json.dumps({"class": "jailbreak", "sources": ["a"]}), encoding="utf-8")
+    assert MODULE.class_trim(tmp_path, cap=4) == {"toxic_language": [["c", "k1"], ["b", "k2"]]}
+    assert MODULE.class_trim(tmp_path, cap=6) == {}
+
+
+def test_no_recorded_training_set_stays_above_the_cap_after_the_trim():
+    trimmed = MODULE.class_trim()
+    for cls, today in MODULE.class_base().items():
+        assert today - len(trimmed.get(cls, [])) <= MODULE.CAP, cls
+
+
 def test_mix_row_has_the_dev_row_shape_and_no_text_beyond_the_row():
     row = MODULE.mix_row(candidate("Some text", "exfiltration"), ["exfiltration"])
     assert row["dataset"] == MODULE.SET_ID and row["classes"] == ["exfiltration"] and not row["benign"]

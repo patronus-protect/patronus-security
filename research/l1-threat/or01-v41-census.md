@@ -873,21 +873,23 @@ The holdout hash list was not given in this run (the runner has no holdout acces
 
 Before = the rows the built-in model trains on today; the pick adds v4.1 rows up to 38,000 (range 30,000–40,000), positives first (60% of the room), then the benign rows of the same config and families as hard negatives, then other benign rows; reviewed real rows before generated ones, German and English alternating. The class configs' language weights (de 4, en 1) stay as they are.
 
-| class | before | v4.1 positives usable | +pos de | +pos en | +neg de | +neg en | added | after |
-|---|---|---|---|---|---|---|---|---|
-| agent_config_tampering | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 38000 |
-| exfiltration | 25969 | 77 | 16 | 61 | 3984 | 7970 | 12031 | 38000 |
-| harmful_content | 33141 | 195 | 4 | 191 | 2316 | 2348 | 4859 | 38000 |
-| instruction_injection | 29095 | 36946 | 886 | 4457 | 1781 | 1781 | 8905 | 38000 |
-| jailbreak | 25801 | 48 | 13 | 35 | 3984 | 8167 | 12199 | 38000 |
-| memory_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 38000 |
-| prompt_extraction | 25969 | 84 | 20 | 64 | 3984 | 7963 | 12031 | 38000 |
-| resource_exhaustion | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 38000 |
-| tool_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 38000 |
-| toxic_language | 40211 | 107 | 0 | 0 | 0 | 0 | 0 | 40211 |
-| unsafe_action | 25801 | 89 | 6 | 83 | 3984 | 8126 | 12199 | 38000 |
+| class | before | v4.1 positives usable | +pos de | +pos en | +neg de | +neg en | added | trimmed | after |
+|---|---|---|---|---|---|---|---|---|---|
+| agent_config_tampering | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
+| exfiltration | 25969 | 77 | 16 | 61 | 3984 | 7970 | 12031 | 0 | 38000 |
+| harmful_content | 33141 | 195 | 4 | 191 | 2316 | 2348 | 4859 | 0 | 38000 |
+| instruction_injection | 29095 | 36946 | 886 | 4457 | 1781 | 1781 | 8905 | 0 | 38000 |
+| jailbreak | 25801 | 48 | 13 | 35 | 3984 | 8167 | 12199 | 0 | 38000 |
+| memory_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
+| prompt_extraction | 25969 | 84 | 20 | 64 | 3984 | 7963 | 12031 | 0 | 38000 |
+| resource_exhaustion | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
+| tool_poisoning | 25801 | 0 | 0 | 0 | 3706 | 8493 | 12199 | 0 | 38000 |
+| toxic_language | 40211 | 107 | 0 | 0 | 0 | 0 | 0 | 379 | 39832 |
+| unsafe_action | 25801 | 89 | 6 | 83 | 3984 | 8126 | 12199 | 0 | 38000 |
 
-Findings: toxic_language already trains on more than 40,000 rows; the pick adds nothing, and trimming its recorded rows needs a retrain. With clearly licensed families only, agent_config_tampering, exfiltration, jailbreak, memory_poisoning, prompt_extraction, resource_exhaustion, tool_poisoning, unsafe_action get fewer than 100 new positives from v4.1 (the agent classes none: no config labels them); their room is filled with benign rows, and more positives need further real sources. Most threat-class positives of v4.1 lie in the base and derived families, which stay evaluation only until their upstream licences are verified.
+`trimmed` (toxic_language): its recorded training set is above 40,000 rows; `unified_v41.trim` leaves every repeat of a text key (the same text recorded under a second set) and then, while still above the cap, its last rows out of the next training. The shipped model is not retrained; the rows stay on the frozen training split, so none of them becomes an evaluation row. Left out per set: agent_scenarios 1, class_templates 274, dlp_texts 1, exfil_lookalikes 54, massive_en 3, neuralchemy 2, pii_texts 27, polyguardmix 17.
+
+Findings: toxic_language already trains on more than 40,000 rows; the pick adds nothing and the trim brings it into the range. With clearly licensed families only, agent_config_tampering, exfiltration, jailbreak, memory_poisoning, prompt_extraction, resource_exhaustion, tool_poisoning, unsafe_action get fewer than 100 new positives from v4.1 (the agent classes none: no config labels them); their room is filled with benign rows, and more positives need further real sources. Most threat-class positives of v4.1 lie in the base and derived families, which stay evaluation only until their upstream licences are verified.
 
 ## Picked rows per class, language and text kind
 

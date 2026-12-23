@@ -7,7 +7,9 @@ committed. ``census`` reads every config, maps its labels onto the eleven classe
 names each source family's licence state (``licence``), removes every row whose exact text key (``mix.text_sha``)
 or near-duplicate key (``near_key``) is already in the frozen training split, in an evaluation row of the dev split
 (mix calibration and measurement parts, report sets) or in a holdout hash list (``--holdout-keys``: SHA-256 keys
-only, no holdout text), and picks per class the rows that bring its training set to ``TARGET`` (``pick``). It freezes
+only, no holdout text), and picks per class the rows that bring its training set to ``TARGET`` (``pick``); a class
+whose recorded training set is already above ``CAP`` gains nothing and leaves rows out of its next training
+(``class_trim``: repeated text keys first, the shipped model is not retrained). It freezes
 the picked rows as the dev directory of set ``unified_v41`` (``--out``, outside the repository; ``freeze``) and
 writes the census markdown.
 
@@ -286,6 +288,33 @@ def pick(candidates: list[dict[str, Any]], base: dict[str, int], target: int = T
     return out
 
 
+def trim(recorded: list[list[str]], cap: int = CAP) -> list[list[str]]:
+    """The rows a recorded training set above ``cap`` leaves out of its next training: every repeat of a text key
+    (the same text recorded under a second set), then, while still above ``cap``, its last rows in training order.
+    A set at or below ``cap`` keeps every row."""
+    if len(recorded) <= cap:
+        return []
+    seen: set[str] = set()
+    kept, dropped = [], []
+    for row in recorded:
+        (dropped if row[1] in seen else kept).append(row)
+        seen.add(row[1])
+    return dropped + kept[cap:]
+
+
+def class_trim(models: Path = MODELS, cap: int = CAP) -> dict[str, list[list[str]]]:
+    """Class -> the recorded training rows ``trim`` leaves out, for the classes whose recorded set is above ``cap``."""
+    out = {}
+    for path in sorted(models.glob("*.json")):
+        config = json.loads(path.read_text(encoding="utf-8"))
+        keys = models / "train_keys" / str(config.get("training_keys") or "")
+        if config.get("training_keys") and keys.is_file():
+            dropped = trim(json.loads(keys.read_text(encoding="utf-8"))["rows"], cap)
+            if dropped:
+                out[config["class"]] = dropped
+    return out
+
+
 def class_base(split: Path = MIX.TRAIN_SPLIT_PATH, models: Path = MODELS) -> dict[str, int]:
     """Class -> the rows its built-in model trains on today: its recorded training keys, else the frozen training
     split's rows of its config's sources."""
@@ -311,11 +340,14 @@ def mix_row(row: dict[str, Any], classes: list[str]) -> dict[str, Any]:
             "review_status": row["review"], "picked_for": classes, "text": row["text"]}
 
 
-def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, int] | None = None) -> dict[str, Any]:
+def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, int] | None = None,
+           trimmed: dict[str, list[list[str]]] | None = None) -> dict[str, Any]:
     """Count every row by config, split, family, class, language and kind; drop copies and unusable rows (with the
-    reason) and pick per class. Returns the counts, the removals and the picked dev rows."""
+    reason) and pick per class; a class above ``CAP`` gains nothing and leaves its ``class_trim`` rows out. Returns
+    the counts, the removals, the trimmed rows and the picked dev rows."""
     blocked = blocklist(dev, other_train_keys(), holdout)
     base = class_base() if base is None else base
+    trimmed = class_trim() if trimmed is None else trimmed
     families: Counter = Counter()
     removed: Counter = Counter()
     licences: dict[str, tuple[str, str]] = {}
@@ -357,7 +389,7 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
     available = {cls: Counter((row["language"], row["kind"], "positive")
                               for row in candidates if row["class"] == cls) for cls in base}
     return {"families": families, "licences": licences, "removed": removed, "base": base, "after": after,
-            "available": available, "rows": out_rows}
+            "available": available, "trimmed": trimmed, "rows": out_rows}
 
 
 def freeze(rows: list[dict[str, Any]], out: Path) -> dict[str, Any]:
@@ -438,14 +470,22 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
         def count(lang: str, side: str) -> int:
             return sum(value for (language, _, kind), value in after.items() if language == lang and kind == side)
         available = sum(report["available"][cls].values())
+        trimmed = len(report["trimmed"].get(cls, []))
         body.append([cls, today, available, count("de", "positive"), count("en", "positive"),
-                     count("de", "negative"), count("en", "negative"), added, today + added])
+                     count("de", "negative"), count("en", "negative"), added, trimmed, today + added - trimmed])
     lines += _table(["class", "before", "v4.1 positives usable", "+pos de", "+pos en", "+neg de", "+neg en",
-                     "added", "after"], body)
-    over = [cls for cls, today in sorted(report["base"].items()) if today > CAP]
+                     "added", "trimmed", "after"], body)
+    over = sorted(report["trimmed"])
     thin = [cls for cls in sorted(report["base"]) if sum(report["available"][cls].values()) < 100]
+    for cls in over:
+        sets = Counter(source for source, _ in report["trimmed"][cls])
+        lines += ["", f"`trimmed` ({cls}): its recorded training set is above {CAP:,} rows; `unified_v41.trim` leaves "
+                  "every repeat of a text key (the same text recorded under a second set) and then, while still above "
+                  "the cap, its last rows out of the next training. The shipped model is not retrained; the rows stay "
+                  "on the frozen training split, so none of them becomes an evaluation row. Left out per set: "
+                  + ", ".join(f"{source} {n}" for source, n in sorted(sets.items())) + "."]
     lines += ["", "Findings: " + (f"{', '.join(over)} already trains on more than {CAP:,} rows; the pick adds "
-                                  "nothing, and trimming its recorded rows needs a retrain. " if over else "")
+                                  "nothing and the trim brings it into the range. " if over else "")
               + (f"With clearly licensed families only, {', '.join(thin)} get fewer than 100 new positives from v4.1 "
                  "(the agent classes none: no config labels them); their room is filled with benign rows, and more "
                  "positives need further real sources. " if thin else "")
