@@ -1628,7 +1628,8 @@ datasets:
   # fetched, and no row is committed.
   - id: unified_v41
     commercial: true
-    per_row: written by scripts/l1_threat/unified_v41.py census from the host copy of patronus-studio/unified-multitask-data-v4.1 at revision 44b8033472ed0620586d9d4274d8d73d4c171c14 with --holdout-keys and --extra security-threat-data-cleaned (every non-holdout family trains, owner decision 2026-12-23; research/l1-threat/or01-v41-census.md), then scoreboard.py train-split --add unified_v41
+    census: true
+    pending: written by scripts/l1_threat/unified_v41.py census from the host copy of patronus-studio/unified-multitask-data-v4.1 at revision 44b8033472ed0620586d9d4274d8d73d4c171c14 with --holdout-keys and --extra security-threat-data-cleaned (every non-holdout family trains, owner decision 2026-12-23; research/l1-threat/or01-v41-census.md), then scoreboard.py train-split --add unified_v41
   - id: real_cursorrules
     commercial: true
     source: https://github.com/PatrickJS/awesome-cursorrules

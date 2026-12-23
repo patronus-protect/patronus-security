@@ -883,6 +883,18 @@ class SetRows:
         return rows, dropped
 
 
+def skipped_sets(split: str, datasets: dict[str, Any], entries: dict[str, Any]) -> dict[str, str]:
+    """``{set id: reason}`` of the registered sets of ``split`` that are not prepared (the manifest's ``skipped``).
+
+    Census entries are left out: they wait on the host or an owner step, so registering one leaves frozen
+    manifests unchanged."""
+    return {
+        i: f"dropped: {entry['dropped']}" if "dropped" in entry else next(entry[state] for state in STATES if state in entry)
+        for i, entry in entries.items()
+        if datasets[i]["split"] == split and not is_ready(entry) and not entry.get("census")
+    }
+
+
 def build(
     split: str,
     registry: dict[str, Any],
@@ -909,11 +921,7 @@ def build(
     rows_of, capped_of = sets_rows.uncapped, sets_rows.capped
 
     members = [i for i, entry in entries.items() if datasets[i]["split"] == split and is_ready(entry)]
-    skipped = {
-        i: f"dropped: {entry['dropped']}" if "dropped" in entry else next(entry[state] for state in STATES if state in entry)
-        for i, entry in entries.items()
-        if datasets[i]["split"] == split and not is_ready(entry) and not entry.get("census")
-    }
+    skipped = skipped_sets(split, datasets, entries)
     if not members:
         return None
     # Cross-split: the holdout drops what a train_dev or report set already holds, the quoted positives included.

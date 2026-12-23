@@ -145,6 +145,20 @@ def test_repository_registry_matches_entity_map():
     assert ids == {dataset["id"] for dataset in emap["datasets"]}
 
 
+def test_skipped_sets_leave_out_census_entries_so_registering_one_keeps_frozen_manifests():
+    datasets = {"waiting": emap_dataset("waiting", "train_dev"), "host": emap_dataset("host", "train_dev"),
+                "other": emap_dataset("other", "report")}
+    entries = {"waiting": {"id": "waiting", "pending": "owner step"},
+               "host": {"id": "host", "census": True, "pending": "rows written on the host"},
+               "other": {"id": "other", "dropped": "quality"}}
+    assert MODULE.skipped_sets("train_dev", datasets, entries) == {"waiting": "owner step"}
+    assert MODULE.skipped_sets("report", datasets, entries) == {"other": "dropped: quality"}
+    # The host-only training rows of unified-v4.1 never enter the train_dev manifest.
+    registry, emap = MODULE.load(), MODULE.entity_map.load()
+    skipped = MODULE.skipped_sets("train_dev", {d["id"]: d for d in emap["datasets"]}, {e["id"]: e for e in registry["datasets"]})
+    assert "unified_v41" not in skipped
+
+
 def test_repository_wildjailbreak_recipe_maps_the_adversarial_eval_split():
     registry = MODULE.load()
     entry = next(entry for entry in registry["datasets"] if entry["id"] == "wildjailbreak")
