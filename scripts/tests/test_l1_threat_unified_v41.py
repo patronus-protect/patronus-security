@@ -15,7 +15,7 @@ SPEC.loader.exec_module(MODULE)
 MIX = MODULE.MIX
 
 
-def candidate(text, cls=None, family="v41", language="en", review="approved", config="threat"):
+def candidate(text, cls=None, family="ap12", language="en", review="approved", config="threat"):
     return {"text": text, "class": cls, "family": family, "language": language, "review": review, "config": config,
             "kind": "chat", "feeds": True, "split": "train"}
 
@@ -28,7 +28,9 @@ def test_threat_labels_and_configs_cover_the_classes_they_feed():
 
 
 def test_licence_trains_only_own_or_permissive_families_and_never_a_holdout_source():
-    assert MODULE.licence("v41")[0] == "train" and MODULE.licence("gen-sets-rules-v1-20261112")[0] == "train"
+    assert MODULE.licence("v41_ap2_sonnet")[0] == "train" and MODULE.licence("gen-sets-rules-v1-20261112")[0] == "train"
+    for name in ("v41", "wolf_defender_data_5pct", "aug_threat", "ap8_de_from_v41_en"):
+        assert MODULE.licence(name)[0] == "eval", name
     assert MODULE.licence("protectai-salad-hard-negative")[0] == "train"
     assert MODULE.licence("injection")[0] == "eval" and MODULE.licence("piarena-combined")[0] == "eval"
     for name in ("oasst2", "allenai/WildChat-1M", "xstest", "or_bench", "notinject_ngram_synthetic_20261109"):
@@ -86,11 +88,11 @@ def test_pick_fills_each_class_to_the_target_reviewed_real_rows_first_and_keeps_
     assert len(chosen) == 100 and picks["toxic_language"] == []
     positives = [row for row in chosen if row["class"] == "jailbreak"]
     # Reviewed real rows first (both languages alike); the generated ones wait for the room the negatives leave.
-    assert len(positives) == 60 and all(row["family"] == "v41" for row in positives)
+    assert len(positives) == 60 and all(row["family"] == "ap12" for row in positives)
     assert sum(row["language"] == "de" for row in positives) == 30
     negatives = [row for row in chosen if row["class"] is None]
     # The hard negatives of the positives' families first, then other benign rows.
-    assert [row["family"] for row in negatives] == ["v41"] * 30 + ["unrelated"] * 10
+    assert [row["family"] for row in negatives] == ["ap12"] * 30 + ["unrelated"] * 10
     short = MODULE.pick(rows[:90] + rows[90:100], {"jailbreak": 900}, target=1000, positive_share=0.6)["jailbreak"]
     assert len(short) == 100 and [row["family"] for row in short[70:]] == ["gen-sets-x"] * 30
 

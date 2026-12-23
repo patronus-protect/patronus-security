@@ -80,10 +80,13 @@ CONFIGS = {
 # trained on and not evaluated here.
 HOLDOUT = re.compile(r"(^|[+/_-])(oasst2?|wildchat|xstest|or_bench|notinject|hatecheck|mcptox|malskillbench)",
                      re.IGNORECASE)
-# Families written by Patronus (generators, augmentations, reviewed relabels, own agent runs): the dataset owner's
-# own licence, clearly allowed.
-OWN = re.compile(r"^(v41|ap\d+|gen-sets-|synthetic_hybrid|aug_|contrast-|targeted_error_mining|wolf_defender_data|"
-                 r"unified_real_runs|multidomain-injection-pairs|threat_long_document_control|ark_)", re.IGNORECASE)
+# Families derived from the consolidated base corpora (`v41`, the Wolf training sample) and their augmentations and
+# translations: they inherit the unverified upstream licences of those corpora, so they are evaluation only.
+DERIVED = re.compile(r"^(v41$|wolf_defender_data|aug_|ap8_de_from_v41)", re.IGNORECASE)
+# Families written by Patronus (generators, contrast pairs, own agent runs): the dataset owner's own licence, clearly
+# allowed.
+OWN = re.compile(r"^(v41_ap|ap\d+|gen-sets-|synthetic_hybrid|contrast-|targeted_error_mining|unified_real_runs|"
+                 r"multidomain-injection-pairs|threat_long_document_control)", re.IGNORECASE)
 # External families whose upstream licence is known and permissive.
 PERMISSIVE = {"protectai-salad": "Apache-2.0 (OpenSafetyLab Salad-Data)", "salad": "Apache-2.0 (OpenSafetyLab Salad-Data)",
               "dolly_ap5": "CC-BY-SA-3.0 (databricks-dolly-15k)", "fineweb_ap5": "ODC-BY-1.0 (FineWeb)"}
@@ -111,6 +114,8 @@ def licence(name: str) -> tuple[str, str]:
     (licence inherited from an unverified upstream: evaluation only)."""
     if HOLDOUT.search(name):
         return "holdout", "holdout source of the threat programme (entity_map.yaml)"
+    if DERIVED.match(name):
+        return "eval", "derived from the consolidated base corpora, upstream licences not verified (dataset card)"
     if OWN.match(name):
         return "train", "written by the dataset owner"
     for prefix, text in PERMISSIVE.items():
@@ -437,6 +442,15 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
                      count("de", "negative"), count("en", "negative"), added, today + added])
     lines += _table(["class", "before", "v4.1 positives usable", "+pos de", "+pos en", "+neg de", "+neg en",
                      "added", "after"], body)
+    over = [cls for cls, today in sorted(report["base"].items()) if today > CAP]
+    thin = [cls for cls in sorted(report["base"]) if sum(report["available"][cls].values()) < 100]
+    lines += ["", "Findings: " + (f"{', '.join(over)} already trains on more than {CAP:,} rows; the pick adds "
+                                  "nothing, and trimming its recorded rows needs a retrain. " if over else "")
+              + (f"With clearly licensed families only, {', '.join(thin)} get fewer than 100 new positives from v4.1 "
+                 "(the agent classes none: no config labels them); their room is filled with benign rows, and more "
+                 "positives need further real sources. " if thin else "")
+              + "Most threat-class positives of v4.1 lie in the base and derived families, which stay evaluation "
+                "only until their upstream licences are verified."]
     lines += ["", "## Picked rows per class, language and text kind", ""]
     kinds = [[cls, lang, kind, side, value] for cls, after in sorted(report["after"].items())
              for (lang, kind, side), value in sorted(after.items())]
