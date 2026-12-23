@@ -31,6 +31,15 @@ export type PatronusTripwireMetadata = { processorId: string; found: string[] };
 
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 
+/** Masked JSON as a value; as text where a mask replaced a bare number, which is no JSON any more. */
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return json;
+  }
+}
+
 abstract class PatronusProcessor<TId extends string> implements Processor<TId, PatronusTripwireMetadata> {
   abstract readonly id: TId;
   private readonly strategy: Strategy;
@@ -63,7 +72,7 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
     const text = typeof result === 'string' ? result : JSON.stringify(result ?? null);
     const checked = this.check(text, abort, 'toolResult');
     if (checked === text) return;
-    const masked = typeof result === 'string' ? checked : JSON.parse(checked);
+    const masked = typeof result === 'string' ? checked : parsed(checked);
     messageList.updateToolInvocation({
       type: 'tool-invocation',
       toolInvocation: { state: 'result', toolCallId, toolName, args, result: masked },

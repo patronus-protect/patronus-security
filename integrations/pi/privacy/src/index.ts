@@ -4,8 +4,15 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { Patronus } from "./shared/patronus.ts";
 
-type Part = { type: string; text?: string; thinking?: string };
+type Part = { type: string; text?: string; thinking?: string; arguments?: unknown };
 type Message = { role: string; content?: string | Part[]; summary?: string; command?: string; output?: string };
+
+/** `value` with `mask` applied to every string in it. */
+const maskStrings = (value: unknown, mask: (text: string) => string): unknown =>
+  typeof value === "string" ? mask(value)
+    : Array.isArray(value) ? value.map((v) => maskStrings(v, mask))
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]))
+    : value;
 
 /** `message` with `mask` applied to each of its texts; the same object if nothing changed. */
 function maskMessage(message: Message, maskText: (text: string) => string): Message {
@@ -19,7 +26,8 @@ function maskMessage(message: Message, maskText: (text: string) => string): Mess
   if (typeof message.content === "string") out.content = mask(message.content);
   else if (message.content) {
     out.content = message.content.map((p) => p.type === "text" && p.text ? { ...p, text: mask(p.text) }
-      : p.type === "thinking" && p.thinking ? { ...p, thinking: mask(p.thinking) } : p);
+      : p.type === "thinking" && p.thinking ? { ...p, thinking: mask(p.thinking) }
+      : p.type === "toolCall" ? { ...p, arguments: maskStrings(p.arguments, mask) } : p);
   }
   for (const key of ["summary", "command", "output"] as const) if (message[key]) out[key] = mask(message[key]);
   return changed ? out : message;
