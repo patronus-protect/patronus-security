@@ -111,10 +111,29 @@ when you skip permissions; where nobody can answer, as in `claude -p`, it does n
 
 ## Speed and memory
 
-Loading takes about 5 seconds; only the first message waits for it. A `claude -p` call loads every time. After
-that a check of a short text takes a few milliseconds. The program needs about 600 MB of memory per open session
-(Ark Core 0.2.1, Linux x86_64). How fast and how good the checks are:
-[Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works), which runs the same ones.
+Loading takes about 5 seconds; only the first message waits for it. A `claude -p` call loads every time.
+After that the checks are quick (Ark Core 0.2.1, Linux x86_64, 8 cores, median of 40 calls, of 8 for the last two):
+
+| | Time |
+|---|---:|
+| A message of one sentence | 2.4 ms |
+| A shell command before it runs | 1.2 ms |
+| A line of an answer | 1.0 ms |
+| A source file of 6,400 characters that Claude reads | 6.3 ms |
+| `ls -l` output with 60 files | 3.3 ms |
+
+A text that looks like an attack is checked again with a larger model and takes longer.
+
+The program needs memory of its own in each open session:
+
+| | Memory |
+|---|---:|
+| All three checks | 590 MB |
+| Without Moderation | 420 MB |
+| Only Privacy | 170 MB |
+
+How fast and how good the checks are on long texts: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),
+which runs the same ones.
 
 ## Develop
 
