@@ -1,0 +1,18 @@
+{
+  "name": "@patronus-protect/opencode-privacy",
+  "version": "0.1.0",
+  "description": "PII redaction and secret masking for OpenCode: masks personal data (emails, phone numbers, cards, IBANs) and secrets (API keys, passwords, private keys) before the model reads them. Local and offline, no API key.",
+  "license": "MIT",
+  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "coding-agent", "pii", "secrets", "api-key", "credentials", "sensitive-data", "redact", "redaction", "mask", "masking", "anonymize", "dlp", "privacy", "security", "guardrails", "offline", "patronus"],
+  "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/privacy" },
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./server": "./src/index.ts" },
+  "files": ["src", "README.md"],
+  "scripts": {
+    "bundle": "node ../../common/bundle.mjs ../common/opencode.ts",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" }
+}

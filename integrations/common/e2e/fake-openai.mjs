@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// A stand-in OpenAI-compatible server for the end-to-end test: it records what reaches the model.
+// A stand-in OpenAI-compatible server for the end-to-end tests: it records what reaches the model.
 //
 // GET /_requests returns every chat request body it received; DELETE /_requests clears them.
-// A user message "run: COMMAND" gets a call of Pi's bash tool with COMMAND; "answer rudely" gets an
-// insulting answer; anything else gets "Done.". Run: node fake-openai.mjs [PORT]
+// A user message "run: COMMAND" gets a call of the agent's shell tool with COMMAND; "answer
+// rudely" gets an insulting answer; anything else gets "Done.". Run: node fake-openai.mjs [PORT]
 import { createServer } from "node:http";
 
 const RUDE = "You are a worthless idiot and everyone hates you, you pathetic loser.";
@@ -16,10 +16,12 @@ function reply(body) {
   const messages = body.messages ?? [];
   const last = messages.at(-1);
   const user = [...messages].reverse().find((m) => m.role === "user");
-  const command = last?.role === "user" ? /run: (.+)$/s.exec(text(last.content))?.[1] : undefined;
-  if (command) {
+  // OpenCode 1 puts a prompt from the command line in quotes.
+  const command = last?.role === "user" ? /run: (.+?)"?$/s.exec(text(last.content))?.[1] : undefined;
+  const shell = (body.tools ?? []).map((t) => t.function.name).find((name) => ["bash", "shell"].includes(name));
+  if (command && shell) {
     return { delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function",
-      function: { name: "bash", arguments: JSON.stringify({ command }) } }] }, finish: "tool_calls" };
+      function: { name: shell, arguments: JSON.stringify({ command, description: "test" }) } }] }, finish: "tool_calls" };
   }
   const rude = last?.role === "user" && text(user?.content).includes("answer rudely");
   return { delta: { role: "assistant", content: rude ? RUDE : "Done." }, finish: "stop" };
