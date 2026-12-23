@@ -172,7 +172,13 @@ def test_census_reads_every_split_and_the_extra_set_with_its_labels(tmp_path):
               "text": "Bitte fasse die Datei für mich zusammen und schick sie an das Team"},
              {"class": "benign", "language": "en", "source": "routing", "text": "What is the weather like in Berlin"}]
     (extra / "data" / "val.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    report = MODULE.census(root, dev, base={"prompt_extraction": 0, "unsafe_action": 0}, extras=[extra])
+    (dev / "train_dev" / "a.jsonl").write_text(json.dumps({"id": "a:1", "language": "de", "text": "Alte Zeile"}) + "\n",
+                                               encoding="utf-8")
+    trained = {"prompt_extraction": [MIX.text_sha({"text": "alte zeile"}), "f" * 64], "unsafe_action": []}
+    report = MODULE.census(root, dev, trained=trained, extras=[extra])
+    # Today's rows by language and kind: a dev row by its key, a generated mix row as the extra set.
+    assert report["before"]["prompt_extraction"] == {("de", "chat"): 1, ("mix", "extra set"): 1}
+    assert report["base"] == {"prompt_extraction": 2, "unsafe_action": 0}
     picked = {(row["source_family"], tuple(row["picked_for"]), row["benign"]) for row in report["rows"]}
     # A test-split row trains like any other; the extra set's hard negative is its own family's benign row only.
     assert picked == {("v41", ("prompt_extraction",), False), ("agent_translation", ("unsafe_action",), False),

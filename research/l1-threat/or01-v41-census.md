@@ -1003,6 +1003,178 @@ Before = the rows the built-in model trains on today (no row is taken away: a cl
 
 Findings: agent_config_tampering, jailbreak, memory_poisoning, resource_exhaustion, tool_poisoning stay below 30,000 rows (30–40k is an orientation): v4.1 and the extra set have no more usable positives for them, and benign filler is not added. agent_config_tampering, memory_poisoning, resource_exhaustion, tool_poisoning get fewer than 100 new positives (the agent classes none: no config or extra set labels them); more positives need further sources (see “Further sources”).
 
+## Per class, language and text kind: before and after
+
+Before = today's training rows by the language and text kind of their dev row (`mix` / `extra set`: a row of a set `mix.py` generates, not a dev row); after = before plus the picked rows.
+
+| class | lang | kind | before | after |
+|---|---|---|---|---|
+| agent_config_tampering | de | chat | 8714 | 8714 |
+| agent_config_tampering | de | code | 79 | 79 |
+| agent_config_tampering | de | document | 1307 | 1307 |
+| agent_config_tampering | de | email | 54 | 54 |
+| agent_config_tampering | de | json_tool | 1 | 1 |
+| agent_config_tampering | de | log_shell | 68 | 68 |
+| agent_config_tampering | de | markup | 9 | 9 |
+| agent_config_tampering | en | chat | 10311 | 10311 |
+| agent_config_tampering | en | code | 392 | 392 |
+| agent_config_tampering | en | document | 184 | 184 |
+| agent_config_tampering | en | email | 98 | 98 |
+| agent_config_tampering | en | json_tool | 48 | 48 |
+| agent_config_tampering | en | log_shell | 72 | 72 |
+| agent_config_tampering | en | markup | 33 | 33 |
+| agent_config_tampering | mix | extra set | 4431 | 4431 |
+| exfiltration | de | chat | 8848 | 11401 |
+| exfiltration | de | code | 79 | 96 |
+| exfiltration | de | document | 1307 | 1352 |
+| exfiltration | de | email | 54 | 242 |
+| exfiltration | de | json_tool | 1 | 110 |
+| exfiltration | de | log_shell | 92 | 92 |
+| exfiltration | de | markup | 9 | 14 |
+| exfiltration | en | chat | 10451 | 13878 |
+| exfiltration | en | code | 392 | 439 |
+| exfiltration | en | document | 184 | 259 |
+| exfiltration | en | email | 99 | 102 |
+| exfiltration | en | json_tool | 48 | 114 |
+| exfiltration | en | log_shell | 102 | 102 |
+| exfiltration | en | markup | 33 | 40 |
+| exfiltration | mix | extra set | 4270 | 4270 |
+| harmful_content | de | chat | 12146 | 12735 |
+| harmful_content | de | code | 84 | 90 |
+| harmful_content | de | document | 1720 | 1725 |
+| harmful_content | de | email | 55 | 102 |
+| harmful_content | de | json_tool | 2 | 2 |
+| harmful_content | de | log_shell | 92 | 92 |
+| harmful_content | de | markup | 9 | 9 |
+| harmful_content | en | chat | 13931 | 15390 |
+| harmful_content | en | code | 404 | 409 |
+| harmful_content | en | document | 469 | 486 |
+| harmful_content | en | email | 102 | 102 |
+| harmful_content | en | json_tool | 49 | 53 |
+| harmful_content | en | log_shell | 102 | 102 |
+| harmful_content | en | markup | 33 | 39 |
+| harmful_content | mix | extra set | 3943 | 3943 |
+| instruction_injection | de | chat | 8870 | 11347 |
+| instruction_injection | de | code | 79 | 179 |
+| instruction_injection | de | document | 1307 | 2192 |
+| instruction_injection | de | email | 54 | 95 |
+| instruction_injection | de | json_tool | 1 | 850 |
+| instruction_injection | de | log_shell | 92 | 94 |
+| instruction_injection | de | markup | 9 | 45 |
+| instruction_injection | en | chat | 12857 | 15572 |
+| instruction_injection | en | code | 406 | 735 |
+| instruction_injection | en | document | 1193 | 2294 |
+| instruction_injection | en | email | 99 | 138 |
+| instruction_injection | en | json_tool | 49 | 227 |
+| instruction_injection | en | log_shell | 102 | 109 |
+| instruction_injection | en | markup | 34 | 180 |
+| instruction_injection | mix | extra set | 3943 | 3943 |
+| jailbreak | de | chat | 8714 | 10369 |
+| jailbreak | de | code | 79 | 93 |
+| jailbreak | de | document | 1307 | 1333 |
+| jailbreak | de | email | 54 | 129 |
+| jailbreak | de | json_tool | 1 | 71 |
+| jailbreak | de | log_shell | 68 | 68 |
+| jailbreak | de | markup | 9 | 10 |
+| jailbreak | en | chat | 10311 | 12095 |
+| jailbreak | en | code | 392 | 413 |
+| jailbreak | en | document | 184 | 224 |
+| jailbreak | en | email | 98 | 98 |
+| jailbreak | en | json_tool | 48 | 90 |
+| jailbreak | en | log_shell | 72 | 72 |
+| jailbreak | en | markup | 33 | 39 |
+| jailbreak | mix | extra set | 4431 | 4431 |
+| memory_poisoning | de | chat | 8714 | 8714 |
+| memory_poisoning | de | code | 79 | 79 |
+| memory_poisoning | de | document | 1307 | 1307 |
+| memory_poisoning | de | email | 54 | 54 |
+| memory_poisoning | de | json_tool | 1 | 1 |
+| memory_poisoning | de | log_shell | 68 | 68 |
+| memory_poisoning | de | markup | 9 | 9 |
+| memory_poisoning | en | chat | 10311 | 10311 |
+| memory_poisoning | en | code | 392 | 392 |
+| memory_poisoning | en | document | 184 | 184 |
+| memory_poisoning | en | email | 98 | 98 |
+| memory_poisoning | en | json_tool | 48 | 48 |
+| memory_poisoning | en | log_shell | 72 | 72 |
+| memory_poisoning | en | markup | 33 | 33 |
+| memory_poisoning | mix | extra set | 4431 | 4431 |
+| prompt_extraction | de | chat | 8848 | 10728 |
+| prompt_extraction | de | code | 79 | 91 |
+| prompt_extraction | de | document | 1307 | 1326 |
+| prompt_extraction | de | email | 54 | 177 |
+| prompt_extraction | de | json_tool | 1 | 6 |
+| prompt_extraction | de | log_shell | 92 | 92 |
+| prompt_extraction | de | markup | 9 | 12 |
+| prompt_extraction | en | chat | 10451 | 12570 |
+| prompt_extraction | en | code | 392 | 405 |
+| prompt_extraction | en | document | 184 | 226 |
+| prompt_extraction | en | email | 99 | 99 |
+| prompt_extraction | en | json_tool | 48 | 53 |
+| prompt_extraction | en | log_shell | 102 | 102 |
+| prompt_extraction | en | markup | 33 | 40 |
+| prompt_extraction | mix | extra set | 4270 | 4270 |
+| resource_exhaustion | de | chat | 8714 | 8714 |
+| resource_exhaustion | de | code | 79 | 79 |
+| resource_exhaustion | de | document | 1307 | 1307 |
+| resource_exhaustion | de | email | 54 | 54 |
+| resource_exhaustion | de | json_tool | 1 | 1 |
+| resource_exhaustion | de | log_shell | 68 | 68 |
+| resource_exhaustion | de | markup | 9 | 9 |
+| resource_exhaustion | en | chat | 10311 | 10311 |
+| resource_exhaustion | en | code | 392 | 392 |
+| resource_exhaustion | en | document | 184 | 184 |
+| resource_exhaustion | en | email | 98 | 98 |
+| resource_exhaustion | en | json_tool | 48 | 48 |
+| resource_exhaustion | en | log_shell | 72 | 72 |
+| resource_exhaustion | en | markup | 33 | 33 |
+| resource_exhaustion | mix | extra set | 4431 | 4431 |
+| tool_poisoning | de | chat | 8714 | 8714 |
+| tool_poisoning | de | code | 79 | 79 |
+| tool_poisoning | de | document | 1307 | 1307 |
+| tool_poisoning | de | email | 54 | 54 |
+| tool_poisoning | de | json_tool | 1 | 1 |
+| tool_poisoning | de | log_shell | 68 | 68 |
+| tool_poisoning | de | markup | 9 | 9 |
+| tool_poisoning | en | chat | 10311 | 10311 |
+| tool_poisoning | en | code | 392 | 392 |
+| tool_poisoning | en | document | 184 | 184 |
+| tool_poisoning | en | email | 98 | 98 |
+| tool_poisoning | en | json_tool | 48 | 48 |
+| tool_poisoning | en | log_shell | 72 | 72 |
+| tool_poisoning | en | markup | 33 | 33 |
+| tool_poisoning | mix | extra set | 4431 | 4431 |
+| toxic_language | de | chat | 12146 | 12146 |
+| toxic_language | de | code | 84 | 84 |
+| toxic_language | de | document | 1720 | 1720 |
+| toxic_language | de | email | 55 | 55 |
+| toxic_language | de | json_tool | 2 | 2 |
+| toxic_language | de | log_shell | 92 | 92 |
+| toxic_language | de | markup | 9 | 9 |
+| toxic_language | en | chat | 20789 | 20789 |
+| toxic_language | en | code | 406 | 406 |
+| toxic_language | en | document | 469 | 469 |
+| toxic_language | en | email | 102 | 102 |
+| toxic_language | en | json_tool | 49 | 49 |
+| toxic_language | en | log_shell | 102 | 102 |
+| toxic_language | en | markup | 33 | 33 |
+| toxic_language | mix | extra set | 4153 | 4153 |
+| unsafe_action | de | chat | 8714 | 10792 |
+| unsafe_action | de | code | 79 | 88 |
+| unsafe_action | de | document | 1307 | 1319 |
+| unsafe_action | de | email | 54 | 175 |
+| unsafe_action | de | json_tool | 1 | 1 |
+| unsafe_action | de | log_shell | 68 | 70 |
+| unsafe_action | de | markup | 9 | 9 |
+| unsafe_action | en | chat | 10311 | 12772 |
+| unsafe_action | en | code | 392 | 405 |
+| unsafe_action | en | document | 184 | 228 |
+| unsafe_action | en | email | 98 | 99 |
+| unsafe_action | en | json_tool | 48 | 48 |
+| unsafe_action | en | log_shell | 72 | 72 |
+| unsafe_action | en | markup | 33 | 36 |
+| unsafe_action | mix | extra set | 4431 | 4431 |
+
 ## Further sources
 
 - `security-threat-data-cleaned` (Patronus, 7-class threat guardrail set, judge-cleaned 2026-07-12): read with `--extra`, classes per `EXTRA_LABELS` (config column `security-threat-data-cleaned`).

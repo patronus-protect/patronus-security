@@ -227,6 +227,29 @@ def rows(root: Path) -> Iterator[dict[str, Any]]:
             yield row
 
 
+def dev_rows(dev: Path) -> Iterator[dict[str, Any]]:
+    """Every row of the dev split root (``*/*.jsonl``) but this set's own."""
+    for path in sorted(dev.glob("*/*.jsonl")):
+        if path.stem == SET_ID:  # a dev split that already holds this set
+            continue
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if line.strip():
+                    yield json.loads(line)
+
+
+def before(dev: Path, trained: dict[str, list[str]]) -> dict[str, Counter]:
+    """Class -> its training rows today per ``(language, text kind)``, read off the dev rows by text key; a key of a mix
+    extra set (generated in ``mix.py``, not a dev row) counts as ``("mix", "extra set")``."""
+    wanted = {key for keys in trained.values() for key in keys}
+    seen = {}
+    for row in dev_rows(dev):
+        key = MIX.text_sha(row)
+        if key in wanted and key not in seen:
+            seen[key] = (row.get("language") or "other", text_kind(str(row.get("text") or "")))
+    return {cls: Counter(seen.get(key, ("mix", "extra set")) for key in keys) for cls, keys in trained.items()}
+
+
 def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()) -> dict[str, dict[str, str]]:
     """Exact (``text_sha``) and near (``near_key``) keys -> where the text already is: ``train_split`` (a dev row on
     the frozen training split), ``evaluation`` (any other dev row: mix calibration and measurement, report sets),
@@ -235,18 +258,11 @@ def blocklist(dev: Path, train_keys: frozenset[str], holdout: Iterable[str] = ()
     holdout = list(holdout)
     exact: dict[str, str] = {key: "holdout" for key in holdout}
     near: dict[str, str] = {key: "holdout" for key in holdout}
-    for path in sorted(dev.glob("*/*.jsonl")):
-        if path.stem == SET_ID:  # a dev split that already holds this set
-            continue
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip():
-                    continue
-                row = json.loads(line)
-                key = MIX.text_sha(row)
-                where = "train_split" if key in train_keys else "evaluation"
-                exact.setdefault(key, where)
-                near.setdefault(near_key(str(row.get("text") or "")), where)
+    for row in dev_rows(dev):
+        key = MIX.text_sha(row)
+        where = "train_split" if key in train_keys else "evaluation"
+        exact.setdefault(key, where)
+        near.setdefault(near_key(str(row.get("text") or "")), where)
     for key in train_keys:
         exact.setdefault(key, "train_split")
     return {"exact": exact, "near": near}
@@ -323,18 +339,18 @@ def pick(candidates: list[dict[str, Any]], base: dict[str, int], target: int = T
     return out
 
 
-def class_base(split: Path = MIX.TRAIN_SPLIT_PATH, models: Path = MODELS) -> dict[str, int]:
-    """Class -> the rows its built-in model trains on today: its recorded training keys, else the frozen training
-    split's rows of its config's sources."""
-    rows_of = json.loads(split.read_text(encoding="utf-8"))["rows"]
+def class_keys(split: Path = MIX.TRAIN_SPLIT_PATH, models: Path = MODELS) -> dict[str, list[str]]:
+    """Class -> the text keys of the rows its built-in model trains on today: its recorded training keys, else the
+    frozen training split's keys of its config's sources."""
+    keys_of = json.loads(split.read_text(encoding="utf-8"))["keys"]
     out = {}
     for path in sorted(models.glob("*.json")):
         config = json.loads(path.read_text(encoding="utf-8"))
         keys = models / "train_keys" / str(config.get("training_keys") or "")
         if config.get("training_keys") and keys.is_file():
-            out[config["class"]] = len(json.loads(keys.read_text(encoding="utf-8"))["rows"])
+            out[config["class"]] = [key for _, key in json.loads(keys.read_text(encoding="utf-8"))["rows"]]
         else:
-            out[config["class"]] = sum(rows_of.get(source, 0) for source in config["sources"])
+            out[config["class"]] = [key for source in config["sources"] for key in keys_of.get(source, [])]
     return out
 
 
@@ -348,12 +364,13 @@ def mix_row(row: dict[str, Any], classes: list[str]) -> dict[str, Any]:
             "review_status": row["review"], "picked_for": classes, "text": row["text"]}
 
 
-def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, int] | None = None,
+def census(root: Path, dev: Path, holdout: Iterable[str] = (), trained: dict[str, list[str]] | None = None,
            extras: Iterable[Path] = ()) -> dict[str, Any]:
     """Count every row by config, split, family, class, language and kind; drop copies and unusable rows (with the
     reason) and pick per class. Returns the counts, the removals and the picked dev rows."""
     blocked = blocklist(dev, other_train_keys(), holdout)
-    base = class_base() if base is None else base
+    trained = class_keys() if trained is None else trained
+    base = {cls: len(keys) for cls, keys in trained.items()}
     families: Counter = Counter()
     removed: Counter = Counter()
     licences: dict[str, tuple[str, str]] = {}
@@ -392,7 +409,8 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), base: dict[str, i
                           for row in chosen) for cls, chosen in picks.items()}
     available = {cls: Counter((row["language"], row["kind"], "positive")
                               for row in candidates if row["class"] == cls) for cls in base}
-    return {"families": families, "licences": licences, "removed": removed, "base": base, "after": after,
+    return {"families": families, "licences": licences, "removed": removed, "base": base,
+            "before": before(dev, trained), "after": after,
             "available": available, "rows": out_rows}
 
 
@@ -486,6 +504,18 @@ def markdown(report: dict[str, Any], holdout_checked: bool) -> str:
                                   "usable positives for them, and benign filler is not added. " if short else "")
               + (f"{', '.join(thin)} get fewer than 100 new positives (the agent classes none: no config or extra set "
                  "labels them); more positives need further sources (see “Further sources”)." if thin else "")]
+    lines += ["", "## Per class, language and text kind: before and after", "",
+              "Before = today's training rows by the language and text kind of their dev row (`mix` / `extra set`: a "
+              "row of a set `mix.py` generates, not a dev row); after = before plus the picked rows.", ""]
+    cells = []
+    for cls in sorted(report["base"]):
+        added = Counter()
+        for (lang, kind, _), value in report["after"][cls].items():
+            added[(lang, kind)] += value
+        for lang, kind in sorted(set(report["before"][cls]) | set(added)):
+            old = report["before"][cls][(lang, kind)]
+            cells.append([cls, lang, kind, old, old + added[(lang, kind)]])
+    lines += _table(["class", "lang", "kind", "before", "after"], cells)
     lines += ["", "## Further sources", "", *FURTHER, ""]
     lines += ["", "## Picked rows per class, language and text kind", ""]
     kinds = [[cls, lang, kind, side, value] for cls, after in sorted(report["after"].items())

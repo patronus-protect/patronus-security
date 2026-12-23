@@ -1624,10 +1624,11 @@ datasets:
     commercial: unknown
     per_row: fetched by scripts/l1_threat/real_agent.py (source, licence, revision and quote SHA-256 per row in research/l1-threat/labels/real_agent_quotes.jsonl)
   # OR01: the rows of patronus-studio/unified-multitask-data-v4.1 (revision 44b8033472ed0620586d9d4274d8d73d4c171c14)
-  # picked per class for training; the host copy is read, never fetched, and no row is committed.
+  # and Patronus's own security-threat-data-cleaned, picked per class for training; the host copies are read, never
+  # fetched, and no row is committed.
   - id: unified_v41
     commercial: true
-    per_row: written by scripts/l1_threat/unified_v41.py census from the host copy of patronus-studio/unified-multitask-data-v4.1 at revision 44b8033472ed0620586d9d4274d8d73d4c171c14 (licence per source family in research/l1-threat/or01-v41-census.md), then scoreboard.py train-split --add unified_v41
+    per_row: written by scripts/l1_threat/unified_v41.py census from the host copy of patronus-studio/unified-multitask-data-v4.1 at revision 44b8033472ed0620586d9d4274d8d73d4c171c14 with --holdout-keys and --extra security-threat-data-cleaned (every non-holdout family trains, owner decision 2026-12-23; research/l1-threat/or01-v41-census.md), then scoreboard.py train-split --add unified_v41
   - id: real_cursorrules
     commercial: true
     source: https://github.com/PatrickJS/awesome-cursorrules
