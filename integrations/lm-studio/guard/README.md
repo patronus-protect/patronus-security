@@ -116,8 +116,11 @@ For every chat (LM Studio's plugin settings):
 
 | Setting | Default | |
 |---|---|---|
-| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB) |
+| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB); the first check then hands Wolf only unclear texts |
+| Wolf Defender: first check | fast | how many texts the first check hands to Wolf Defender; see below |
 | Tiger Guard | on | check likely toxic or harmful text a second time with Tiger Guard (about 310 MB) |
+| Model threads | 0 | ONNX threads per model run; 0: Ark Core's default, one (ark-api runs 2) |
+| Long texts in parallel | off | on: Wolf Defender and Tiger Guard read the windows of a long text side by side |
 | Download models | on | off: never download; a missing model is an error |
 | Model folder | empty | where the models are stored; empty: Patronus' default folder |
 | Project folder | empty | the folder your tools run shell commands in, so commands inside it are told apart from the rest |
@@ -127,6 +130,17 @@ For every chat (LM Studio's plugin settings):
 | Moderation: toxic language, harmful content | on | what Moderation blocks |
 | Replacement text | `[{label}]` | what masked personal data or a secret becomes; `{label}` is its kind, for example `EMAIL` |
 | Scanner configuration (advanced) | empty | Patronus Ark Core configuration keys per check, see below |
+
+With Wolf Defender on, **Wolf Defender: first check** sets how many texts go on to Wolf:
+
+| Setting | Public EN F1 | False alarms | p50 / p95 ms, ≤ 256 tokens, 4 vCPU |
+|---|---:|---:|---:|
+| `fast` (default) | 63.7 % | 0.78 % | 2.7 / 7.5 |
+| `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
+
+`fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
+and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+and "Ark L1 (wolf) -> Wolf Edge").
 
 A check whose classes are all off is off, as if you switched it off in the chat.
 

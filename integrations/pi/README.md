@@ -37,10 +37,23 @@ Everything is on. These flags change it:
 | Flag | Effect |
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
+| `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
+| `--patronus-shell-clear=-1` | How readily `bash` output passes without Wolf: a number up to 3 (default 0), or `off` (see [Speed](#speed)) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
 | `--patronus-security injection,jailbreak` | What Security blocks (default `injection,jailbreak,prompt_extraction,tool_poisoning`) |
 | `--patronus-moderation toxic_language` | What Moderation blocks (default `toxic_language,harmful_content`) |
+
+With Wolf on, `--patronus-cuts` trades speed for detection:
+
+| `--patronus-cuts` | Public EN F1 | False alarms | p50 / p95 ms, ≤ 256 tokens, 4 vCPU |
+|---|---:|---:|---:|
+| `fast` (default) | 63.7 % | 0.78 % | 2.7 / 7.5 |
+| `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
+
+`fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
+and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+and "Ark L1 (wolf) -> Wolf Edge").
 
 Set `PATRONUS_OFFLINE=1` to never download models; a missing model then makes the check fail, and the
 text is withheld.
@@ -77,7 +90,7 @@ Patronus Moderation removed this answer (toxic_language).
 
 ## How well and how fast it works
 
-- Injection runs as "Ark L1 (fast) -> Wolf Edge": its quality is in
+- Injection runs as "Ark L1 (fast) -> Wolf Edge" by default: its quality is in
   [quality.md](../../evaluations/guardrail-benchmark/reports/quality.md) and its speed in
   [speed.md](../../evaluations/guardrail-benchmark/reports/speed.md) (texts up to 4,096 tokens on 4 vCPU:
   p50 2.7–9 ms, p95 7.5–145 ms per text, by length).
@@ -99,17 +112,31 @@ for the load once. Checks and the load run in Pi's process and hold it while the
 
 ### Speed
 
+The first check scores a text in chunks of up to 512 tokens and hands Wolf the ones it is unsure of. File
+listings look unusual to it, so the output of `bash` has its own threshold, 0: up to that score, output
+passes without Wolf. On 7,397 shell outputs, 2,445 of them with a hidden prompt attack, and on 24 large
+`git status` outputs (250 changed or 400 new files in 12 public repositories):
+
+| `--patronus-shell-clear=` | Harmless output sent to Wolf | Hidden attacks blocked | Large `git status`, mean / slowest |
+|---|---:|---:|---:|
+| `off` (as for other texts) | 17.0 % | 58.2 % | 3.4 s / 9.1 s |
+| `-1` | 3.9 % | 58.2 % | 0.8 s / 3.0 s |
+| `0` (default) | 1.5 % | 52.0 % | 0.1 s / 1.2 s |
+| `2` | 0.1 % | 47.2 % | 0.1 s / 0.9 s |
+
+A lower value blocks more hidden attacks and takes longer. Many hidden attacks pass at every setting: do
+not rely on this check alone. The threshold applies at the `fast` cuts only.
+
 By default Ark Core runs each model on one ONNX thread and reads Wolf's windows of a long text one after
-the other. A long tool result the first check is unsure of all the way through goes to Wolf whole:
-`git status` listing 402 untracked files (4.6 KB, 4,066 tokens) takes 7.6 s per call. To use more cores,
-set the values ark-api runs, two threads per model run and the windows side by side:
+the other. To use more cores, set the values ark-api runs, two threads per model run and the windows side
+by side:
 
 ```bash
 PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
 ```
 
-The same `git status` then takes 2.0 s (AWS c7i.2xlarge, 8 vCPU). An unusable value gives a warning and
-Ark Core's default.
+An unusable value gives a warning and Ark Core's default. Times: Ark Core's check alone, one thread, on an
+AWS c7i.8xlarge.
 
 ## Limits
 

@@ -21,6 +21,7 @@ Patronus Security blocked this message (injection, prompt_extraction). It was no
 ```
 
 Flags: `--patronus-no-wolf` (do not check likely injections again with Wolf Defender Edge),
+`--patronus-cuts wolf` (hand Wolf most texts: far more attacks caught, more false alarms and time; default `fast`),
 `--patronus-security injection,jailbreak` (default `injection,jailbreak,prompt_extraction,tool_poisoning`).
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core). If
