@@ -26,6 +26,7 @@ machine; nothing is sent to a cloud service. It is the open-source engine behind
 **[Documentation](https://patronus-protect.github.io/patronus-security/)** ·
 [Quickstart](#quickstart) ·
 [Which package?](#which-package-do-i-need) ·
+[Integrations](#integrations) ·
 [How it compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/) ·
 [Changelog](CHANGELOG.md) ·
 [Security](SECURITY.md)
@@ -101,6 +102,20 @@ Start with Ark Core if you are unsure: Ark runs the same Core underneath, so you
 later without changing your rules or results.
 
 <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/architecture/stack.svg" alt="ark-coordinator builds on ark-api, which builds on patronus-ark, which builds on patronus-ark-core" width="100%">
+
+## Integrations
+
+Ready-made guardrails for AI agents and chat apps. All of them run Ark Core on the local CPU: they redact
+personal data and secrets, stop prompt injection and moderate content, without an API key.
+
+| Works with | What you get | Get it |
+| --- | --- | --- |
+| [**Haystack**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack) | Components and Agent hooks for pipelines: privacy, security with shell commands, moderation | PyPI: [privacy](https://pypi.org/project/patronus-haystack-privacy/) · [security](https://pypi.org/project/patronus-haystack-security/) · [moderation](https://pypi.org/project/patronus-haystack-moderation/) |
+| [**Open WebUI**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui) | Three filters for a self-hosted chat: privacy, security, moderation | openwebui.com: [privacy](https://openwebui.com/posts/d019818c-4bbc-4754-a28c-918815f936c6) · [security](https://openwebui.com/posts/3b7418a7-1b47-47b7-9cbd-cddd34a4a9f0) · [moderation](https://openwebui.com/posts/ad366787-4c51-4aad-a987-d8f48009a908) |
+| [**LM Studio**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard) | One plugin that checks every chat with a local model | [LM Studio Hub](https://lmstudio.ai/patronus-protect/guard) |
+| [**HP Wolf for AI**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai) | Guardrails for HP's agent firewall on Windows: privacy, security, moderation, shell commands | [PyPI](https://pypi.org/project/patronus-hp-wolf-for-ai/) |
+| [**Pi**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi) | Three packages for the Pi coding agent: privacy, security with `bash` commands, moderation | From source; npm release planned |
+| [**Mastra**](https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra) | Processors for TypeScript agents: privacy, security with shell commands, moderation | From source; npm release planned |
 
 ## How it works
 
