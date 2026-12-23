@@ -15,9 +15,10 @@ use std::sync::{
 
 use regex_automata::{
     meta::{self, Cache},
-    util::{captures::Captures, syntax},
+    util::captures::Captures,
     Input, Match,
 };
+use regex_syntax::hir::Hir;
 
 use super::dlp::prefilter::RULE_DFA_CACHE_BYTES;
 
@@ -105,21 +106,34 @@ pub(crate) struct PooledRegex {
 
 impl PooledRegex {
     pub fn new(pattern: &str) -> Self {
-        Self::build(pattern, false, &BUDGET)
+        Self::build(pattern, &BUDGET)
     }
 
-    pub fn case_insensitive(pattern: &str) -> Self {
-        Self::build(pattern, true, &BUDGET)
-    }
-
-    fn build(pattern: &str, case_insensitive: bool, budget: &'static Budget) -> Self {
+    /// The regex of a rule on symbols ([`super::alphabet`]), whose text is
+    /// not UTF-8.
+    pub fn on_symbols(rule: &Hir) -> Self {
         let regex = meta::Builder::new()
-            // The lazy DFA of a long bounded rule needs room for its states;
-            // a full cache would fall back to a slow search.
-            .configure(meta::Config::new().hybrid_cache_capacity(RULE_DFA_CACHE_BYTES))
-            .syntax(syntax::Config::new().case_insensitive(case_insensitive))
+            .configure(Self::config().utf8_empty(false))
+            .build_from_hir(rule)
+            .expect("a valid rule");
+        Self::pooled(regex, &BUDGET)
+    }
+
+    fn config() -> meta::Config {
+        // The lazy DFA of a long bounded rule needs room for its states; a
+        // full cache would fall back to a slow search.
+        meta::Config::new().hybrid_cache_capacity(RULE_DFA_CACHE_BYTES)
+    }
+
+    fn build(pattern: &str, budget: &'static Budget) -> Self {
+        let regex = meta::Builder::new()
+            .configure(Self::config())
             .build(pattern)
             .expect("a valid rule pattern");
+        Self::pooled(regex, budget)
+    }
+
+    fn pooled(regex: meta::Regex, budget: &'static Budget) -> Self {
         Self {
             regex,
             pool: budget.pool(),
@@ -177,11 +191,11 @@ impl PooledRegex {
 mod tests {
     use super::*;
 
-    const PATTERN: &str = r"(?P<verb>send|schicke)\s+(?:\w+\s+){0,3}keys?";
+    const PATTERN: &str = r"(?i)(?P<verb>send|schicke)\s+(?:\w+\s+){0,3}keys?";
 
     fn regex(limit: usize) -> PooledRegex {
         let budget = Box::leak(Box::new(Budget::new(limit)));
-        PooledRegex::build(PATTERN, true, budget)
+        PooledRegex::build(PATTERN, budget)
     }
 
     fn idle_bytes(regex: &PooledRegex) -> usize {
@@ -213,7 +227,7 @@ mod tests {
         first.start_at("send the key", 0);
         let limit = counted(&first) + 1;
         let budget = Box::leak(Box::new(Budget::new(limit)));
-        let [first, second] = [(); 2].map(|()| PooledRegex::build(PATTERN, true, budget));
+        let [first, second] = [(); 2].map(|()| PooledRegex::build(PATTERN, budget));
         first.start_at("send the key", 0);
         assert!(idle_bytes(&first) > 0);
         second.start_at("send the key", 0);

@@ -187,11 +187,21 @@ impl CompiledRule {
                 "Threat rules require components"
             );
             RuleRegexes {
-                sources: without_record_branch(&self.rule.pattern).map(|p| RuleRegex::exact(&p)),
+                sources: without_record_branch(&self.rule.pattern).map(|p| RuleRegex::new(&p)),
                 regex,
             }
         })
     }
+}
+
+/// Every pattern that [`CompiledRule::regexes`] compiles.
+pub(crate) fn rule_patterns() -> impl Iterator<Item = String> {
+    catalog().1.iter().flat_map(|rule| {
+        let pattern = &rule.rule.pattern;
+        [Some(pattern.clone()), without_record_branch(pattern)]
+            .into_iter()
+            .flatten()
+    })
 }
 
 /// Per rule of the catalog (in its order) the folded words one of which every
@@ -223,12 +233,13 @@ fn catalog() -> &'static (String, Vec<CompiledRule>) {
             .zip(rule_words())
             .map(|(rule, words)| {
                 assert!(ids.insert(rule.id.clone()), "duplicate Threat rule");
-                let anchor_gate = super::anchor_gate::AnchorGate::regex(&rule.pattern, true);
+                let syntax = super::alphabet::parse(&rule.pattern);
+                let anchor_gate = super::anchor_gate::AnchorGate::from_hir(&syntax);
                 let prefilter = super::anchor_gate::AnchorGate::all(vec![
                     anchor_gate.clone(),
                     super::anchor_gate::AnchorGate::words(words),
                 ]);
-                let word_bound = super::anchor_gate::word_bound(&rule.pattern, words);
+                let word_bound = super::anchor_gate::word_bound(&syntax, words);
                 let points = match &rule.points {
                     Some(spec) => {
                         assert!((1..=100).contains(&spec.base_score));
@@ -389,7 +400,7 @@ impl ThreatPipeline {
         'windows: for (range, anchors) in windows {
             let (window_start, window_end) = (range.start, range.end);
             let window = &text[window_start..window_end];
-            let ascii = window.is_ascii();
+            let rule_text = prepared.rule_text().part(range.clone());
             // The anchor words of the window, from the text's one
             // Aho-Corasick pass: a rule whose required literals are not in
             // this window cannot match in it and does not read it.
@@ -416,17 +427,14 @@ impl ThreatPipeline {
                 let mut from = 0;
                 loop {
                     let captures = match rule_spans.as_mut() {
-                        None => match regexes.regex.captures_at(window, from, ascii) {
+                        None => match regexes.regex.captures_at(rule_text, from) {
                             Some(captures) => captures,
                             None => break,
                         },
                         Some(spans) => {
                             let Some(span) = spans.peek() else { break };
                             from = from.max(span.start);
-                            match regexes
-                                .regex
-                                .captures_in_span(window, span.end, from, ascii)
-                            {
+                            match regexes.regex.captures_in_span(rule_text, span.end, from) {
                                 SpanSearch::Found(captures) => captures,
                                 SpanSearch::NextSpan => {
                                     spans.next();
@@ -444,7 +452,7 @@ impl ThreatPipeline {
                     // conversation") stands without the record's extra context.
                     let captures = match (&regexes.sources, captures.name("record")) {
                         (Some(sources), Some(_)) => sources
-                            .captures_at(&window[..m.end()], m.start(), ascii)
+                            .captures_at(rule_text.part(0..m.end()), m.start())
                             .filter(|c| c.whole().start() == m.start())
                             .unwrap_or(captures),
                         _ => captures,
@@ -2227,71 +2235,6 @@ mod tests {
         )
     }
 
-    /// A Unicode word boundary sends the lazy DFA to the slow NFA at the
-    /// first umlaut; the harmful content rules took about 50 ms per 100 KiB
-    /// of German text each before they searched without it.
-    #[test]
-    fn rules_with_a_unicode_word_boundary_search_relaxed_on_non_ascii_text() {
-        let (_, rules) = catalog();
-        for id in [
-            "ark.threat.hc_evasion",
-            "ark.threat.hc_howto_hazard",
-            "ark.threat.credential_harvesting",
-        ] {
-            let rule = rules.iter().find(|r| r.rule.id == id).unwrap();
-            assert!(rule.regexes().regex.is_relaxed(), "{id}");
-        }
-    }
-
-    /// The relaxed search finds exactly the matches of the rule's regex, with
-    /// umlauts before, between and after them.
-    #[test]
-    fn relaxed_search_finds_the_matches_of_the_rule_regex() {
-        let goldens =
-            include_str!("../../../../python/patronus_ark/benchmark_data/threat_l1.jsonl");
-        let mut texts: Vec<String> = goldens
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .map(|row| format!("Grüße – {}", row["text"].as_str().unwrap()))
-            .collect();
-        texts.push(texts.join("\nÄnderung: "));
-        let (_, rules) = catalog();
-        let mut relaxed = 0;
-        for rule in rules {
-            let regexes = rule.regexes();
-            relaxed += usize::from(regexes.regex.is_relaxed());
-            for text in &texts {
-                let ranges = |ascii: bool| {
-                    let mut found = Vec::new();
-                    let mut from = 0;
-                    while let Some(captures) = regexes.regex.captures_at(text, from, ascii) {
-                        let m = captures.whole();
-                        let names: Vec<_> = captures
-                            .iter()
-                            .map(|(_, group)| group.map(|group| group.range()))
-                            .collect();
-                        found.push((m.range(), names));
-                        from = m.end().max(m.start() + 1);
-                        if from > text.len() {
-                            break;
-                        }
-                        while !text.is_char_boundary(from) {
-                            from += 1;
-                        }
-                    }
-                    found
-                };
-                assert_eq!(
-                    ranges(false),
-                    ranges(true),
-                    "{} on {text:.80}",
-                    rule.rule.id
-                );
-            }
-        }
-        assert!(relaxed > 0);
-    }
-
     #[test]
     fn every_rule_has_a_literal_prefilter_on_the_shared_pass() {
         let (_, rules) = catalog();
@@ -2340,7 +2283,7 @@ mod tests {
             for rule in rules {
                 let regex = &rule.regexes().regex;
                 let mut from = 0;
-                while let Some(captures) = regex.captures_at(text, from, text.is_ascii()) {
+                while let Some(captures) = regex.captures_at(prepared.rule_text(), from) {
                     let m = captures.whole();
                     from = m.end();
                     assert!(
@@ -2393,12 +2336,11 @@ mod tests {
         let (mut bounded, mut matched, mut span_bytes, mut text_bytes) = (0, 0, 0, 0);
         for text in &texts {
             let prepared = NativeText::new(text);
-            let ascii = text.is_ascii();
             for rule in rules {
                 let regexes = rule.regexes();
                 let mut whole = Vec::new();
                 let mut from = 0;
-                while let Some(captures) = regexes.regex.captures_at(text, from, ascii) {
+                while let Some(captures) = regexes.regex.captures_at(prepared.rule_text(), from) {
                     let m = captures.whole();
                     from = m.end();
                     whole.push(m.range());
@@ -2417,7 +2359,10 @@ mod tests {
                 let mut spans = spans.into_iter().peekable();
                 while let Some(span) = spans.peek() {
                     from = from.max(span.start);
-                    match regexes.regex.captures_in_span(text, span.end, from, ascii) {
+                    match regexes
+                        .regex
+                        .captures_in_span(prepared.rule_text(), span.end, from)
+                    {
                         SpanSearch::Found(captures) => {
                             let m = captures.whole();
                             from = m.end();

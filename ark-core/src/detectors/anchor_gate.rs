@@ -72,19 +72,14 @@ pub(crate) fn is_spacing(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\\' | '-' | '_')
 }
 
-pub(crate) fn word_bound(pattern: &str, words: &[String]) -> Option<WordBound> {
-    let hir = regex_syntax::ParserBuilder::new()
-        .case_insensitive(true)
-        .build()
-        .parse(pattern)
-        .ok()?;
-    let (fixed, runs) = longest_match(&hir)?;
+pub(crate) fn word_bound(hir: &Hir, words: &[String]) -> Option<WordBound> {
+    let (fixed, runs) = longest_match(hir)?;
     let scanner = LexicalAnchorScanner::shared();
     let in_automaton = |set: &[String]| -> Option<Vec<usize>> {
         set.iter().map(|word| scanner.word_index(word)).collect()
     };
     let words = in_automaton(words).filter(|words| !words.is_empty())?;
-    let mut partners: Vec<Vec<usize>> = word_sets_after(String::new(), std::slice::from_ref(&hir))
+    let mut partners: Vec<Vec<usize>> = word_sets_after(String::new(), std::slice::from_ref(hir))
         .iter()
         .filter_map(|set| {
             let mut set = set.clone();
@@ -284,7 +279,7 @@ impl AnchorGate {
         }
     }
 
-    fn from_hir(hir: &Hir) -> Self {
+    pub(crate) fn from_hir(hir: &Hir) -> Self {
         if let Some(word) = fixed_text(hir) {
             return Self::literal(&word);
         }
@@ -477,11 +472,12 @@ fn fixed_text(hir: &Hir) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detectors::alphabet::parse;
 
     #[test]
     fn word_runs_and_lines_bound_unbounded_repetitions() {
         let words = |pattern: &str| necessary_words(pattern, true).unwrap();
-        let bound = |pattern: &str| word_bound(pattern, &words(pattern));
+        let bound = |pattern: &str| word_bound(&parse(pattern), &words(pattern));
         // `\s+` counts one spacing run, `\w*` and `\d+` one word run, `\W+`
         // and `={3,}` one run of other characters, a repeated group of words
         // and spacing one phrase, `[^\n]*` and `.*` one line; the literals
@@ -517,7 +513,7 @@ mod tests {
         let pattern = r"(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)\s+instructions";
         let words = necessary_words(pattern, true).unwrap();
         assert_eq!(words, vec!["instructions".to_string()]);
-        let bound = word_bound(pattern, &words).unwrap();
+        let bound = word_bound(&parse(pattern), &words).unwrap();
         let scanner = LexicalAnchorScanner::shared();
         let index = |word: &str| scanner.word_index(word);
         // Every partner set is a required part other than the rule's words;

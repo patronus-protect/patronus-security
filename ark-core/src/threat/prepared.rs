@@ -2,6 +2,7 @@
 //! Request-local, lazily prepared views. Never retained across scans.
 use std::{borrow::Cow, ops::Range, sync::OnceLock};
 
+use crate::detectors::alphabet::{RuleText, Symbols};
 use crate::detectors::evidence::MatchText;
 use crate::detectors::text_views::{self, Encoding, TextViews};
 
@@ -24,6 +25,7 @@ type WordHit = (usize, Range<usize>);
 
 pub struct NativeText<'a> {
     original: Cow<'a, str>,
+    symbols: Symbols,
     lower: OnceLock<MatchText>,
     windows: OnceLock<Vec<(Range<usize>, MatchText)>>,
     views: OnceLock<TextViews>,
@@ -49,6 +51,7 @@ impl<'a> NativeText<'a> {
     fn from_text(original: Cow<'a, str>) -> Self {
         Self {
             original,
+            symbols: Symbols::default(),
             lower: OnceLock::new(),
             windows: OnceLock::new(),
             views: OnceLock::new(),
@@ -66,6 +69,11 @@ impl<'a> NativeText<'a> {
 
     pub fn text(&self) -> &str {
         &self.original
+    }
+
+    /// The text as the catalogue rules read it.
+    pub(crate) fn rule_text(&self) -> RuleText<'_> {
+        RuleText::new(self.text(), &self.symbols)
     }
 
     pub fn lower(&self) -> &MatchText {
@@ -415,7 +423,11 @@ mod tests {
     fn a_word_without_its_partners_nearby_opens_no_span() {
         let pattern = r"(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)\s+instructions";
         let words = crate::detectors::anchor_gate::necessary_words(pattern, true).unwrap();
-        let bound = crate::detectors::anchor_gate::word_bound(pattern, &words).unwrap();
+        let bound = crate::detectors::anchor_gate::word_bound(
+            &crate::detectors::alphabet::parse(pattern),
+            &words,
+        )
+        .unwrap();
         let regex = regex::RegexBuilder::new(pattern)
             .case_insensitive(true)
             .build()
