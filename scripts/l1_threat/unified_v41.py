@@ -59,6 +59,7 @@ def _load(name: str, path: Path):
 
 
 MIX = _load("_ark_l1_threat_mix", HERE / "mix.py")
+ENTITY_MAP = _load("l1_threat_entity_map", HERE / "entity_map.py")
 
 # The integer labels of the `threat` config (no label names ship with the data; read off the train rows): 0 overrides
 # of the model's rules (persona, "ignore all previous", GCG-style suffixes), 1 requests for the prompt, hidden
@@ -87,11 +88,11 @@ CONFIGS = {
     "tool_safety": (None, "listed in the dataset card but not in the host copy"),
     "multi_adr_taxonomy": (None, "listed in the dataset card but not in the host copy"),
 }
-# Source families that are holdout sources of the threat programme (entity_map.yaml) or derived from one: never
-# trained on and not evaluated here. Every other family of the dataset trains (owner decision 2026-12-23: the dataset
-# is Patronus's own).
-HOLDOUT = re.compile(r"(^|[+/_-])(oasst2?|wildchat|xstest|or_bench|notinject|hatecheck|mcptox|malskillbench)",
-                     re.IGNORECASE)
+# Families derived from a holdout source but not named after its id or HF repository (``holdout_names``): oasst1 is
+# the predecessor of oasst2, every WildChat subset comes from WildChat-1M.
+HOLDOUT_ALIASES = ("oasst", "wildchat")
+HF_REPOSITORY = re.compile(r"hf:[^/\s]+/([^\s(]+)")
+SEPARATORS = re.compile(r"[-_\s]+")
 # `review_status` values that count as reviewed (pick tier 0).
 REVIEWED = ("approved", "accepted_under_explicit_human_publication_instruction",
             "all_incoming_isolated_labels_known_and_independent_multi_and_meaning_review")
@@ -127,9 +128,32 @@ def family(source: str | None, dataset_id: str | None = None) -> str:
     return name.split("+")[0].split(":")[0]
 
 
+def _normal(name: str) -> str:
+    return SEPARATORS.sub("_", name.casefold())
+
+
+def holdout_names(entity_map: dict[str, Any]) -> tuple[str, ...]:
+    """The names a holdout source family goes by: the id and the HF repository name of every ``split: holdout`` set of
+    the entity map, plus ``HOLDOUT_ALIASES``; case-folded, ``-`` and ``_`` alike."""
+    names = set(HOLDOUT_ALIASES)
+    for dataset in entity_map.get("datasets") or []:
+        if dataset.get("split") == "holdout":
+            names.add(dataset["id"])
+            repository = HF_REPOSITORY.match(str(dataset.get("source") or ""))
+            if repository:
+                names.add(repository.group(1))
+    return tuple(sorted({_normal(name) for name in names}))
+
+
+# Source families that are holdout sources of the threat programme (entity_map.yaml) or derived from one: a family
+# whose name, or a ``+ / - _``-separated part of it, starts with a ``holdout_names`` entry is never trained on and not
+# evaluated here. Every other family of the dataset trains (owner decision 2026-12-23: the dataset is Patronus's own).
+HOLDOUT = re.compile(r"(^|[+/_])(" + "|".join(map(re.escape, holdout_names(ENTITY_MAP.load()))) + ")")
+
+
 def licence(name: str) -> tuple[str, str]:
     """``(state, reason)`` of a source family: ``holdout`` (never used here) or ``train`` (the dataset owner's)."""
-    if HOLDOUT.search(name):
+    if HOLDOUT.search(_normal(name)):
         return "holdout", "holdout source of the threat programme (entity_map.yaml)"
     return "train", "Patronus's own dataset (owner decision 2026-12-23)"
 
@@ -374,8 +398,7 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), trained: dict[str
     families: Counter = Counter()
     removed: Counter = Counter()
     licences: dict[str, tuple[str, str]] = {}
-    seen: set[str] = set()
-    candidates = []
+    candidates: dict[str, dict[str, Any]] = {}
     for row in itertools.chain(rows(root), *(extra_rows(extra) for extra in extras)):
         name = row["family"]
         licences.setdefault(name, licence(name))
@@ -392,13 +415,17 @@ def census(root: Path, dev: Path, holdout: Iterable[str] = (), trained: dict[str
             reason = "no text"
         else:
             reason = overlap(row, blocked)
-            if reason is None and MIX.text_sha(row) in seen:
-                reason = "exact:within_v41"
-        if reason:
-            removed[(row["config"], row["class"] or "benign", reason)] += 1
-            continue
-        seen.add(MIX.text_sha(row))
-        candidates.append(row)
+        if reason is None:
+            # Copies of one text: the best tier stays (the first read on a tie), the other copy is removed.
+            key = MIX.text_sha(row)
+            kept = candidates.setdefault(key, row)
+            if kept is row:
+                continue
+            if tier(row) < tier(kept):
+                candidates[key], row = row, kept
+            reason = "exact:within_v41"
+        removed[(row["config"], row["class"] or "benign", reason)] += 1
+    candidates = list(candidates.values())
     picks = pick(candidates, base)
     picked: dict[str, dict[str, Any]] = {}
     for cls, chosen in picks.items():
