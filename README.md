@@ -144,13 +144,15 @@ personal data and secrets, stop prompt injection and moderate content, without a
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><img src="https://avatars.githubusercontent.com/u/207902832?s=96&amp;v=4" width="44" height="44" alt="Pi"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><b>Pi</b></a><br>
       <sub>Packages for the<br>Pi coding agent</sub><br><br>
-      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><img src="https://img.shields.io/badge/from%20source-npm%20planned-64748b?style=flat-square&amp;logo=npm&amp;logoColor=white" alt="from source, npm release planned"></a>
+      <a href="https://www.npmjs.com/package/@patronus-protect/pi-privacy"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-privacy?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=privacy" alt="privacy on npm"></a><br>
+      <a href="https://www.npmjs.com/package/@patronus-protect/pi-security"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-security?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=security" alt="security on npm"></a><br>
+      <a href="https://www.npmjs.com/package/@patronus-protect/pi-moderation"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-moderation?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=moderation" alt="moderation on npm"></a>
     </td>
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><img src="https://avatars.githubusercontent.com/u/149120496?s=96&amp;v=4" width="44" height="44" alt="Mastra"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><b>Mastra</b></a><br>
       <sub>Processors for<br>TypeScript agents</sub><br><br>
-      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><img src="https://img.shields.io/badge/from%20source-npm%20planned-64748b?style=flat-square&amp;logo=npm&amp;logoColor=white" alt="from source, npm release planned"></a>
+      <a href="https://www.npmjs.com/package/@patronus-protect/mastra"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fmastra?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=guardrails" alt="guardrails on npm"></a>
     </td>
   </tr>
 </table>
