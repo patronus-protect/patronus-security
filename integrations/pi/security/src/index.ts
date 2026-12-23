@@ -8,6 +8,8 @@ import { NOTE, Patronus, textOf } from "./shared/patronus.ts";
 
 // Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together.
 const PRIOR = 64;
+// The tools whose output is that of a shell command.
+const SHELLS = ["bash", "powershell"];
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "security", ["wolf"]);
@@ -17,7 +19,7 @@ export default function (pi: ExtensionAPI) {
 
   const withheld = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
   pi.on("tool_result", (event, ctx) => patronus.run(ctx, (guard) => {
-    const checked = guard.toolResult(textOf(event.content));
+    const checked = guard.toolResult(textOf(event.content), SHELLS.includes(event.toolName));
     return checked.blocked ? withheld(NOTE.tool(checked.found)) : undefined;
   }, withheld));
 

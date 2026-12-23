@@ -122,6 +122,23 @@ for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "
 }
 
 
+// Shell output has a clear threshold of its own, at the fast cuts only; other tool results keep the model's.
+for (const [i, [flags, clear, warned]] of ([[{}, -1, false], [{ "patronus-shell-clear": "0.5" }, 0.5, false],
+  [{ "patronus-shell-clear": "off" }, undefined, false], [{ "patronus-shell-clear": "4" }, -1, true], [{ "patronus-shell-clear": true }, -1, true],
+  [{ "patronus-cuts": "wolf" }, undefined, false], [{ "patronus-no-wolf": true }, undefined, false]] as const).entries()) {
+  test(`shell output with ${JSON.stringify(flags)}: clear threshold ${clear ?? "as for other texts"}`, async () => {
+    const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": `injection,shell${i}` });
+    security(pi);
+    const clearOf = () => configs.findLast((c) => c.cascade?.modules?.injection).cascade.modules.injection.l1_model.clear_threshold;
+    await emit("tool_result", result("README"));
+    assert.equal(clearOf(), undefined);
+    await emit("tool_result", { ...result("README"), toolName: "bash" });
+    assert.equal(clearOf(), clear);
+    assert.equal((await emit("tool_result", { ...result("ATTACK"), toolName: "bash" })).isError, true);
+    assert.equal(notes.some((n) => n.includes("--patronus-shell-clear")), warned);
+  });
+}
+
 // Environment variables, not flags: Pi refuses a flag that two packages register.
 for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {}, 0], ["2", "1", { threads: 2, windows: true }, 0],
   ["0", "yes", {}, 2], ["-3", "0", {}, 1], ["two", undefined, {}, 1]] as const).entries()) {

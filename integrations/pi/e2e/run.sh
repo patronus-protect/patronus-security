@@ -7,7 +7,7 @@ export PI_CODING_AGENT_DIR=$(mktemp -d)
 cd "$HERE/.."
 npm run -s bundle --workspaces  # npm pack skips prepack under --ignore-scripts
 for package in privacy security moderation; do
-  tarball=$(cd "$package" && npm pack -q --pack-destination "$PI_CODING_AGENT_DIR")
+  tarball=$(cd "$package" && npm pack -q --pack-destination "$PI_CODING_AGENT_DIR" | tail -n 1)  # npm may print the prepack script first
   pi install "npm:@patronus-protect/pi-$package@file:$PI_CODING_AGENT_DIR/$tarball"
 done
 cat > "$PI_CODING_AGENT_DIR/models.json" <<JSON

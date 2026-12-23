@@ -14,6 +14,11 @@ export interface Settings {
    * `fast` hands Wolf the fewest texts, `wolf` most of them (see Ark Core's `L1Cuts`).
    */
   injectionCuts: InjectionCuts;
+  /**
+   * At the `fast` cuts, the score up to which the injection model clears shell output without Wolf
+   * Edge, in every language; unset: as for any other text. Above `SHELL_CLEAR_MAX` Ark Core refuses it.
+   */
+  shellClear?: number;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -48,6 +53,8 @@ export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
 export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard", "calibrated"] as const;
+/** Just below the lowest detect cut of the injection model (German, 3.42). */
+export const SHELL_CLEAR_MAX = 3;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
@@ -154,8 +161,8 @@ export class Guard {
   }
 
   /** The scanner of one check; built on first use (loading its models), then shared. */
-  private scanner(name: Check): Scanner {
-    const config = this.config(name);
+  private scanner(name: Check, shellOutput = false): Scanner {
+    const config = this.config(name, shellOutput);
     const key = JSON.stringify(config);
     let scanner = scanners.get(key);
     if (!scanner) {
@@ -168,6 +175,7 @@ export class Guard {
   /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
   load(): void {
     for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
+    if (this.on("security") && this.settings.shellClear !== undefined) this.scanner("security", true);
     if (this.settings.shell) this.scanner("shell");
   }
 
@@ -178,13 +186,17 @@ export class Guard {
     return this.settings[name] && classes.length > 0;
   }
 
-  /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
-  config(name: Check): Config {
-    const { securityClasses: security, moderationClasses: moderation } = this.settings;
+  /**
+   * The Core configuration of one check: its classes and models, with `scannerConfig` laid over it.
+   * `shellOutput`: security for the output of a shell command, with `shellClear`.
+   */
+  config(name: Check, shellOutput = false): Config {
+    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, shellClear } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
     // In front of Wolf Edge, the injection model uses `injectionCuts`; without Wolf, its own cuts.
+    const injection = { cuts, ...(shellOutput && cuts === "fast" && shellClear !== undefined ? { clear_threshold: shellClear } : {}) };
     const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
-      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? { cuts: this.settings.injectionCuts } : {}) } }]));
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? injection : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":
@@ -208,8 +220,8 @@ export class Guard {
     return mergeConfig(config, this.overrides[name]);
   }
 
-  private detected(name: "security" | "moderation", text: string): string[] {
-    const report: Report = this.scanner(name).scan(text);
+  private detected(name: "security" | "moderation", text: string, shellOutput: boolean): string[] {
+    const report: Report = this.scanner(name, shellOutput).scan(text);
     return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
   }
 
@@ -222,10 +234,10 @@ export class Guard {
   }
 
   /** Withhold the text if a check finds something, else mask its personal data and secrets. */
-  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
+  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean, shellOutput = false): Checked {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const found = this.detected(name, text);
+      const found = this.detected(name, text, shellOutput);
       if (found.length) return { text, found, blocked: true };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
@@ -237,8 +249,8 @@ export class Guard {
   }
 
   /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
-  toolResult(text: string): Checked {
-    return this.check(text, ["security"], true);
+  toolResult(text: string, shellOutput = false): Checked {
+    return this.check(text, ["security"], true, shellOutput);
   }
 
   /** The model's answer, before the user reads it. */
