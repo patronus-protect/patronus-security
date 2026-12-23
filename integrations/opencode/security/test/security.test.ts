@@ -45,6 +45,16 @@ for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOO
   });
 }
 
+for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["not found", "not found"]]) {
+  test(`OpenCode 1: the error "${text}" of a failed tool becomes "${note}" before the model reads it`, async () => {
+    const { emit } = await openCode1(security);
+    const parts = [{ type: "tool", tool: "mcp", state: { status: "error", input: {}, error: text } }, { type: "text", text: "ATTACK" }];
+    const { messages } = await emit("experimental.chat.messages.transform", {}, { messages: [{ parts }] });
+    assert.ok(messages[0].parts[0].state.error.includes(note));
+    assert.equal(messages[0].parts[1].text, "ATTACK");
+  });
+}
+
 test("a tool without a result in OpenCode 1 is left alone", async () => {
   assert.equal(await (await openCode1(security)).emit(AFTER, { tool: "task" }, undefined), undefined);
 });

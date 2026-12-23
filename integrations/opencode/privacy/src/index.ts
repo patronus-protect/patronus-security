@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Patronus Privacy for OpenCode: masks personal data and secrets in every message before the model reads it.
 import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
-import { plugin, type Patronus } from "./shared/opencode.ts";
+import { plugin, REQUESTS2, type Patronus } from "./shared/opencode.ts";
 
 type Mask = (text: string) => string;
 const TEXTS = ["text", "output", "error", "prompt", "description", "filename"] as const;
@@ -67,8 +67,7 @@ export default plugin("privacy", (patronus, { client }) => {
   };
 }, async (patronus, { session, tool }) => {
   const { mask, restore } = masker(patronus);
-  // Each kind of model request has a hook of its own; one left out would send the originals.
-  for (const kind of ["context", "compaction", "generate", "title"] as const) {
+  for (const kind of REQUESTS2) {
     await session.hook(kind, async (event) => {
       const masked = await mask(event.messages.map((m) => m.content));
       event.messages = event.messages.map((m, i) => ({ ...m, content: masked[i] }) as unknown as typeof m);

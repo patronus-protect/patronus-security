@@ -1,6 +1,6 @@
 # Patronus Moderation: content moderation for OpenCode
 
-Blocks toxic, hateful or harmful messages, and in OpenCode 1 such answers too. It runs on your CPU: no
+Blocks toxic, hateful or harmful messages and answers. It runs on your CPU: no
 API key, nothing sent anywhere.
 
 ## Install
@@ -20,8 +20,8 @@ OpenCode 2, in `opencode.json`:
 ## What it checks
 
 - **Your messages:** a notice takes the place of a toxic or harmful message, which is not sent to the model.
-- **Answers, in OpenCode 1 only:** a notice takes the place of such an answer in the session. It has already
-  streamed to your screen. OpenCode 2 gives plugins no way to change an answer.
+- **Answers:** the model never reads such an answer again. You have already seen it, because it streamed to
+  your screen. OpenCode 1 then replaces it by a notice; OpenCode 2 shows the notice below it.
 
 ```text
 Patronus Moderation blocked this message (toxic_language). It was not sent to the model.

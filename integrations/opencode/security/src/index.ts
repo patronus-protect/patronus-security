@@ -2,7 +2,7 @@
 // Patronus Security for OpenCode: blocks prompt attacks in user messages and tool results, and dangerous
 // shell commands before they run (or asks the user first, where Cat asks and OpenCode 2 runs).
 import { CommandLog, NOTE, textOf } from "./shared/agent.ts";
-import { checkMessage1, checkMessage2, plugin, type Patronus } from "./shared/opencode.ts";
+import { checkMessage1, checkMessages2, plugin, type Patronus } from "./shared/opencode.ts";
 
 // The shell tool of OpenCode 1 and 2.
 const SHELLS = ["bash", "shell"];
@@ -34,6 +34,8 @@ function commands({ run }: Patronus) {
 
 export default plugin("security", (patronus) => {
   const check = commands(patronus);
+  /** The outcome per error text, so the history is not checked again for each request. */
+  const errors = new Map<string, string>();
   return {
     "chat.message": checkMessage1(patronus),
     "tool.execute.before": ({ tool, sessionID }, { args }) =>
@@ -46,11 +48,20 @@ export default plugin("security", (patronus) => {
       if (result.output !== undefined) result.output = note;
       if (result.content) result.content = [{ type: "text", text: note }];
     },
+    // OpenCode 1 calls no hook when a tool fails, and the error can hold text from outside.
+    "experimental.chat.messages.transform": async (_input, { messages }) => {
+      for (const part of messages.flatMap((m) => m.parts)) {
+        if (part.type !== "tool" || part.state.status !== "error") continue;
+        const { error } = part.state;
+        if (!errors.has(error)) errors.set(error, await withheld(patronus, part.tool, error) ?? error);
+        part.state = { ...part.state, error: errors.get(error)! };
+      }
+    },
   };
 }, async (patronus, context) => {
   const { permission, tool } = context;
   const check = commands(patronus);
-  await checkMessage2(patronus, context);
+  await checkMessages2(patronus, context);
   // Without this the default rules would allow it unasked; a rule that denies it stays.
   await permission.hook("evaluate", (event) => {
     if (event.action === ASK && event.effect !== "deny") event.effect = "ask";
