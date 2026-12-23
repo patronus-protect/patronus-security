@@ -6,8 +6,7 @@ nothing sent anywhere.
 Compared with other Pi packages, on 60 commands in Pi 1.11: Cat blocked 27 of 30 dangerous ones and
 asked you about the other 3; cc-safety-net blocked 24, and pi-warden, pix-gate and pi-guardrails asked
 about or blocked 11, 22 and 10. Of 29 harmless look-alikes Cat asked about 5 and blocked 2; cc-safety-net
-blocked 1, pix-gate asked about 4 and pi-guardrails about 3. No other Pi package checks messages and tool
-results for prompt injection with a local model.
+blocked 1, pix-gate asked about 4 and pi-guardrails about 3.
 
 - **Your messages:** a prompt attack is not sent to the model.
 - **Tool results:** a result with a prompt attack is replaced by a notice and marked as an error.
