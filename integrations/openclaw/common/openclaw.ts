@@ -27,11 +27,14 @@ export const plugin = (check: Check, hooks: (patronus: Patronus, api: OpenClawPl
   },
 }) satisfies OpenClawPluginDefinition;
 
+/** What Moderation tells the model to say in place of an answer; OpenClaw sends it as a message, which Security must not take for an attack. */
+export const REPLACE = "Reply with only this sentence: Patronus Moderation removed this answer.";
+
 /** Blocks a user message the check finds something in; the user gets the note, the model nothing. */
 export function checkMessage({ name, run }: Patronus, api: OpenClawPluginApi): void {
   const block = (message: string) => ({ outcome: "block" as const, reason: `Patronus ${name}`, message });
   api.on("before_agent_run", ({ prompt }) => run(async (guard) => {
-    const { blocked, found } = await guard.input(prompt);
+    const { blocked, found } = await guard.input(prompt.replace(REPLACE, ""));
     return blocked ? block(NOTE.input(name, found)) : { outcome: "pass" as const };
   }, block), LONG);
 }
