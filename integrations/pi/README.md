@@ -104,9 +104,17 @@ Measured in Pi 1.11 with default settings, one package at a time:
 | @xynogen/pix-gate | – | – | 22 | 4 |
 | @aliou/pi-guardrails | – | – | 10 | 3 |
 
-"–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples, partly
-from our own test data, so expect a smaller lead on yours. False alarms, method, versions and where the
-others are ahead: [COMPARISON.md](COMPARISON.md).
+Prompt injection in tool results, 500 public attacks and 500 harmless texts fetched with `curl`:
+
+| Package | Attacks stopped | False alarms |
+|---|---:|---:|
+| **Patronus**, `--patronus-cuts wolf` | **441 / 500** | 15 / 500 |
+| **Patronus**, default | 136 / 500 | 7 / 500 |
+| pi-warden | 25 / 500 | **1 / 500** |
+
+"–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples for the
+first table, partly from our own test data, so expect a smaller lead on yours. False alarms, method,
+versions and where the others are ahead: [COMPARISON.md](COMPARISON.md).
 
 ## How well and how fast it works
 
@@ -157,6 +165,26 @@ PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
 
 An unusable value gives a warning and Ark Core's default. Times: Ark Core's check alone, one thread, on an
 AWS c7i.8xlarge.
+
+### Memory
+
+Only what is switched on is loaded. Memory of the checks on top of Node's own 82 MB, measured with the
+packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself:
+
+| Packages and flags | Loaded | After 32 texts, one of 16,000 characters |
+|---|---:|---:|
+| Privacy | 95 MB | 143 MB |
+| Security | 302 MB | 353 MB |
+| Security with `--patronus-no-wolf` | 203 MB | 248 MB |
+| Moderation | 266 MB | 334 MB |
+| Moderation with `--patronus-no-tiger` | 173 MB | 244 MB |
+| All three | 544 MB | 698 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 404 MB | 552 MB |
+| All three with `--patronus-cuts wolf` | 544 MB | 1,044 MB |
+
+Wolf keeps the working memory of the longest text it has read until Pi ends, so a long text that reaches
+it adds about 350 MB once; `PATRONUS_PARALLEL_WINDOWS=1` adds about 600 MB. At the default cuts few texts
+reach Wolf, so this happens less often, but it can happen.
 
 ## Limits
 

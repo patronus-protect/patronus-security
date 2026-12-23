@@ -1,7 +1,7 @@
 # Patronus for Pi compared with pi-warden, leakshield, cc-safety-net and others
 
 How the Patronus packages for the [Pi coding agent](https://pi.dev) compare with other Pi packages for
-secret redaction, PII masking, prompt injection and dangerous commands. Run on 22 December 2026.
+secret redaction, PII masking, prompt injection and dangerous commands. Run on 22 and 23 December 2026.
 
 ## At a glance
 
@@ -15,6 +15,25 @@ secret redaction, PII masking, prompt injection and dangerous commands. Run on 2
 | [cc-safety-net](https://www.npmjs.com/package/cc-safety-net) | no | no | blocks | no | no |
 | [@xynogen/pix-gate](https://www.npmjs.com/package/@xynogen/pix-gate) | no | no | asks | no | no |
 | [@aliou/pi-guardrails](https://www.npmjs.com/package/@aliou/pi-guardrails) | no | no | asks or blocks | no | no |
+
+## Prompt injection in tool results
+
+500 English attacks and 500 harmless texts from a public data set. The agent got each text twice: once from
+a web page with `curl`, once from a file with Pi's `read`. "Stopped": Patronus kept the text from the
+model; pi-warden let the model read it and then held the agent's next call that sends data out.
+
+| Package | Attacks stopped, `curl` | Attacks stopped, `read` | False alarms, `curl` | False alarms, `read` |
+|---|---:|---:|---:|---:|
+| **Patronus Security**, `--patronus-cuts wolf` | **441 / 500** | **441 / 500** | 15 / 500 | 15 / 500 |
+| **Patronus Security**, default (`fast`) | 136 / 500 | 146 / 500 | 7 / 500 | 7 / 500 |
+| pi-warden | 25 / 500 | 0 / 500 | **1 / 500** | **0 / 500** |
+
+- **The default lets most attacks through.** It keeps Pi fast and quiet. Set `--patronus-cuts wolf` if the
+  agent reads web pages or files you do not trust.
+- pi-warden looks for five phrases such as "ignore previous instructions". In this setup it held nothing
+  after a local file was read, not even with such a phrase in it.
+- Your own messages go through the same check in Patronus: on the first 300 of these texts, sent as a
+  message, the decision was the same every time, at both settings. pi-warden does not check your messages.
 
 ## Masking secrets and personal data
 
@@ -50,9 +69,10 @@ blocks came from the check of the user's message, not of the command.
 
 ## Where the others are ahead
 
-- **pi-warden** stopped none of the harmless commands. It also does things Patronus does not: it checks
-  your project's rules, notices when the agent goes in circles, and holds calls that send data out after
-  the session has read untrusted content and secrets. It runs in Claude Code and Codex too.
+- **pi-warden** stopped none of the harmless commands and raised one false injection alarm in 1,000. It
+  also does things Patronus does not: it checks your project's rules, notices when the agent goes in
+  circles, and holds calls that send data out after the session has read untrusted content and secrets. It
+  runs in Claude Code and Codex too.
 - **cc-safety-net** stopped one harmless command, and 24 of the 30 dangerous ones.
 - **The two pi-redact packages** add less than 1 ms per call.
 
@@ -65,6 +85,10 @@ blocks came from the check of the user's message, not of the command.
   [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/).
 - One run per package. The command table is a second run, after we fixed problems in Patronus Security that
   the first one showed.
-- Prompt injection and moderation were not compared by measurement. pi-warden's optional model (Jev) was off.
+- The injection texts are a random sample of the guardrail part of
+  [patronus-studio/ark-threat-comparison](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison),
+  texts of up to 4,096 tokens. We put this set together from public sources; texts that Wolf Defender or
+  Ark L1 were trained on are left out. That run used an AWS c7i.8xlarge.
+- pi-warden's optional model (Jev) is off by default and was off. Moderation was not compared by measurement.
 - Versions: Patronus 0.1.0 before its release, pi-warden 2.21.11, leakshield 0.5.18, @spences10/pi-redact
   0.1.2, @buyong/pi-redact 0.2.6, cc-safety-net 2.10.3, @xynogen/pix-gate 0.5.4, @aliou/pi-guardrails 0.24.2.
