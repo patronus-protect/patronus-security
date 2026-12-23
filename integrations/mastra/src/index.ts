@@ -21,15 +21,22 @@ export type PatronusOptions<TCategory, TStrategy> = {
   strategy?: TStrategy;
   /** `'missing'` (default) downloads missing models on the first check; `'never'` is for offline use. */
   download?: 'missing' | 'never';
+  /** Where the models are stored; unset: Ark Core's default folder. */
+  modelDir?: string;
   /** ONNX threads per model run, a positive whole number; unset: Ark Core's default, one (ark-api runs 2). */
   threads?: number;
   /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
   parallelWindows?: boolean;
+  /** Ark Core configuration keys laid over this processor's own; `null` removes a key. */
+  scannerConfig?: Record<string, unknown>;
 };
-type Models = Pick<PatronusOptions<never, never>, 'download' | 'threads' | 'parallelWindows'>;
+type Models = Pick<PatronusOptions<never, never>, 'download' | 'modelDir' | 'threads' | 'parallelWindows'>;
 export type PatronusTripwireMetadata = { processorId: string; found: string[] };
 
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
+
+/** The `scannerConfig` option of one processor as Guard's setting, which holds a key per check. */
+const overrides = (check: string, config: Record<string, unknown> = {}) => ({ scannerConfig: JSON.stringify({ [check]: config }) });
 
 /** Masked JSON as a value; as text where a mask replaced a bare number, which is no JSON any more. */
 function parsed(json: string): unknown {
@@ -47,7 +54,7 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
   constructor(strategy: Strategy, settings: Partial<Settings>, models: Models = {}) {
     this.strategy = strategy;
     this.guard = new Guard({ ...OFF, ...settings, download: models.download !== 'never',
-      onnxThreads: models.threads, parallelWindows: models.parallelWindows });
+      modelDir: models.modelDir ?? '', onnxThreads: models.threads, parallelWindows: models.parallelWindows });
   }
   protected flag(found: string[], abort: Abort) {
     const message = `${this.id} found ${found.join(', ')}`;
@@ -84,7 +91,7 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
 export class PatronusPrivacyProcessor extends PatronusProcessor<'patronus-privacy'> {
   readonly id = 'patronus-privacy';
   constructor(options: Omit<PatronusOptions<PrivacyCategory, Strategy>, keyof Models> = {}) {
-    super(options.strategy ?? 'redact', { privacy: true, ...(options.categories && { privacyCategories: options.categories }) });
+    super(options.strategy ?? 'redact', { privacy: true, ...overrides('privacy', options.scannerConfig), ...(options.categories && { privacyCategories: options.categories }) });
   }
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
   processToolResult = (args: ToolResultArgs) => this.checkToolResult(args);
@@ -109,7 +116,7 @@ export class PatronusSecurityProcessor extends PatronusProcessor<'patronus-secur
   private readonly getShellCommand;
   constructor(options: SecurityOptions = {}) {
     super(options.strategy ?? 'block', {
-      security: true, shell: !!options.getShellCommand, wolf: options.wolf ?? true,
+      ...overrides('security', options.scannerConfig), security: true, shell: !!options.getShellCommand, wolf: options.wolf ?? true,
       ...(options.cuts && { injectionCuts: options.cuts }),
       ...(options.categories && { securityClasses: options.categories }),
     }, options);
@@ -141,7 +148,7 @@ export class PatronusModerationProcessor extends PatronusProcessor<'patronus-mod
   readonly id = 'patronus-moderation';
   constructor(options: ModerationOptions = {}) {
     super(options.strategy ?? 'block', {
-      moderation: true, tigerGuard: options.tigerGuard ?? true,
+      ...overrides('moderation', options.scannerConfig), moderation: true, tigerGuard: options.tigerGuard ?? true,
       ...(options.categories && { moderationClasses: options.categories }),
     }, options);
   }

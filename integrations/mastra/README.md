@@ -91,11 +91,14 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
   | `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
 
   `fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
-  and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+  is also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
   and "Ark L1 (wolf) -> Wolf Edge").
 
 - `tigerGuard` (Moderation): Tiger Guard decides unclear cases. Default `true`.
 - `download`: `'missing'` (default) downloads missing models on the first check; `'never'` for offline use.
+- `modelDir` (Security and Moderation): where the models are stored. Unset: Ark Core's default folder.
+- `scannerConfig`: [Ark Core configuration keys](https://github.com/patronus-protect/patronus-security/blob/main/docs/reference/configuration.md)
+  laid over the processor's own, for example `{ wolf: { threshold: 0.7 } }`; `null` removes a key.
 - `threads`, `parallelWindows` (Security and Moderation): ONNX threads per model run and whether Wolf
   Defender and Tiger Guard read the windows of a long text side by side. Unset: Ark Core's defaults, one
   thread and one window after the other. `{ threads: 2, parallelWindows: true }` is what ark-api runs.

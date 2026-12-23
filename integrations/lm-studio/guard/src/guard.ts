@@ -52,7 +52,7 @@ export interface Settings {
 export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
-export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard", "calibrated"] as const;
+export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard"] as const;
 /** Just below the lowest detect cut of the injection model (German, 3.42). */
 export const SHELL_CLEAR_MAX = 3;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
@@ -193,10 +193,13 @@ export class Guard {
   config(name: Check, shellOutput = false): Config {
     const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, shellClear } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
+    // Ark Core refuses `cuts` without Wolf, so a `scannerConfig` that switches Wolf off drops them.
+    const laid = mergeConfig({ max_level: "l3", wolf: {} }, this.overrides.security);
+    const inFront = wolf && (laid.max_level ?? "l3") === "l3" && "wolf" in laid && laid.l3 !== false;
     // In front of Wolf Edge, the injection model uses `injectionCuts`; without Wolf, its own cuts.
     const injection = { cuts, ...(shellOutput && cuts === "fast" && shellClear !== undefined ? { clear_threshold: shellClear } : {}) };
     const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
-      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && wolf ? injection : {}) } }]));
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && inFront ? injection : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":

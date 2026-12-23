@@ -69,7 +69,7 @@ export class Patronus {
       // meanwhile when they are loaded. A failure is only logged: the first check tries again and fails closed.
       setTimeout(() => {
         try {
-          (this.guard ??= new Guard(this.settings(ctx))).load();
+          (this.guard ??= this.build(ctx)).load();
         } catch (error) {
           notify(ctx, `Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning");
         }
@@ -117,19 +117,27 @@ export class Patronus {
     return SHELL_CLEAR;
   }
 
+  /** A Guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
+  private build(ctx: ExtensionContext): Guard {
+    const guard = new Guard(this.settings(ctx));
+    if (guard.configError) notify(ctx, `Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${guard.configError}.`, "warning");
+    return guard;
+  }
+
   private settings(ctx: ExtensionContext): Partial<Settings> {
     const flag = this.pi.getFlag(`patronus-${this.check}`);
     const list = typeof flag === "string" && flag ? flag.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
     return { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: ctx.cwd,
       wolf: this.pi.getFlag("patronus-no-wolf") !== true, injectionCuts: this.cuts(ctx),
       ...(this.check === "security" ? { shellClear: this.shellClear(ctx) } : {}), tigerGuard: this.pi.getFlag("patronus-no-tiger") !== true,
-      // An environment variable, not a flag: Pi refuses a flag that two packages register.
+      // Environment variables, not flags: Pi refuses a flag that two packages register.
+      modelDir: process.env.PATRONUS_MODEL_DIR ?? "", scannerConfig: process.env.PATRONUS_SCANNER_CONFIG ?? "",
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(ctx) };
   }
 
   run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => T): T {
     try {
-      this.guard ??= new Guard(this.settings(ctx));
+      this.guard ??= this.build(ctx);
       return work(this.guard);
     } catch (error) {
       const note = NOTE.failed(this.name, error);

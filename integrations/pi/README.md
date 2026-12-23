@@ -53,11 +53,17 @@ With Wolf on, `--patronus-cuts` trades speed for detection:
 | `wolf` | 93.4 % | 2.25 % | 21.5 / 101.2 |
 
 `fast` keeps false alarms and latency low; `wolf` catches far more attacks at a higher cost. `wolf_hard`
-and `calibrated` are also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
+is also accepted. Numbers: [quality](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/quality.md), [speed](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/speed.md) ("Ark L1 (fast) -> Wolf Edge"
 and "Ark L1 (wolf) -> Wolf Edge").
 
-Set `PATRONUS_OFFLINE=1` to never download models; a missing model then makes the check fail, and the
-text is withheld.
+These environment variables apply to all three packages:
+
+| Variable | Effect |
+|---|---|
+| `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
+| `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
+| `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores (see [Speed](#speed)) |
+| `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`), laid over the packages' own; an unusable value gives a warning and is ignored |
 
 ## Step 3: Try it
 
