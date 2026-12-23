@@ -53,7 +53,7 @@ test("an injection is detected with the built-in L1 model", () => {
   assert.ok(report.decision.some((d) => d.module === "injection" && d.outcome === "detected"));
 });
 
-test("Wolf Defender Edge loads and scans", () => {
+test("Wolf Defender Edge loads and scans", { skip: !process.env.PATRONUS_TEST_WOLF && "release builds only" }, () => {
   const scanner = new Scanner({
     categories: ["injection"], wolf: { model: "edge" }, max_level: "l3", download: "missing",
     download_categories: ["injection"], cache_root: models,

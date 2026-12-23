@@ -49,11 +49,13 @@ jobs:
         if: matrix.test
         with:
           path: ${{ runner.temp }}/patronus-models
-          key: core-node-models-${{ matrix.target }}-v2
+          key: core-node-models-${{ matrix.target }}-v1
       - name: Test
         if: matrix.test
         env:
           PATRONUS_TEST_MODELS: ${{ runner.temp }}/patronus-models
+          # Not on pull requests: Wolf Defender Edge is a download of about 125 MB.
+          PATRONUS_TEST_WOLF: ${{ github.event_name != 'pull_request' && '1' || '' }}
         run: npm test
       - uses: actions/upload-artifact@v4
         with:

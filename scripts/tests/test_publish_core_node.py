@@ -112,8 +112,18 @@ def test_the_newest_release_run_whose_node_builds_succeeded_is_taken():
 
 def test_a_tag_without_node_builds_stops_before_publishing():
     out = gh_runs({1: [("Publish Rust crate", "success")]})
-    with pytest.raises(ValueError, match="no Release run of v1.2.3 built the Node addons"):
+    with pytest.raises(ValueError, match="no release.yml run of v1.2.3 built the Node addons"):
         PUBLISH.release_run("v1.2.3", out)
+
+
+def test_an_npm_only_tag_takes_the_addons_of_its_core_node_run():
+    out = gh_runs({
+        2: [("addon (macos-latest, aarch64-apple-darwin, true)", "failure"), ("package", "skipped")],
+        1: [("addon (macos-latest, aarch64-apple-darwin, true)", "success"), ("package", "success")],
+    })
+    commands = []
+    assert PUBLISH.release_run("node-v1.2.3", lambda command: commands.append(command) or out(command)) == "1"
+    assert commands[0][commands[0].index("--workflow") + 1] == "core-node.yml"
 
 
 def fake_download(command):

@@ -11,7 +11,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Fixed
 
-- **Ark Core for Node on macOS:** Node no longer aborts with `missing symbol called` when Wolf Defender Edge or
+- **Ark Core for Node 0.2.1 (npm only), macOS:** Node no longer aborts with `missing symbol called` when Wolf Defender Edge or
   Tiger Guard loads. The macOS addon of 0.2.0 was linked without a function that ONNX Runtime needs.
 
 ## [0.2.0] - 2026-12-21
