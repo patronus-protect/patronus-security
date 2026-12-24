@@ -118,8 +118,8 @@ and `"profiles": {"injection": {"l1_model": true, "profile": {"detect_threshold"
 `routing.profiles` lists the categories whose L1 model the gates switched off (`l1_model: false`)
 or gave a profile; categories the gates left as they are do not appear. Ark Core ships no profiles
 yet: until they are measured, the defaults are the L1 models' own cuts for every kind. With
-routing off no text has a kind, so no `text_kind` condition holds and every L1 model runs as
-before.
+routing off no text has a kind: an L1 gate that reads the text kind then does nothing (it neither
+stops a model nor sets a profile), so every L1 model runs as before.
 
 ### Core and Ark-only categories
 

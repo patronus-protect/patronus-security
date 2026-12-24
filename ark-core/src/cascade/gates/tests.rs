@@ -860,6 +860,28 @@ fn l1_gates_route_the_l1_model_by_text_kind() {
     // General text, and no text kind at all (routing off): as without gates.
     assert!(route(Value::Null, &kind(TextKind::General)).is_default());
     assert!(route(Value::Null, &[]).is_default());
+    // Without a text kind a gate that reads it does nothing, not even stop
+    // the model; a metadata gate still holds.
+    let only_code = LayerExecution::with_gates(
+        SecurityLevel::L3,
+        gates(serde_json::json!({"conditional": [
+            {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}},
+            {"level": "l1", "pipeline": "jailbreak",
+             "when": {"metadata": {"path": "tenant", "equals": "a"}}},
+        ]}))
+        .unwrap(),
+    );
+    assert!(only_code.l1_route(module, &Value::Null, &[]).l1_model);
+    assert!(
+        !only_code
+            .l1_route(module, &Value::Null, &kind(TextKind::Web))
+            .l1_model
+    );
+    assert!(
+        !only_code
+            .l1_route(SecurityCategory::Jailbreak, &Value::Null, &[])
+            .l1_model
+    );
     // Other modules are not gated.
     assert!(execution
         .l1_route(

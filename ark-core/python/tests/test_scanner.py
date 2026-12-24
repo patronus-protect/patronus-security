@@ -236,7 +236,7 @@ def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
     gated = Scanner({**model, "routing": {"enabled": False, "min_confidence": 0.6}, "conditional": [
         {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["general"]},
          "action": {"profile": {"detect_threshold": -1000.0}}},
-        {"level": "l1", "pipeline": "injection", "when": {"not": {"text_kind": ["terminal"]}}},
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]}},
     ]}).scan(text)
     plain = Scanner(model).scan(text)
     assert "routing" not in gated

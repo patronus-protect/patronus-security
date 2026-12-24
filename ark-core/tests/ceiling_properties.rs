@@ -322,6 +322,16 @@ fn text_kind() -> impl Strategy<Value = Option<TextKind>> + Clone {
     ]))
 }
 
+/// Request gate keys, the request's L1 gates, the key's gate keys, the
+/// text kind (`None`: Orca did not run) and whether the tier is `free`.
+type L1Case = (
+    Map<String, Value>,
+    Vec<Value>,
+    Map<String, Value>,
+    Option<TextKind>,
+    bool,
+);
+
 /// A request's gates with its L1 `conditional` gates, under the key's
 /// `ceiling`, for a text of `kind` from tier `tier`: injection's L1 model
 /// never runs where the key turns it off (`l1_model:injection`) or turns
@@ -329,13 +339,7 @@ fn text_kind() -> impl Strategy<Value = Option<TextKind>> + Clone {
 /// gates only ever narrow what the flat switches let run.
 fn key_offs_bound_the_l1_route(
     limit: LimitGateKeys,
-    (request, conditional, ceiling, kind, free): (
-        Map<String, Value>,
-        Vec<Value>,
-        Map<String, Value>,
-        Option<TextKind>,
-        bool,
-    ),
+    (request, conditional, ceiling, kind, free): L1Case,
 ) -> Result<(), TestCaseError> {
     let mut keys = request;
     keys.insert("conditional".into(), Value::Array(conditional));

@@ -40,7 +40,8 @@ pub struct L1Host<'a> {
     /// to reuse its memory.
     pub token_offsets: &'a mut Vec<Range<usize>>,
     /// The text's kind and the probability of the label it comes from, when
-    /// the host ran Orca (`routing`); `None`: `text_kind` conditions never hold.
+    /// the host ran Orca (`routing`); `None`: `text_kind` conditions never
+    /// hold, and L1 gates that read them do nothing.
     pub text_kind: Option<(TextKind, f64)>,
 }
 

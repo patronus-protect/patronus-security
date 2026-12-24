@@ -463,7 +463,8 @@ pub enum GateExpression {
     Metadata(MetadataCondition),
     Result(ResultCondition),
     /// The scan's text kind is one of these ([`text_kind_result`]); without
-    /// a text kind (routing off) it never holds.
+    /// a text kind (routing off) it never holds, and an L1 gate that reads
+    /// it does nothing ([`LayerExecution::l1_route`]).
     TextKind(Vec<TextKind>),
 }
 
@@ -1298,9 +1299,11 @@ impl LayerExecution {
     /// `results` (the L1 rule results and the text kind; L1 gates read no
     /// L1 model answer): it runs while the `models` gate `l1_model:<module>`
     /// is not off ([`ScanGateMatrix::allows_l1_model`]) and every normal L1
-    /// gate of the module holds ([`pipeline_allowed`]); the profiles of the
-    /// module's L1 profile gates that hold set its cuts, in the gates'
-    /// order, each later cut over an earlier one. The rules run regardless.
+    /// gate of the module holds; the profiles of the module's L1 profile
+    /// gates that hold set its cuts, in the gates' order, each later cut
+    /// over an earlier one. The rules run regardless. Without a text kind in
+    /// `results` (routing off) an L1 gate that reads the text kind does
+    /// nothing, so routing off runs every L1 model as without such gates.
     pub fn l1_route(
         &self,
         module: SecurityCategory,
@@ -1309,18 +1312,20 @@ impl LayerExecution {
     ) -> L1Route {
         let gates = &self.gates;
         let pipeline = module.as_str();
+        let kind_known = results
+            .iter()
+            .any(|result| result.pipeline == TEXT_KIND_PIPELINE);
+        let applies = |gate: &&ConditionalPipelineGate| {
+            kind_known || !gate.when.reads_results_of(TEXT_KIND_PIPELINE)
+        };
         let mut route = L1Route {
             l1_model: gates.allows_l1_model(module)
-                && pipeline_allowed(
-                    &gates.conditional,
-                    SecurityLevel::L1,
-                    pipeline,
-                    metadata,
-                    results,
-                ),
+                && normal_gates(&gates.conditional, SecurityLevel::L1, pipeline)
+                    .filter(applies)
+                    .all(|gate| gate.when.matches(metadata, results)),
             profile: L1Profile::NONE,
         };
-        let profiles = gates.conditional.iter().filter(|gate| {
+        let profiles = gates.conditional.iter().filter(applies).filter(|gate| {
             gate.level == SecurityLevel::L1
                 && matches!(gate.action, GateAction::Profile(_))
                 && gate.targets(pipeline)
