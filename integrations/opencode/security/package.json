@@ -1,9 +1,9 @@
 {
   "name": "@patronus-protect/opencode-security",
   "version": "0.1.0",
-  "description": "Prompt injection and jailbreak protection for OpenCode: checks your messages and tool results, and blocks or asks about dangerous shell commands (rm -rf ~, curl | sh, force push, credential exfiltration) before they run. Local and offline, no API key.",
+  "description": "Prompt injection and jailbreak detection with local models, and a guard for dangerous shell commands (rm -rf ~, curl | sh, force push). Runs on your CPU, no API key. For OpenCode 1 and 2.",
   "license": "MIT",
-  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "coding-agent", "prompt-injection", "jailbreak", "tool-poisoning", "bash", "dangerous-commands", "destructive-commands", "permission", "safety", "security", "agent-security", "ai-security", "llm-security", "guardrails", "offline", "patronus"],
+  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "opencode-v1", "opencode-v2", "coding-agent", "prompt-injection", "jailbreak", "tool-poisoning", "bash", "dangerous-commands", "destructive-commands", "permission", "safety", "security", "agent-security", "ai-security", "llm-security", "guardrails", "offline", "patronus"],
   "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/security" },
   "type": "module",
   "exports": { ".": "./src/index.ts", "./server": "./src/index.ts" },
