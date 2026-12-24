@@ -1,3 +1,9 @@
+---
+description: >-
+  Install Patronus Ark or Ark Core with pip or cargo, check that it works, and see the
+  supported platforms and cache folders.
+---
+
 # Installation
 
 At the end of this page you have Patronus Ark installed for Python or Rust and have checked with

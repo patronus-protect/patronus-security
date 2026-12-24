@@ -23,6 +23,7 @@ api_keys:
     allowed_models:
       - mock
 
+# --8<-- [start:guardrail]
 guardrails:
   - id: 5c2e8f1a-4b7d-4c9e-a6f3-2d8b0e5a1c04
     name: patronus-guardrail
@@ -66,6 +67,7 @@ guardrails:
         return { action: "allow" };
       }
 
+# --8<-- [end:guardrail]
 guardrail_attachments:
   - id: 9e4a1c7b-2f5d-4a8e-b3c6-7d0f1e2a5b05
     guardrail_id: 5c2e8f1a-4b7d-4c9e-a6f3-2d8b0e5a1c04

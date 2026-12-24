@@ -1,3 +1,9 @@
+---
+description: >-
+  Measure latency, throughput and false positives of Patronus Ark on your own hardware with the
+  built-in benchmark.
+---
+
 # Run the local benchmark
 
 At the end of this guide you will have measured a gateway's false-positive rate, accuracy,

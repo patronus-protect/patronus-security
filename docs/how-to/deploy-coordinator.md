@@ -1,3 +1,9 @@
+---
+description: >-
+  Spread Patronus Ark scans over several hosts with ark-coordinator: setup, authentication, failure
+  behaviour and scaling.
+---
+
 # Spread scans over several hosts
 
 `ark-coordinator` spreads scans over a fleet of **cubes**. A cube is one HTTP API gateway

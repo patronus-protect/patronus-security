@@ -1,3 +1,9 @@
+---
+description: >-
+  Remove invisible characters, look-alike letters and HTML entities from text before you scan it for
+  prompt injection or PII.
+---
+
 # Normalize text before scanning
 
 At the end of this guide you will turn disguised text (full-width letters, look-alike letters

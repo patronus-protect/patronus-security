@@ -1,3 +1,9 @@
+---
+description: >-
+  Answer repeated scans from the Patronus Ark model-output cache, keep it across restarts, encrypt
+  it and clear old entries.
+---
+
 # Configure caching
 
 At the end of this guide you will have seen a repeated scan answered from the cache instead of

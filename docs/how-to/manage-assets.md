@@ -1,3 +1,9 @@
+---
+description: >-
+  Where Patronus Ark stores its model files, how to download them ahead of time and how to check a
+  cache before you deploy.
+---
+
 # Manage model assets
 
 At the end of this guide you will know where Patronus Ark keeps its model files ("assets"),

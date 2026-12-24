@@ -1,3 +1,9 @@
+---
+description: >-
+  Detect API keys, passwords, tokens and confidential documents in prompts and tool outputs, and
+  mask them before they reach a language model.
+---
+
 # Find secrets and confidential data
 
 At the end of this guide you will find API keys, passwords and other credentials in user input,

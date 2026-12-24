@@ -1,3 +1,9 @@
+---
+description: >-
+  Check shell commands of an AI agent before they run: Cat answers allow, ask or block, with your
+  own Cedar policies on top.
+---
+
 # Check shell commands (Cat)
 
 At the end of this guide your agent asks **Cat** before it runs a shell command and gets back

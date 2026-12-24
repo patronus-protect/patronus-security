@@ -1,3 +1,9 @@
+---
+description: >-
+  Run Patronus Ark guardrails without internet access: prepare the models on one machine and scan in
+  an air-gapped network.
+---
+
 # Offline & air-gapped scanning
 
 At the end of this guide you will have a scanner that runs with no network access. First with
@@ -166,7 +172,7 @@ root. `warmup()` now finds every file and makes no network request.
 === "Rust"
 
     Rust has separate calls to prepare, check and load the files (see
-    [Download in Rust without loading](manage-assets.md#download-in-rust-without-loading)). One
+    [Download without loading](manage-assets.md#download-without-loading)). One
     program with three modes:
 
     ```rust

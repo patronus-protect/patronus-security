@@ -1,3 +1,9 @@
+---
+description: >-
+  How Patronus Ark scores personal data and secrets: validators, check digits and context, and the
+  modes strict, balanced and recall.
+---
+
 # PII and DLP scoring
 
 How the native PII and DLP rules turn a match into a scored finding, and what each output mode

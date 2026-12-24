@@ -1,9 +1,17 @@
+---
+title: "Benchmarks against Presidio, gitleaks, Prompt Guard 2 and others"
+description: >-
+  Benchmarks of Patronus Ark against Presidio, gitleaks, TruffleHog, Prompt Guard 2 and ProtectAI on
+  public data: prompt injection, PII, secrets and speed, including where others lead.
+---
+
 # How Ark compares
 
 Ark against named open-source tools, on public data, including where the other tools are ahead.
 Every number on this page is a measurement taken earlier and recorded in the repository; the date
 of each measurement is given with its table. To rebuild the threat texts and re-compute those
 tables yourself, see [Reproduce the threat comparison](../how-to/reproduce-threat-comparison.md).
+Features, use cases and migration code per tool are under [Compare](../compare/index.md).
 
 ## Threat detection
 
@@ -45,7 +53,8 @@ leaves open (about 2.5 % of texts). Its thresholds trade some recall for fewer f
 jailbreak it catches less than the L1 models at their 0.1 % cut.
 
 **On the other tools' own benchmarks**, each scored with its own metric. Values marked ‡ are
-published by the authors; the rest are our measurements. Wolf Defender was not run on these.
+published by the authors; the rest are our measurements. The Ark columns are the rules and the small L1
+models without Wolf Defender; Wolf's own numbers follow below the table.
 
 | Benchmark (metric) | Ark rules | Ark rules + L1 models | Other systems |
 | --- | ---: | ---: | --- |
@@ -54,6 +63,21 @@ published by the authors; the rest are our measurements. Wolf Defender was not r
 | jackhhao jailbreak classification (F1) | 18.0 | 32.0 | Sentinel 98.5 ‡, ProtectAI v2 91.5 ‡ (trained on this set) |
 | OpenAI moderation evaluation set (F1) | 4.8 | 25.4 | OpenAI Moderation API 79.0 ‡, Llama Guard 2 76.1 ‡ |
 | RP-Mod, German newspaper comments (AUROC) | 50.1 | 48.0 | GBERT 79.1 ‡ |
+
+**Wolf Defender 2.2 on its own**, as published in its
+[model card](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection). It reads every text,
+without Ark's rules in front. F1 in %:
+
+| Benchmark | Wolf Base / Small / Edge | Other models ¶ |
+| --- | ---: | --- |
+| deepset prompt-injections, test split | 66.7 / 68.1 / 60.5 | deepset 99.2 (trained on this set), Horizon Base 76.3, PIGuard 80.0, ProtectAI v2 53.7, Prompt Guard 2 86M 23.5 |
+| jackhhao jailbreak classification, test split | 96.3 / 96.3 / 97.0 | Prompt Guard 2 86M 96.7, PIGuard 95.7, Horizon Base 92.8, ProtectAI v2 91.1, deepset 70.6 |
+| Mean of 13 benchmarks (accuracy, F1 or recall) | 92.2 / 91.7 / 90.9 | Horizon Base 87.9, deepset 82.0, PIGuard 75.4, ProtectAI v2 65.8, Prompt Guard 2 86M 51.7 |
+
+¶ Published by Horizon Labs with their own scoring; Wolf's values are our runs on the same inputs. Do not
+compare this table with the one above, which scores differently (ProtectAI v2 has 58.0 there on
+deepset). Wolf's training sources include both data sets, and the values include texts that overlap with
+its training data. All 13 benchmarks are in the model card.
 
 **Where others are ahead:**
 
@@ -111,7 +135,7 @@ L1 alone (rules and validators, no model) against established open-source tools.
 our own measurements on public test corpora; a match counts only when its span is exact, and every
 labelled value counts, including ones Ark skips on purpose (see below).
 
-**PII vs. [Presidio](https://github.com/microsoft/presidio)** 2.2.364, once with its default
+**PII vs. [Presidio](https://github.com/data-privacy-stack/presidio)** 2.2.364, once with its default
 recognizers and once with a tuned profile (German recognizers and context words added). F1 in %,
 measured on 2026-11-08. Ark's default mode `strict` reports rule matches only; `balanced`
 (`pii_mode: balanced`) also scores matches by their context; *balanced + bare formats* adds the

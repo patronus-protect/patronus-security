@@ -1,0 +1,74 @@
+# Patronus Ark
+
+> Open-source, self-hosted LLM guardrails: Patronus Ark scans prompts, tool calls and documents for prompt injection, jailbreaks, PII and secrets on your own machine.
+
+- [Home](https://patronus-protect.github.io/patronus-security/): Open-source, self-hosted LLM guardrails: Patronus Ark scans prompts, tool calls and documents for prompt injection, jailbreaks, PII and secrets on your own CPU, in Python, Rust or over HTTP.
+
+## Get started
+
+- [Installation](https://patronus-protect.github.io/patronus-security/getting-started/installation/): Install Patronus Ark or Ark Core with pip or cargo, check that it works, and see the supported platforms and cache folders.
+- [Tutorial: Ark Core](https://patronus-protect.github.io/patronus-security/getting-started/core/): Tutorial: scan text for PII, secrets and prompt injection, redact findings and check shell commands with Patronus Ark Core in Python or Rust.
+- [Tutorial: Ark](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/): Tutorial: build a Patronus Ark security gateway in Python or Rust, scan prompts with rules and models, and read the decisions.
+
+## How-to guides
+
+- [Choose categories & levels](https://patronus-protect.github.io/patronus-security/how-to/choose-categories-and-levels/): Choose which risks Patronus Ark checks and how much work it spends per scan, with examples for chatbots, agents and documents.
+- [Find personal data](https://patronus-protect.github.io/patronus-security/how-to/find-personal-data/): Detect and redact PII in Python or Rust: IBANs, phone numbers, tax IDs and e-mail addresses with rules, names and addresses with a local model.
+- [Find secrets and confidential data](https://patronus-protect.github.io/patronus-security/how-to/find-secrets-and-confidential-data/): Detect API keys, passwords, tokens and confidential documents in prompts and tool outputs, and mask them before they reach a language model.
+- [Check shell commands (Cat)](https://patronus-protect.github.io/patronus-security/how-to/check-shell-commands/): Check shell commands of an AI agent before they run: Cat answers allow, ask or block, with your own Cedar policies on top.
+- [Check tool calls (Husky)](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/): Check tool calls of an AI agent before they run: Husky answers allow, ask or block for a tool and its arguments, with your own policies.
+- [Normalize text before scanning](https://patronus-protect.github.io/patronus-security/how-to/normalize-text-before-scanning/): Remove invisible characters, look-alike letters and HTML entities from text before you scan it for prompt injection or PII.
+- [Add external L1 signals](https://patronus-protect.github.io/patronus-security/how-to/external-l1-signals/): Add your own detection rule to Patronus Ark in Rust, for example for an internal token format, and switch it per request.
+- [Manage model assets](https://patronus-protect.github.io/patronus-security/how-to/manage-assets/): Where Patronus Ark stores its model files, how to download them ahead of time and how to check a cache before you deploy.
+- [Offline & air-gapped scanning](https://patronus-protect.github.io/patronus-security/how-to/offline-airgapped/): Run Patronus Ark guardrails without internet access: prepare the models on one machine and scan in an air-gapped network.
+- [Configure caching](https://patronus-protect.github.io/patronus-security/how-to/configure-caching/): Answer repeated scans from the Patronus Ark model-output cache, keep it across restarts, encrypt it and clear old entries.
+- [Tune performance & memory](https://patronus-protect.github.io/patronus-security/how-to/tune-performance/): Measure and reduce the time and memory of Patronus Ark scans: levels, gates, ONNX threads, execution backends and model lifetime.
+- [Run Wolf on the Runtime Engine](https://patronus-protect.github.io/patronus-security/how-to/run-on-the-runtime-engine/): Run Wolf Defender on the Patronus Runtime Engine on the CPU and check that it decides like ONNX Runtime.
+- [Run the local benchmark](https://patronus-protect.github.io/patronus-security/how-to/run-local-benchmark/): Measure latency, throughput and false positives of Patronus Ark on your own hardware with the built-in benchmark.
+- [Deploy the HTTP API](https://patronus-protect.github.io/patronus-security/how-to/deploy-http-api/): Self-host a guardrail API: run Patronus Ark as an authenticated HTTP service, send texts and files, read the decisions and deploy it with Docker.
+- [Run ark-api with a licence](https://patronus-protect.github.io/patronus-security/how-to/deploy-commercial/): Run ark-api with a Patronus licence in Docker: load Smart Scan, Adaptive Inference and the Runtime Engine, renew the licence and roll back an update.
+- [Guardrail for API7 AISIX](https://patronus-protect.github.io/patronus-security/how-to/guardrail-api7-aisix/): Block prompt injections in the API7 AISIX AI gateway with a self-hosted Patronus Ark guardrail on the CPU: setup, the guardrail script, latency and throughput numbers.
+- [Spread scans over several hosts](https://patronus-protect.github.io/patronus-security/how-to/deploy-coordinator/): Spread Patronus Ark scans over several hosts with ark-coordinator: setup, authentication, failure behaviour and scaling.
+
+## Concepts
+
+- [Architecture](https://patronus-protect.github.io/patronus-security/concepts/architecture/): How Patronus Ark is built: Ark Core, the Ark library, ark-api and the coordinator, the scan pipeline, the L3 background worker and the model-output cache.
+- [How a scan decides (layers)](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/): How Patronus Ark decides on a text: rules first, then small models, then a transformer such as Wolf Defender only for unclear cases, with one decision per category.
+- [Categories](https://patronus-protect.github.io/patronus-security/concepts/categories/): All Patronus Ark scan categories: prompt injection, jailbreak, PII, secrets, moderation, shell commands, tool calls and more, and which layers answer each one.
+- [Models & the NTDB format](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/): The models Patronus Ark runs locally: Wolf Defender, Tiger Guard, GLiNER and the NTDB format for small classifiers, with ONNX Runtime on the CPU or GPU.
+- [PII and DLP scoring](https://patronus-protect.github.io/patronus-security/concepts/pii-and-dlp-scoring/): How Patronus Ark scores personal data and secrets: validators, check digits and context, and the modes strict, balanced and recall.
+- [Performance](https://patronus-protect.github.io/patronus-security/concepts/performance/): Where the time and memory of a Patronus Ark scan go, how caching and threads change it, and how Smart Scan, the Runtime Engine and Adaptive Inference speed it up.
+- [Threat model](https://patronus-protect.github.io/patronus-security/concepts/threat-model/): What Patronus Ark defends LLM applications and agents against, what it does not guarantee, and which assumptions and trust boundaries apply.
+
+## Reference
+
+- [Configuration](https://patronus-protect.github.io/patronus-security/reference/configuration/): Every configuration key of Patronus Ark and Ark Core: categories, cascade, Wolf Defender, PII and DLP modes, gates, caches and execution backends.
+- [L1 rule families](https://patronus-protect.github.io/patronus-security/concepts/detectors/): The rule families behind the first layer of Patronus Ark: what the native Rust detectors for PII, secrets and prompt attacks match, without any model.
+- [L1 rule catalog](https://patronus-protect.github.io/patronus-security/reference/l1-rule-catalog/): Every built-in Patronus Ark rule with its stable id, category and default state, for switching rules on and off.
+- [L1 coverage](https://patronus-protect.github.io/patronus-security/reference/l1-capabilities/): Which personal data and secrets Patronus Ark detects without a model, per identifier, with accuracy against Presidio, gitleaks, TruffleHog and detect-secrets.
+- [Threat classes](https://patronus-protect.github.io/patronus-security/reference/threat-classes/): The eleven attack classes of Patronus Ark Core, from prompt injection to tool poisoning, with their rule families.
+- [Result schema](https://patronus-protect.github.io/patronus-security/reference/result-schema/): The fields of a Patronus Ark scan report: decisions, results per category, evidence spans, confidence and layers.
+- [HTTP API](https://patronus-protect.github.io/patronus-security/reference/http-api/): HTTP API reference of ark-api: routes, authentication, request fields, decisions, error codes and limits.
+- [Python API](https://patronus-protect.github.io/patronus-security/python-api/): Python API reference of Patronus Ark: SecurityGateway, reports, assets and errors.
+- [Rust API](https://patronus-protect.github.io/patronus-security/rust-api/): Rust API reference of Patronus Ark: gateway, configuration, results and extension points.
+- [Examples](https://patronus-protect.github.io/patronus-security/USAGE/): Runnable Patronus Ark examples in Python and Rust: PII redaction, prompt injection detection, secret scanning, shell commands and tool calls.
+- [Assets](https://patronus-protect.github.io/patronus-security/assets/): Every model file Patronus Ark can download, with its Hugging Face repository, size, license and cache folder.
+
+## Compare
+
+- [Open-source LLM guardrails](https://patronus-protect.github.io/patronus-security/compare/): 15 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each one checks, what it needs to run, its license, and which one fits which task.
+- [Presidio](https://patronus-protect.github.io/patronus-security/compare/presidio/): Patronus Ark and Microsoft Presidio compared for PII detection and redaction: features, F1 on public data, speed, where Presidio is the better choice, and how to move your code.
+- [LLM Guard](https://patronus-protect.github.io/patronus-security/compare/llm-guard/): LLM Guard is archived since July 2026. What Patronus Ark replaces (PII, secrets, prompt injection, toxicity), what it does not, and how to move a scan_prompt pipeline.
+- [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/): Patronus Ark and Meta's LlamaFirewall compared: prompt injection, agent alignment, generated code, shell commands, PII and secrets, with numbers for Prompt Guard 2.
+- [gitleaks, TruffleHog & detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/): Secret detection in prompts, tool outputs and logs: Patronus Ark compared with gitleaks, TruffleHog and detect-secrets on precision, recall, speed and use case.
+- [NeMo Guardrails & Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/): Guardrail framework or scanner: what NeMo Guardrails and Guardrails AI do, what Patronus Ark does, when you need which, and working code to run Ark inside both.
+
+## Benchmarks
+
+- [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/): Benchmarks of Patronus Ark against Presidio, gitleaks, TruffleHog, Prompt Guard 2 and ProtectAI on public data: prompt injection, PII, secrets and speed, including where others lead.
+- [Reproduce the threat comparison](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/): Rebuild the texts and tables of the Patronus Ark threat comparison yourself, from public datasets at fixed versions and the stored scores of every system.
+
+## More
+
+- [Security policy](https://patronus-protect.github.io/patronus-security/security/): How to report a vulnerability in Patronus Ark privately, and which versions receive security fixes.
+- [Changelog](https://patronus-protect.github.io/patronus-security/changelog/): Release notes of Patronus Ark and Ark Core: new detectors, models, API changes and fixes per version.

@@ -29,7 +29,10 @@ def _section(page: str, heading: str) -> str:
 
 
 def test_page_is_up_to_date():
-    assert PAGE.read_text(encoding="utf-8") == GENERATE_DOCS.generate_l1_capabilities_doc(), (
+    page = GENERATE_DOCS.with_description(
+        "reference/l1-capabilities.md", GENERATE_DOCS.generate_l1_capabilities_doc()
+    )
+    assert PAGE.read_text(encoding="utf-8") == page, (
         "docs/reference/l1-capabilities.md is stale; run python3 scripts/generate_docs.py"
     )
 

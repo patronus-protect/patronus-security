@@ -1,3 +1,9 @@
+---
+description: >-
+  Tutorial: scan text for PII, secrets and prompt injection, redact findings and check shell
+  commands with Patronus Ark Core in Python or Rust.
+---
+
 # Tutorial: Ark Core
 
 At the end of this tutorial you will have one Ark Core scanner in your own program that finds

@@ -1,3 +1,9 @@
+---
+description: >-
+  HTTP API reference of ark-api: routes, authentication, request fields, decisions, error codes and
+  limits.
+---
+
 # HTTP API
 
 The routes, error answers and config keys of the three HTTP services: the `ark-api` **worker**,

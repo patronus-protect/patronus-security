@@ -1,7 +1,9 @@
 site_name: Patronus Ark
 site_description: >-
-  Hybrid Rust/Python security scanners for prompt injection, DLP, PII, and
-  agentic tool risks — a layered, on-device AI firewall library.
+  Open-source, self-hosted LLM guardrails: Patronus Ark scans prompts, tool calls and documents for
+  prompt injection, jailbreaks, PII and secrets on your own machine.
+# Fills the sitemap and the canonical links.
+site_url: https://patronus-protect.github.io/patronus-security/
 site_author: Patronus Protect
 repo_name: patronus-protect/patronus-security
 repo_url: https://github.com/patronus-protect/patronus-security
@@ -104,6 +106,7 @@ nav:
       - Deploy:
           - Deploy the HTTP API: how-to/deploy-http-api.md
           - Run ark-api with a licence: how-to/deploy-commercial.md
+          - Guardrail for API7 AISIX: how-to/guardrail-api7-aisix.md
           - Spread scans over several hosts: how-to/deploy-coordinator.md
   - Concepts:
       - Architecture: concepts/architecture.md
@@ -125,6 +128,13 @@ nav:
       - Rust API: rust-api.md
       - Examples: USAGE.md
       - Assets: assets.md
+  - Compare:
+      - Open-source LLM guardrails: compare/index.md
+      - Presidio: compare/presidio.md
+      - LLM Guard: compare/llm-guard.md
+      - LlamaFirewall: compare/llamafirewall.md
+      - "gitleaks, TruffleHog & detect-secrets": compare/secret-scanners.md
+      - "NeMo Guardrails & Guardrails AI": compare/frameworks.md
   - Benchmarks:
       - How Ark compares: benchmarks/comparison.md
       - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md

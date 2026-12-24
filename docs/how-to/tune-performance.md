@@ -1,3 +1,9 @@
+---
+description: >-
+  Measure and reduce the time and memory of Patronus Ark scans: levels, gates, ONNX threads,
+  execution backends and model lifetime.
+---
+
 # Tune performance & memory
 
 At the end of this guide you will have measured what each scan level costs on your machine in

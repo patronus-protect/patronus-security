@@ -1529,6 +1529,57 @@ def generate_l1_capabilities_doc() -> str:
     )
 
 
+GENERATED_DESCRIPTIONS = {
+    "assets.md": "Every model file Patronus Ark can download, with its Hugging Face repository, size, license and cache folder.",
+    "reference/l1-rule-catalog.md": "Every built-in Patronus Ark rule with its stable id, category and default state, for switching rules on and off.",
+    "reference/l1-capabilities.md": "Which personal data and secrets Patronus Ark detects without a model, per identifier, with accuracy against Presidio, gitleaks, TruffleHog and detect-secrets.",
+    "reference/threat-classes.md": "The eleven attack classes of Patronus Ark Core, from prompt injection to tool poisoning, with their rule families.",
+    "python-api.md": "Python API reference of Patronus Ark: SecurityGateway, reports, assets and errors.",
+    "rust-api.md": "Rust API reference of Patronus Ark: gateway, configuration, results and extension points.",
+}
+PAGE_DESCRIPTION = re.compile(r"\A---\n(?:title: .*\n)?description: >-\n((?:  .*\n)+)---\n")
+
+
+class _MkdocsLoader(yaml.SafeLoader):
+    """Reads mkdocs.yml without importing the plugins its python tags name."""
+
+
+_MkdocsLoader.add_multi_constructor("tag:yaml.org,2002:python/name:", lambda loader, suffix, node: suffix)
+
+
+def with_description(page: str, content: str) -> str:
+    return f"---\ndescription: >-\n  {GENERATED_DESCRIPTIONS[page]}\n---\n\n{content}"
+
+
+def generate_llms_txt(config: dict, read_page) -> str:
+    """The site map for language models (llmstxt.org): every page of the navigation with its description."""
+    lines = [f"# {config['site_name']}", "", f"> {config['site_description'].strip()}"]
+
+    def add(entries: list, section: str) -> None:
+        for entry in entries:
+            [(label, target)] = entry.items()
+            if isinstance(target, list):
+                if section:
+                    add(target, section)
+                else:
+                    lines.extend(["", f"## {label}", ""])
+                    add(target, label)
+                continue
+            match = PAGE_DESCRIPTION.match(read_page(target))
+            if match is None:
+                raise SystemExit(f"docs/{target} has no description in its front matter")
+            url = config["site_url"] + re.sub(r"(index)?\.md$", "", target)
+            url = url if url.endswith("/") else f"{url}/"
+            if not section and target == "index.md":
+                lines.append("")
+            elif not section and "## More" not in lines:
+                lines.extend(["", "## More", ""])
+            lines.append(f"- [{label}]({url}): {' '.join(match.group(1).split())}")
+
+    add(config["nav"], "")
+    return "\n".join(lines) + "\n"
+
+
 def write_or_check(path: Path, content: str, check: bool) -> bool:
     if check:
         if not path.exists() or path.read_text() != content:
@@ -1558,14 +1609,20 @@ def main() -> int:
     else:
         snapshot = load_snapshot()
 
-    outputs = {
-        DOCS_DIR / "assets.md": generate_assets_doc(assets, snapshot),
-        DOCS_DIR / "reference/l1-rule-catalog.md": generate_l1_rule_catalog_doc(),
-        DOCS_DIR / "reference/l1-capabilities.md": generate_l1_capabilities_doc(),
-        DOCS_DIR / "reference/threat-classes.md": generate_threat_classes_doc(),
-        DOCS_DIR / "python-api.md": generate_python_api_doc(),
-        DOCS_DIR / "rust-api.md": generate_rust_api_doc(),
+    pages = {
+        "assets.md": generate_assets_doc(assets, snapshot),
+        "reference/l1-rule-catalog.md": generate_l1_rule_catalog_doc(),
+        "reference/l1-capabilities.md": generate_l1_capabilities_doc(),
+        "reference/threat-classes.md": generate_threat_classes_doc(),
+        "python-api.md": generate_python_api_doc(),
+        "rust-api.md": generate_rust_api_doc(),
     }
+    pages = {page: with_description(page, content) for page, content in pages.items()}
+    mkdocs = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=_MkdocsLoader)
+    pages["llms.txt"] = generate_llms_txt(
+        mkdocs, lambda page: pages.get(page) or (DOCS_DIR / page).read_text()
+    )
+    outputs = {DOCS_DIR / page: content for page, content in pages.items()}
     ok = True
     for path, content in outputs.items():
         ok = write_or_check(path, content, args.check) and ok

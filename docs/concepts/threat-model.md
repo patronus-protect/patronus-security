@@ -1,3 +1,9 @@
+---
+description: >-
+  What Patronus Ark defends LLM applications and agents against, what it does not guarantee, and
+  which assumptions and trust boundaries apply.
+---
+
 # Threat model
 
 This page states what Patronus Ark is designed to defend against, what it explicitly does

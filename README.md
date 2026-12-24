@@ -192,68 +192,39 @@ More: [How a scan decides](https://patronus-protect.github.io/patronus-security/
 
 ## Make it faster
 
-Ark Core and Ark run every model on ONNX Runtime, free and on any CPU. When a scan has to be
-faster (long documents, high traffic, small machines), a commercial license adds three
-speed-ups. Each is measured on its own, against the plain model on the same hardware:
+Ark Core and Ark run every model on ONNX Runtime, free and on any CPU. For long documents, high traffic
+or small machines, a commercial license adds three speed-ups. Each is measured on its own, against the
+plain model on the same hardware:
 
 | | Speed-up | F1 | False-positive rate |
 | --- | --- | --- | --- |
-| **Patronus Runtime Engine** | up to **7.1×**, RAM 853 → 237 MB | unchanged | unchanged |
-| **Smart Scan** for long documents | **2.9×** on long documents, 1.37× on all traffic | −0.3 points | +0.07 points |
-| **Adaptive Inference** | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
+| **Patronus Runtime Engine** runs the same models faster | up to **7.1×**, RAM 853 → 237 MB | unchanged | unchanged |
+| **Smart Scan** reads only the suspicious sections of long documents | **2.9×** on long documents, 1.37× on all traffic | −0.3 points | +0.07 points |
+| **Adaptive Inference** stops reading once the verdict is clear | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
 
-The Adaptive Inference engine is part of Ark's public source; the NTDB model packages it runs
-come with the commercial license. [Talk to us about a license](https://patronus.studio/enterprise)
+Together in `ark-api`, as a prompt injection guardrail on the CPU (Intel Xeon, 4 vCPU / 8 vCPU, about
+1,480 tokens per request):
 
-### Patronus Runtime Engine
+| | Wolf Defender | Wolf Defender with Smart Scan and Runtime Engine |
+| --- | ---: | ---: |
+| Latency, median, 1 client | 146 / 113 ms | **79 / 34 ms** |
+| Latency, 95th percentile, 1 client | 3,573 / 1,660 ms | **668 / 286 ms** |
+| Throughput, 16 clients | 1.4 / 3.3 requests/s | **5.9 / 15.4 requests/s** |
+| F1 · false-positive rate, public cases | 92.8 % · 1.90 % | 92.7 % · 1.95 % |
 
-Runs the same models faster and with less memory than ONNX Runtime, above all on long inputs:
-1.6× to 7.1× faster at 2,048 tokens, depending on the chip. The results are the same as with
-ONNX Runtime.
+[How each speed-up works and was measured](https://patronus-protect.github.io/patronus-security/concepts/performance/#faster-with-a-licence) ·
+[All ark-api numbers](evaluations/guardrail-benchmark/reports/aisix.md) ·
+[Guardrail for API7 AISIX](https://patronus-protect.github.io/patronus-security/how-to/guardrail-api7-aisix/)
 
-| | ONNX Runtime | Patronus Runtime Engine |
-| --- | --- | --- |
-| Latency | 7,320 ms | **1,029 ms** |
-| RAM | 853 MB | **237 MB** |
+### Ark for companies
 
-Wolf Defender Small · Apple M1 · 2,048 tokens · FP32 · batch 1 · median. Tested on Apple Silicon,
-Intel Xeon, AMD EPYC, Ryzen and Threadripper, and AWS Graviton
-([benchmarks by CPU](https://patronus.studio/)).
+A commercial license is for AI gateways, products that ship Ark to their customers, and on-premises or
+air-gapped installations that need the speed-ups or terms other than the AGPL. Using Ark inside your own
+company does not require one by itself ([details](rust/LICENSE-COMMERCIAL.md)).
 
-### Smart Scan
-
-For long tool outputs, web pages, e-mails and files. A CPU pre-pass leads Wolf Defender to the
-most suspicious sections, so the model reads less text; short documents are still checked in
-full.
-
-Wolf Defender Small v2.2 with Smart Scan against Wolf alone, at the shipped operating point, on
-the test half of the Wolf Defender evaluation views (143,770 cases):
-
-| Speed-up, long documents | Speed-up, all traffic | F1 | False-positive rate | Recall |
-| --- | --- | --- | --- | --- |
-| **2.9×** | **1.37×** | −0.3 points | +0.07 points | −0.5 points |
-
-### Adaptive Inference
-
-Non-Transformer Decision Blocks (NTDBs) read the encoder's intermediate state at several layers.
-As soon as that state is enough for a reliable verdict, the encoder skips its remaining layers;
-unclear cases run on to the next exit or the last layer. Ark runs the first exit on the CPU and
-the deeper exits inside Wolf Defender, in process or on NVIDIA Triton.
-
-Wolf Defender Small with Adaptive Inference (latency profile) against the full encoder on the
-same hardware:
-
-| | Speed-up |
-| --- | --- |
-| NVIDIA L4 | **1.44×** (31.8 → 22.1 ms per document) |
-| AWS c7i, 8 threads | **1.38×** (415.2 → 301.8 ms per document) |
-
-| Data set | Cases | F1 (attack class) | False-positive rate | Recall |
-| --- | --- | --- | --- | --- |
-| Benchmark | 354,742 | +0.08 points | +0.62 points | +0.67 points |
-| Validation | 24,289 | −0.93 points | +0.48 points | −0.90 points |
-
-[How NTDBs decide](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/)
+**[Talk to us about a license](https://patronus.studio/en/enterprise)** ·
+[Run ark-api with a licence](https://patronus-protect.github.io/patronus-security/how-to/deploy-commercial/) ·
+[Offline & air-gapped scanning](https://patronus-protect.github.io/patronus-security/how-to/offline-airgapped/)
 
 ## How it compares
 
@@ -284,6 +255,14 @@ provider formats (Ark covers 91 of its 222 rules).
 Full tables, the strict 0.1 % setting, the other tools' own benchmarks and the method:
 [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/) ·
 [Reproduce the threat comparison](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/).
+
+Features, when the other tool fits better, and migration code:
+[Presidio](https://patronus-protect.github.io/patronus-security/compare/presidio/) ·
+[LLM Guard](https://patronus-protect.github.io/patronus-security/compare/llm-guard/) ·
+[LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/) ·
+[gitleaks, TruffleHog, detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/) ·
+[NeMo Guardrails, Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/) ·
+[15 tools in one table](https://patronus-protect.github.io/patronus-security/compare/)
 
 ## Documentation
 

@@ -1,3 +1,9 @@
+---
+description: >-
+  Rebuild the texts and tables of the Patronus Ark threat comparison yourself, from public datasets
+  at fixed versions and the stored scores of every system.
+---
+
 # Reproduce the threat comparison
 
 At the end of this guide you will have every text of the threat comparison on your own machine,
@@ -6,7 +12,7 @@ re-computed the comparison tables from the stored scores of every system. Nothin
 tables has to be taken on trust: the texts come from the public datasets at fixed versions, and
 the script tells you whether your tables equal ours.
 
-The comparison is the one in the [README](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares):
+The comparison is the one on [How Ark compares](../benchmarks/comparison.md#threat-detection):
 every system scores the same 26,962 held-out texts (the **measurement** part). Each system's
 threshold is set on a separate 26,707 texts (the **calibration** part). The texts come from 42
 sources: 33 public datasets, the text sets we generate with the public generators, our German

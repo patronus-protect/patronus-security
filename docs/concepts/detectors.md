@@ -1,3 +1,9 @@
+---
+description: >-
+  The rule families behind the first layer of Patronus Ark: what the native Rust detectors for PII,
+  secrets and prompt attacks match, without any model.
+---
+
 # L1 rule families
 
 Native detectors are the rule-based Rust checks that make up the heuristic stage of each

@@ -1,3 +1,9 @@
+---
+description: >-
+  Every configuration key of Patronus Ark and Ark Core: categories, cascade, Wolf Defender, PII and
+  DLP modes, gates, caches and execution backends.
+---
+
 # Configuration reference
 
 Every knob that changes gateway behavior, in one place. For the full method signatures see the
@@ -128,7 +134,7 @@ build or deploy step, ship the cache directory, and build the scanner later with
 never`. Every load checks the files: Cat's and Husky's block files against the SHA-256 pinned in
 the library, Wolf's bundle against the published file hashes. A changed or incomplete file is
 refused. Ark's gateway has its own `prepare_assets()`; see
-[Manage model assets](../how-to/manage-assets.md#download-in-rust-without-loading).
+[Manage model assets](../how-to/manage-assets.md#download-without-loading).
 
 ## Dedicated Wolf profile
 

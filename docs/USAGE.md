@@ -1,3 +1,9 @@
+---
+description: >-
+  Runnable Patronus Ark examples in Python and Rust: PII redaction, prompt injection
+  detection, secret scanning, shell commands and tool calls.
+---
+
 # Examples
 
 Every example program in the repository, one block each: what it shows, how to run it, a short

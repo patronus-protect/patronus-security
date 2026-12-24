@@ -1,3 +1,9 @@
+---
+description: >-
+  Detect and redact PII in Python or Rust: IBANs, phone numbers, tax IDs and e-mail addresses with
+  rules, names and addresses with a local model.
+---
+
 # Find personal data
 
 At the end of this guide you will find personal data in customer messages, mask it by its

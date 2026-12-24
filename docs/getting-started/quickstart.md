@@ -1,3 +1,9 @@
+---
+description: >-
+  Tutorial: build a Patronus Ark security gateway in Python or Rust, scan prompts with rules and
+  models, and read the decisions.
+---
+
 # Tutorial: Ark
 
 At the end of this tutorial you will have a Patronus Ark `SecurityGateway` that checks chatbot
