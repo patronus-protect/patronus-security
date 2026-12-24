@@ -13,8 +13,10 @@
 //! no `routing`. On, it runs on L1 after the rules and before the L1 models
 //! and changes no rule result. Its labels give the text one [`TextKind`],
 //! which L1 conditional gates read (`when: {"text_kind": [...]}`) to pick a
-//! profile for the L1 models ([`crate::cascade::L1Profile`]).
+//! profile for the L1 models ([`crate::cascade::L1Profile`]). Its topics are
+//! the `sensitive_document` result ([`OrcaBlock::sensitive_document`]).
 
+pub mod document;
 mod markers;
 mod model;
 mod py;
@@ -362,7 +364,7 @@ mod tests {
     fn synthetic_block_runs_every_head() {
         let block = BlockFile::from_bytes(&synthetic_block(), "orca").unwrap();
         let orca = OrcaBlock::read(&block).unwrap();
-        let routing = orca.assess("hello world", 0.0);
+        let (routing, _) = orca.assess("hello world", 0.0);
         assert_eq!(routing.labels.topics, ["a"]);
         assert_eq!(routing.labels.form, "user_request");
         assert!(routing.labels.contains_document);

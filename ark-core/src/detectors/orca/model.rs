@@ -225,7 +225,7 @@ pub struct OrcaBlock {
     struct_mean: Vec<f64>,
     struct_scale: Vec<f64>,
     struct_row: usize,
-    topics: Vec<String>,
+    pub(super) topics: Vec<String>,
     forms: Vec<String>,
     kinds: Vec<String>,
     surfaces: Vec<String>,
@@ -237,8 +237,8 @@ pub struct OrcaBlock {
     surface: Head,
     maxc: usize,
     len_cap: usize,
-    topic_thr: Vec<f64>,
-    doc_thr: f64,
+    pub(super) topic_thr: Vec<f64>,
+    pub(super) doc_thr: f64,
     doc_gate: f64,
     ask_forms: [usize; 3],
     topic_forests: Vec<Forest>,
@@ -531,8 +531,10 @@ impl OrcaBlock {
     }
 
     /// Labels and rounded probabilities of `text` (`assess`), and their
-    /// text kind at `min_confidence` ([`TextKind::of`]); no profiles.
-    pub fn assess(&self, text: &str, min_confidence: f64) -> Routing {
+    /// text kind at `min_confidence` ([`TextKind::of`]); no profiles. The
+    /// unrounded probabilities come with them, for
+    /// [`Self::sensitive_document`].
+    pub fn assess(&self, text: &str, min_confidence: f64) -> (Routing, OrcaProbabilities) {
         let p = self.probabilities(text);
         let main = argmax(&p.topics);
         let form = argmax(&p.form);
@@ -559,7 +561,7 @@ impl OrcaBlock {
             surface: self.surfaces[argmax(&p.surface)].clone(),
             markers: markers(text).into_iter().map(String::from).collect(),
         };
-        let mut p = RoutingProbabilities {
+        let mut rounded = RoutingProbabilities {
             topics: named(&self.topics, &p.topics),
             form: py_round(p.form[form], 4),
             contains_document: py_round(p.contains_document, 4),
@@ -567,14 +569,15 @@ impl OrcaBlock {
             surface: named(&self.surfaces, &p.surface),
             text_kind: 0.0,
         };
-        let (text_kind, confidence) = TextKind::of(&labels, &p, min_confidence);
-        p.text_kind = confidence;
-        Routing {
+        let (text_kind, confidence) = TextKind::of(&labels, &rounded, min_confidence);
+        rounded.text_kind = confidence;
+        let routing = Routing {
             labels,
-            p,
+            p: rounded,
             text_kind,
             profiles: BTreeMap::new(),
-        }
+        };
+        (routing, p)
     }
 }
 

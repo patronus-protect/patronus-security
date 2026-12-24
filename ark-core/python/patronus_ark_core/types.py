@@ -49,7 +49,10 @@ NativeCategory = Literal[
     "resource_exhaustion",
     "harmful_content",
     "toxic_language",
+    "sensitive_document",
 ]
+"""The text-scan categories; `sensitive_document` takes its class from Orca
+Sonar Commander's topics and needs `routing` on."""
 
 
 class NativeResult(TypedDict):

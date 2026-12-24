@@ -261,6 +261,14 @@ def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
         ]})
 
 
+def test_sensitive_document_needs_routing():
+    assert "sensitive_document" in typing.get_args(patronus_ark_core.NativeCategory)
+    with pytest.raises(ValueError, match="routing.enabled"):
+        Scanner({"categories": ["sensitive_document"]})
+    with pytest.raises(ValueError, match="sensitive_document"):
+        Scanner({"categories": ["routing"]})
+
+
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 @pytest.mark.parametrize("inline", [False, True])
 def test_shell_verdict_with_user_policies(tmp_path, inline):

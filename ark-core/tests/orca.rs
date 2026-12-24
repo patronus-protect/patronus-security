@@ -41,7 +41,7 @@ fn orca_block_matches_its_goldens() {
     assert_eq!(goldens.len(), 18);
     for golden in goldens {
         let text = golden["text"].as_str().unwrap();
-        let routing = serde_json::to_value(orca.assess(text, 0.0)).unwrap();
+        let routing = serde_json::to_value(orca.assess(text, 0.0).0).unwrap();
         assert_eq!(routing["labels"], golden["labels"], "{text:?}");
         for key in ["form", "contains_document"] {
             close(&routing["p"][key], &golden["p"][key], key);
@@ -92,5 +92,41 @@ fn scanner_reports_orca_and_keeps_the_rules() {
             serde_json::to_value(&report.decision).unwrap(),
             serde_json::to_value(&before.decision).unwrap()
         );
+    }
+}
+
+/// `sensitive_document` through the scanner: its class is one of the
+/// goldens' topics (each accepted topic is among Orca's `topics`), or
+/// `other` when no topic reaches its threshold.
+#[test]
+#[ignore = "needs the Orca block (private until published; then the nightly model job runs it)"]
+fn sensitive_document_is_one_of_orcas_topics() {
+    let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+        "categories": ["sensitive_document"],
+        "routing": {"enabled": true, "block_path": block_path()},
+    }))
+    .unwrap();
+    let mut scanner = Scanner::new(config).unwrap();
+    for golden in goldens() {
+        let text = golden["text"].as_str().unwrap();
+        let report = scanner.scan(text).unwrap();
+        assert_eq!(report.native.len(), 1, "{text:?}");
+        let result = &report.native[0];
+        assert_eq!(result.category, "sensitive_document");
+        let topics = golden["labels"]["topics"].as_array().unwrap();
+        let accepted = result.label_scores.iter().filter(|score| score.matched);
+        for score in accepted {
+            assert!(
+                topics.contains(&Value::from(score.label.as_str())),
+                "{text:?}"
+            );
+        }
+        assert!(
+            topics.contains(&Value::from(result.class_name.as_str()))
+                || result.class_name == "other",
+            "{text:?}: {}",
+            result.class_name
+        );
+        assert_eq!(result.label_scores.len(), 12);
     }
 }

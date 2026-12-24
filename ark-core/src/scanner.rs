@@ -15,6 +15,19 @@ use serde::{Deserialize, Serialize};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
+/// The categories a Core text scan runs: the native categories (pii, dlp and
+/// the eleven attack classes) and `sensitive_document`, whose class comes
+/// from Orca Sonar Commander's topics and so needs `routing`.
+pub const TEXT_CATEGORIES: [SecurityCategory; NATIVE_CATEGORIES.len() + 1] = {
+    let mut categories = [SecurityCategory::SensitiveDocument; NATIVE_CATEGORIES.len() + 1];
+    let mut index = 0;
+    while index < NATIVE_CATEGORIES.len() {
+        categories[index] = NATIVE_CATEGORIES[index];
+        index += 1;
+    }
+    categories
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 /// Queue-free scanner policy. Defaults to pii, dlp and the core attack classes
@@ -27,8 +40,8 @@ use std::path::PathBuf;
 /// effective config (for example [`ScannerConfig::resolved`]) can be written out
 /// and read back.
 pub struct ScannerConfig {
-    /// Native text-scan categories: `pii`, `dlp` and the eleven attack classes.
-    /// Empty only for a verdict-only scanner (`shell` and/or `tool`, no text
+    /// Text-scan categories ([`TEXT_CATEGORIES`]): `pii`, `dlp`, the eleven
+    /// attack classes and `sensitive_document` (with `routing` on). Empty only for a verdict-only scanner (`shell` and/or `tool`, no text
     /// scan): it skips building the text rules, and [`Scanner::scan`] is an error.
     pub categories: Vec<SecurityCategory>,
     /// Deepest layer that may run. Default: `L3`.
@@ -169,9 +182,20 @@ impl ScannerConfig {
         if let Some(&category) = self
             .categories
             .iter()
-            .find(|c| !NATIVE_CATEGORIES.contains(c))
+            .find(|c| !TEXT_CATEGORIES.contains(c))
         {
             return Err(unsupported_category(category));
+        }
+        if self
+            .categories
+            .contains(&SecurityCategory::SensitiveDocument)
+            && !self.routing.enabled
+        {
+            return Err(ScanError::Config(
+                "category sensitive_document takes its class from Orca Sonar Commander's \
+                 topics; set routing.enabled"
+                    .into(),
+            ));
         }
         if self
             .categories
@@ -267,7 +291,8 @@ fn unsupported_category(category: SecurityCategory) -> ScanError {
             configure `tool` and call `tool_verdict`"
             .into(),
         other => format!(
-            "category {} is not supported by the Core scanner; expected pii, dlp or an attack class",
+            "category {} is not supported by the Core scanner; expected pii, dlp, \
+             sensitive_document or an attack class",
             other.as_str()
         ),
     })
@@ -584,7 +609,7 @@ impl Scanner {
     }
     /// Run all configured stages synchronously. Any incomplete stage returns an error.
     pub fn scan(&mut self, text: &str) -> Result<ScanReport, ScanError> {
-        self.scan_categories(text, &NATIVE_CATEGORIES)
+        self.scan_categories(text, &TEXT_CATEGORIES)
     }
     /// Run the selected categories with the existing scanner and the same resource
     /// limits. The selection is intersected with the configured categories;
@@ -607,7 +632,7 @@ impl Scanner {
         metadata: Option<&serde_json::Value>,
         control: &crate::ScanControl,
     ) -> Result<ScanReport, ScanError> {
-        if let Some(&category) = categories.iter().find(|c| !NATIVE_CATEGORIES.contains(c)) {
+        if let Some(&category) = categories.iter().find(|c| !TEXT_CATEGORIES.contains(c)) {
             return Err(unsupported_category(category));
         }
         if self.config.categories.is_empty() {
@@ -624,16 +649,25 @@ impl Scanner {
         // One preparation per text, shared by the rules and the L1 models.
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs. Orca runs after the
-        // rules and before the L1 models of the cascade, and changes no rule result.
+        // rules and before the L1 models of the cascade, and changes no rule
+        // result; its topics are the `sensitive_document` result.
         let (native, mut routing) = if self.execution.allows_level(SecurityLevel::L1) {
             catch_unwind(AssertUnwindSafe(|| {
-                let native = self.scan_native(&prepared, categories, control)?;
+                let mut native = self.scan_native(&prepared, categories, control)?;
                 control.check()?;
                 let min_confidence = self.config.routing.min_confidence;
-                let routing = self
-                    .orca
-                    .as_ref()
-                    .map(|orca| orca.assess(text, min_confidence));
+                let documents = [&self.config.categories[..], categories]
+                    .iter()
+                    .all(|scanned| scanned.contains(&SecurityCategory::SensitiveDocument));
+                let routing = self.orca.as_ref().map(|orca| {
+                    let started = std::time::Instant::now();
+                    let (routing, p) = orca.assess(text, min_confidence);
+                    if documents {
+                        let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+                        native.push(orca.sensitive_document(&p, duration_ms));
+                    }
+                    routing
+                });
                 Ok::<_, ScanError>((native, routing))
             }))
             .map_err(|_| ScanError::Detector("native scanner panicked".into()))??
@@ -676,12 +710,14 @@ impl Scanner {
         routing: Option<&mut Routing>,
         control: &crate::ScanControl,
     ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
+        // `sensitive_document` is Orca's answer at L1 and has no stages: its
+        // result is a gate result, not a module.
         let modules = self
             .config
             .categories
             .iter()
             .copied()
-            .filter(|module| categories.contains(module))
+            .filter(|module| categories.contains(module) && NATIVE_CATEGORIES.contains(module))
             .collect::<Vec<_>>();
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
@@ -867,7 +903,7 @@ impl Scanner {
         let mut grouped = Vec::new();
         for &category in &self.config.categories {
             control.check()?;
-            if categories.contains(&category) {
+            if categories.contains(&category) && NATIVE_CATEGORIES.contains(&category) {
                 scanned.push(category);
                 grouped.push(self.native.scan_module(
                     category,
@@ -2566,6 +2602,140 @@ mod routing_tests {
         assert!(unknown.is_err_and(|error| error.to_string().contains("no such module")));
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(module_dir).ok();
+    }
+
+    #[test]
+    fn sensitive_document_takes_its_class_from_orca() {
+        let documents = serde_json::json!(["pii", "injection", "sensitive_document"]);
+        let off: ScannerConfig =
+            serde_json::from_value(serde_json::json!({"categories": documents})).unwrap();
+        assert!(matches!(
+            Scanner::new(off),
+            Err(ScanError::Config(message)) if message.contains("routing.enabled")
+        ));
+        let (routing, dir) = synthetic_routing("documents");
+        let scanner = |categories: &serde_json::Value, conditional: serde_json::Value| {
+            let mut config: ScannerConfig = serde_json::from_value(serde_json::json!({
+                "categories": categories,
+                "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+                "conditional": conditional,
+            }))
+            .unwrap();
+            config.routing = routing.clone();
+            Scanner::new(config).unwrap()
+        };
+        let report = scanner(&documents, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        // The synthetic block's one topic `a` is at its threshold 0.5.
+        let document = report
+            .native
+            .iter()
+            .find(|result| result.category == "sensitive_document")
+            .expect("a sensitive_document result");
+        assert_eq!(
+            (document.class_name.as_str(), document.confidence),
+            ("a", 0.5)
+        );
+        assert_eq!(
+            (document.level.as_str(), document.model.as_str()),
+            ("L1", "orca-sonar-commander")
+        );
+        assert_eq!(document.label_scores.len(), 1);
+        assert!(document.decision.is_some());
+        // It is no module of the cascade, and the other answers are those
+        // of a scan without it.
+        assert!(report
+            .decision
+            .iter()
+            .all(|decision| decision.module != SecurityCategory::SensitiveDocument));
+        let without = scanner(
+            &serde_json::json!(["pii", "injection"]),
+            serde_json::json!([]),
+        )
+        .scan(BENIGN)
+        .unwrap();
+        assert!(without
+            .native
+            .iter()
+            .all(|result| result.category != "sensitive_document"));
+        let mut rest = answers(&report);
+        rest["native"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|answer| answer[0] != "sensitive_document");
+        assert_eq!(rest, answers(&without));
+        // A scan of other categories leaves it out; a scan of it alone has it only.
+        let mut scanning = scanner(&documents, serde_json::json!([]));
+        let injection = scanning
+            .scan_categories(BENIGN, &[SecurityCategory::Injection])
+            .unwrap();
+        assert!(injection
+            .native
+            .iter()
+            .all(|result| result.category != "sensitive_document"));
+        let alone = scanning
+            .scan_categories(BENIGN, &[SecurityCategory::SensitiveDocument])
+            .unwrap();
+        assert_eq!(alone.native.len(), 1);
+        assert_eq!(alone.native[0].category, "sensitive_document");
+        assert!(alone.decision.is_empty());
+        // Gates read its class: an L1 profile for `a` documents makes the
+        // injection L1 model detect.
+        let gate = serde_json::json!([{
+            "level": "l1", "pipeline": "injection",
+            "when": {"result": {"pipeline": "sensitive_document", "classes": ["a"]}},
+            "action": {"profile": {"detect_threshold": -1000.0}},
+        }]);
+        let gated = scanner(&documents, gate.clone()).scan(BENIGN).unwrap();
+        let injection = |report: &ScanReport| {
+            report
+                .decision
+                .iter()
+                .find(|decision| decision.module == SecurityCategory::Injection)
+                .map(|decision| decision.outcome)
+        };
+        assert_eq!(
+            injection(&gated),
+            Some(crate::cascade::StageOutcome::Detected)
+        );
+        assert_ne!(injection(&report), injection(&gated));
+        // Another class does not open the gate.
+        let mut other = gate;
+        other[0]["when"]["result"]["classes"] = serde_json::json!(["legal"]);
+        let ungated = scanner(&documents, other).scan(BENIGN).unwrap();
+        assert_eq!(injection(&ungated), injection(&report));
+        // Orca switched off by its `models` gate: no result, no error.
+        let mut config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": documents, "models": {"orca-sonar-commander": false},
+        }))
+        .unwrap();
+        config.routing = routing.clone();
+        let gated_off = Scanner::new(config).unwrap().scan(BENIGN).unwrap();
+        assert!(gated_off.routing.is_none());
+        assert!(gated_off
+            .native
+            .iter()
+            .all(|result| result.category != "sensitive_document"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn text_categories_are_the_native_ones_and_sensitive_document() {
+        assert_eq!(
+            &TEXT_CATEGORIES[..NATIVE_CATEGORIES.len()],
+            &NATIVE_CATEGORIES
+        );
+        assert_eq!(
+            TEXT_CATEGORIES.last(),
+            Some(&SecurityCategory::SensitiveDocument)
+        );
+        let routing_category: Result<ScannerConfig, _> =
+            serde_json::from_value(serde_json::json!({"categories": ["routing"]}));
+        assert!(matches!(
+            Scanner::new(routing_category.unwrap()),
+            Err(ScanError::Config(message)) if message.contains("sensitive_document")
+        ));
     }
 
     #[test]
