@@ -74,7 +74,7 @@ levels and queues (like full Ark) can drive the detectors through `native::Nativ
 
 ## Faster with a licence
 
-Everything above is free. A commercial license adds three speed-ups; each is measured on its own, against
+Everything above is free under the open-source licenses (Ark Core: MIT or Apache-2.0, Ark: AGPL-3.0). A commercial license adds three speed-ups; each is measured on its own, against
 the plain model on the same hardware. The Adaptive Inference engine is part of Ark's public source; the
 NTDB model packages it runs come with the license. Setup:
 [Run ark-api with a licence](../how-to/deploy-commercial.md). Contact:

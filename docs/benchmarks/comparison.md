@@ -7,7 +7,7 @@ description: >-
 
 # How Ark compares
 
-Ark against named open-source tools, on public data, including where the other tools are ahead.
+Ark against named open-source tools, on public data and on texts we generated, including where the other tools are ahead.
 Every number on this page is a measurement taken earlier and recorded in the repository; the date
 of each measurement is given with its table. To rebuild the threat texts and re-compute those
 tables yourself, see [Reproduce the threat comparison](../how-to/reproduce-threat-comparison.md).
@@ -132,7 +132,7 @@ Wolf work at clearly more false alarms. When to pick which:
 ![F1 of Ark L1 against Presidio for PII and against gitleaks, TruffleHog and detect-secrets for secrets](https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/pii-secrets.svg)
 
 L1 alone (rules and validators, no model) against established open-source tools. All numbers are
-our own measurements on public test corpora; a match counts only when its span is exact, and every
+our own measurements, for PII on public corpora and for secrets on files from our own generator; a match counts only when its span is exact, and every
 labelled value counts, including ones Ark skips on purpose (see below).
 
 **PII vs. [Presidio](https://github.com/data-privacy-stack/presidio)** 2.2.364, once with its default

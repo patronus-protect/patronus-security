@@ -16,7 +16,7 @@ It runs inside your program and masks what it finds. For Git history, keep a rep
 - **Git history, pull requests, CI and pre-commit hooks.** All three are built for it. Ark does not
   read Git history.
 - **"Does this key still work?"** TruffleHog asks the provider whether a key is active, for more than
-  700 types. Ark never contacts a provider.
+  700 types; detect-secrets does it for some. Ark never contacts a provider.
 - **Rare providers.** gitleaks knows more provider formats: Ark covers 91 of its 222 rules.
   TruffleHog names over 800 secret types.
 - **Cloud storage, Docker images, wikis.** TruffleHog scans them directly.
@@ -29,10 +29,10 @@ It runs inside your program and masks what it finds. For Git history, keep a rep
 | Built for | text at runtime | Git, files, stdin | Git, cloud, files | code bases |
 | Use it from | Python, Rust, Node, HTTP | command line | command line | command line, Python |
 | Masks the finding in the text | yes | – | – | – |
-| Checks if a key is active | – | – | yes | – |
+| Checks if a key is active | – | – | yes | yes, for some types |
 | Git history | – | yes | yes | – ¹ |
 | Personal data and prompt injection | yes | – | – | – |
-| License | Ark Core: MIT or Apache-2.0 | MIT | AGPL-3.0 | Apache-2.0 |
+| License | Ark Core: MIT or Apache-2.0; HTTP service: AGPL-3.0 or commercial | MIT | AGPL-3.0 | Apache-2.0 |
 
 "–" means the tool is not built for it. ¹ detect-secrets compares against a baseline instead of reading
 the history.
@@ -48,8 +48,8 @@ the history.
 
 **Read this with care:** the test files (.env, YAML, JSON, code, logs and German and English prose) and
 the secrets in them come from our own generator, and they contain many passwords and connection strings
-in running text, which repository scanners are not made for. On such generic credentials Ark reaches F1
-100.0 and gitleaks 23.7. TruffleHog ran without its verification, which would remove false alarms.
+in running text, which repository scanners are not made for. On such generic credentials, in the part we
+developed against, Ark reaches F1 100.0 and gitleaks 23.7. TruffleHog ran without its verification, which would remove false alarms.
 
 On a 10 MiB repository Ark scanned 10.37 MiB/s and gitleaks 5.11 MiB/s. All rows and footnotes:
 [How Ark compares](../benchmarks/comparison.md#pii-and-secrets).

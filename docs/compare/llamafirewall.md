@@ -31,23 +31,28 @@ tool calls it wants to run, and also finds personal data and secrets, all withou
 | Generated code | – | CodeShield |
 | Shell commands before they run | `allow`, `ask` or `block` ([Cat](../how-to/check-shell-commands.md)) | – |
 | Tool calls before they run | `allow`, `ask` or `block` ([Husky](../how-to/check-tool-calls.md)) | – |
-| Personal data | [107 labels](../reference/l1-capabilities.md) | experimental, with an LLM |
-| Secrets | [139 formats](../how-to/find-secrets-and-confidential-data.md) | own regular expressions |
+| Personal data | [107 labels](../reference/l1-capabilities.md) | four patterns (e-mail, phone, card, US social security number); more with an LLM, experimental |
+| Secrets | [139 formats](../how-to/find-secrets-and-confidential-data.md) | regular expressions you add |
 | Model access | open download | Prompt Guard 2: accept Meta's license on Hugging Face |
 | Runtime | Rust core, ONNX Runtime | Python, PyTorch |
 | License of the code | Ark Core: MIT or Apache-2.0. Ark: AGPL-3.0 or commercial | MIT |
 
 "–" means we found no such check in the project's README or scanner list on 2026-12-24.
 
-## Quality and speed of the injection check
+## Quality of the injection check
 
 Prompt Guard 2 86M, the model behind LlamaFirewall's injection scanner, measured in Haystack's router
 (not LlamaFirewall as a whole):
 
-| | Injections caught | Jailbreaks caught | False alarms | Median per text |
-| --- | ---: | ---: | ---: | ---: |
-| Patronus Ark with Wolf Defender Edge | **98.5 %** | **53.4 %** | 0.6 % | **0.41 ms** |
-| Prompt Guard 2 86M | 85.4 % | 49.7 % | **0.5 %** | 43.4 ms |
+| | Injections caught | Jailbreaks caught | False alarms |
+| --- | ---: | ---: | ---: |
+| Patronus Ark with Wolf Defender Edge | **98.5 %** | **53.4 %** | 0.6 % |
+| Prompt Guard 2 86M | 85.4 % | 49.7 % | **0.5 %** |
+
+Measured with Ark Core 0.1.21. Since 0.2.0 Wolf Defender reads more of the text with the setup below, so catch
+rates and times differ. Current speed: `ark-api` with this setup answers in 104 ms at the median and 1.7 s at
+the 95th percentile (8 vCPU, one request at a time, mixed lengths;
+[report](https://github.com/patronus-protect/patronus-security/blob/main/evaluations/guardrail-benchmark/reports/aisix.md)).
 
 1,647 injections, 1,109 jailbreaks and 16,503 harmless texts of our
 [public threat comparison](../how-to/reproduce-threat-comparison.md); part of them we generated or

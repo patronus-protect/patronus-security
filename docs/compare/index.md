@@ -8,8 +8,8 @@ description: >-
 # Open-source LLM guardrails compared
 
 Most of these tools solve different problems. Pick by task first, then compare the two or three that are
-left. This page covers open-source tools; [Replace a hosted AI guardrail](commercial.md) covers
-services such as Lakera, Bedrock Guardrails and White Circle.
+left. This page covers open-source tools; [Replace a commercial AI guardrail](commercial.md)
+covers products such as Lakera, Bedrock Guardrails and White Circle.
 
 ## Which tool for which task?
 
@@ -25,7 +25,7 @@ services such as Lakera, Bedrock Guardrails and White Circle.
 | Control an agent's network traffic | Pipelock |
 | One policy gateway for models, tools and users | OpenGuardrails, NeuralTrust TrustGate |
 | Tracing, evaluation and guardrails in one self-hosted platform | Future AGI |
-| Replace a hosted guardrail such as Lakera, Bedrock Guardrails or Azure Prompt Shields | [Patronus Ark](commercial.md) |
+| Replace a commercial guardrail such as Lakera, Bedrock Guardrails or Azure Prompt Shields | [Patronus Ark](commercial.md) |
 
 ## All tools in one table
 
@@ -37,17 +37,17 @@ project's README.
 | **[Patronus Ark](https://github.com/patronus-protect/patronus-security)** | scanner: library, HTTP | ✓ | ✓ | ✓ | ✓ | ✓ | yes | Core MIT or Apache-2.0; Ark AGPL-3.0 or commercial |
 | [Presidio](https://github.com/data-privacy-stack/presidio) | scanner: library, HTTP | ✓ | (✓) | – | – | – | yes | MIT |
 | [LLM Guard](https://github.com/protectai/llm-guard) (archived) | scanner: library, HTTP | ✓ | ✓ | ✓ | ✓ | – | yes | MIT |
-| [LlamaFirewall](https://github.com/meta-llama/PurpleLlama/tree/main/LlamaFirewall) | agent framework | (✓) | (✓) | ✓ | (✓) | ✓ generated code | except AlignmentCheck | MIT |
+| [LlamaFirewall](https://github.com/meta-llama/PurpleLlama/tree/main/LlamaFirewall) | agent framework | ✓ four patterns | (✓) | ✓ | (✓) | ✓ generated code | except AlignmentCheck | MIT |
 | [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) | policy framework | ✓ | (✓) | ✓ | (✓) | ✓ | depends on the checks | Apache-2.0 |
 | [Guardrails AI](https://github.com/guardrails-ai/guardrails) | validation framework | (✓) | (✓) | (✓) | (✓) | – | depends on the validators | Apache-2.0 |
 | [OpenAI Guardrails](https://github.com/openai/openai-guardrails-python) (preview) | client wrapper | ✓ | ✓ | (✓) | (✓) | (✓) | needs a model endpoint for most checks | MIT |
-| [Superagent](https://github.com/superagent-ai/superagent) | SDK | (✓) | (✓) | ✓ | – | – | needs a model endpoint | MIT |
-| [OpenGuardrails](https://github.com/openguardrails/openguardrails) | policy gateway | ✓ | ✓ | ✓ | (✓) | ✓ | local rules first, then a model | Apache-2.0 |
+| [Superagent](https://github.com/superagent-ai/superagent) | SDK | (✓) | (✓) | ✓ | – | (✓) | needs a model endpoint | MIT |
+| [OpenGuardrails](https://github.com/openguardrails/openguardrails) | policy gateway | ✓ | ✓ | (✓) | (✓) | ✓ | local rules first, then a model | Apache-2.0 |
 | [NeuralTrust TrustGate](https://github.com/NeuralTrust/TrustGate) | AI gateway | (✓) | (✓) | (✓) | (✓) | ✓ tool allowlists | pattern and tool rules only | Apache-2.0 |
 | [Future AGI](https://github.com/future-agi/future-agi) | evaluation platform with gateway | ✓ | ✓ | ✓ | (✓) | ✓ | not stated in the README | Apache-2.0 |
 | [Pipelock](https://github.com/pipelab-org/pipelock) | network proxy for agents | (✓) | ✓ | ✓ | – | ✓ | yes | Apache-2.0; enterprise part ELv2 |
 | [PasteGuard](https://github.com/sgasser/pasteguard) | privacy proxy | ✓ | ✓ | – | – | – | yes | Apache-2.0 |
-| [DataFog](https://github.com/DataFog/datafog-python) | scanner: library, hooks | ✓ | – | – | – | – | yes | MIT |
+| [DataFog](https://github.com/DataFog/datafog-python) | scanner: library, hooks | ✓ | ✓ | – | – | (✓) | yes | MIT |
 | [gitleaks](https://github.com/gitleaks/gitleaks) | repository scanner | – | ✓ | – | – | – | yes | MIT |
 | [TruffleHog](https://github.com/trufflesecurity/trufflehog) | repository scanner | – | ✓ | – | – | – | yes | AGPL-3.0 |
 | [detect-secrets](https://github.com/Yelp/detect-secrets) | repository scanner | – | ✓ | – | – | – | yes | Apache-2.0 |

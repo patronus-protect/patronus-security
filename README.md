@@ -86,8 +86,8 @@ Next: [the same in Rust](https://patronus-protect.github.io/patronus-security/ge
   [tool calls](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/)).
 - **One engine everywhere.** Python, Rust and the HTTP service run the same Rust code, so rule
   ids and L1 findings match in every package.
-- **Measured in the open.** Every comparison runs on public data against named open-source tools,
-  including where they are ahead ([how it compares](#how-it-compares)).
+- **Measured in the open.** Every comparison runs against named open-source tools, on public data and texts
+  we generated, including where the others are ahead ([how it compares](#how-it-compares)).
 
 ## Which package do I need?
 
@@ -202,23 +202,24 @@ plain model on the same hardware:
 | **Smart Scan** reads only the suspicious sections of long documents | **2.9×** on long documents, 1.37× on all traffic | −0.3 points | +0.07 points |
 | **Adaptive Inference** stops reading once the verdict is clear | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
 
-Together in `ark-api`, as a prompt injection guardrail on the CPU (Intel Xeon, 4 vCPU / 8 vCPU, about
-1,480 tokens per request):
+Together in `ark-api`, as a prompt injection guardrail on the CPU (Intel Xeon, 4 vCPU / 8 vCPU). Wolf
+Defender Edge runs alone here, without Ark's rules. The requests have 1,480 tokens on average, and 40 %
+of them at most 256:
 
 | | Wolf Defender | Wolf Defender with Smart Scan and Runtime Engine |
 | --- | ---: | ---: |
 | Latency, median, 1 client | 146 / 113 ms | **79 / 34 ms** |
 | Latency, 95th percentile, 1 client | 3,573 / 1,660 ms | **668 / 286 ms** |
 | Throughput, 16 clients | 1.4 / 3.3 requests/s | **5.9 / 15.4 requests/s** |
-| F1 · false-positive rate, public cases | 92.8 % · 1.90 % | 92.7 % · 1.95 % |
+| F1 · false-positive rate, English public cases | 92.8 % · 1.90 % | 92.7 % · 1.95 % |
 
 [How each speed-up works and was measured](https://patronus-protect.github.io/patronus-security/concepts/performance/#faster-with-a-licence) ·
 [All ark-api numbers](evaluations/guardrail-benchmark/reports/aisix.md)
 
 ### Ark for companies
 
-A commercial license is for AI gateways, products that ship Ark to their customers, and on-premises or
-air-gapped installations that need the speed-ups or terms other than the AGPL. Using Ark inside your own
+A commercial license is for closed products and AI gateways that ship Ark to their customers, for services
+that offer a changed Ark without its source, and for everyone who wants the speed-ups. Using Ark inside your own
 company does not require one by itself ([details](rust/LICENSE-COMMERCIAL.md)).
 
 **[Talk to us about a license](https://patronus.studio/en/enterprise)** ·
@@ -261,7 +262,7 @@ Features, when the other tool fits better, and migration code:
 [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/) ·
 [gitleaks, TruffleHog, detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/) ·
 [NeMo Guardrails, Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/) ·
-[Replace Lakera, Bedrock Guardrails, Azure Prompt Shields and other hosted guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/) ·
+[Replace Lakera, Bedrock Guardrails, Azure Prompt Shields and other commercial guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/) ·
 [17 open-source tools in one table](https://patronus-protect.github.io/patronus-security/compare/)
 
 ## Documentation

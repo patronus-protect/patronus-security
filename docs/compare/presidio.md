@@ -59,7 +59,8 @@ F1 in %, exact spans, every labelled value counts. Rules only on the Ark side, n
 
 The public corpora label many identifier types that Presidio has no recognizer for. **On only the 13
 entities both tools support**, the gap is smaller: 68.2 against 44.8 on public corpora and 85.6 against
-73.1 on Presidio's own data
+73.1 on Presidio's own data. This run used a slightly different mix of texts, including ones we developed
+against
 ([Haystack comparison](https://github.com/patronus-protect/patronus-security/blob/main/integrations/haystack/COMPARISON.md)).
 
 | Speed | Ark (rules) | Presidio default |
