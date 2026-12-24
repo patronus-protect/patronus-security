@@ -88,7 +88,7 @@ limit together with the workers'.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`, and with `routing` on in the pipeline each job's `routing`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id` (also as `job_id`) and `source`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
 | `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
@@ -294,6 +294,7 @@ required; everything else has the library defaults. Commonly used:
 | `shell` | Cedar policies and allowlist for `shell_command`. See [Check shell commands](../how-to/check-shell-commands.md). |
 | `tool` | Cedar policies for `tool_call`. See [Check tool calls](../how-to/check-tool-calls.md). |
 | `dynamic_pii` | Default labels and thresholds of the `dynamic-pii` category. |
+| `routing` | Orca Sonar Commander on L1 ([Routing by text kind](configuration.md#routing-by-text-kind)): `enabled`, `block_path`, `block_sha256`, `min_confidence`. On, the worker loads Orca at start (with `download: never` its block must be at `block_path` or below `cache_root`), each `/v1/scan/sync` job carries the text's `routing` (`labels`, `p`, `text_kind` and the L1 `profiles` the gates chose), the event stream sends it on one L1 `result` event of the text, and `sensitive_document` comes from Orca's topics. Off (default), no answer has `routing`. |
 | `cascade` | The settings of the L1 → L3 cascade, which always runs, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
 
 `tiger_guard` works as in the library: Tiger Guard small answers on the L3 worker what L1 leaves
@@ -371,7 +372,8 @@ deprecated alias kept until 0.3.0), one compact result per
 category, and `decision_evidence` per category (the chunk and byte span that decided, when an L2
 or L3 model contributed). Each compact result keeps the worker's `evidence_spans` for
 redaction, its `layers`, `label_scores` and classifier `decision` envelope, and its
-`module_decision`. The job's id is `job_id` and, under the worker's name, `request_id`;
+`module_decision`. With `routing` on in the workers' pipeline the job also carries the text's
+`routing`, as the worker's `/v1/scan/sync` job does. The job's id is `job_id` and, under the worker's name, `request_id`;
 `worker_request_id` is the id the worker gave the scan. Only the key that submitted a job can read it. Finished jobs are kept for
 `gateway.retention_secs`; running jobs expire after 10 minutes.
 
@@ -462,7 +464,9 @@ two bounds each text across all its chunks. The coordinator sends each batch to 
 ### Merged results
 
 A `/v1/scan/sync` job of the coordinator has the worker's fields; its `request_id` and `job_id`
-are the coordinator's `job_…` id of the text. Its `results` hold one merged
+are the coordinator's `job_…` id of the text. With `routing` on in the cubes' workers, its
+`routing` (also on the `GET /v1/scan/{job_id}` job) is that of the text's first chunk: Orca
+labels each chunk on its own. Its `results` hold one merged
 result per category over all chunks, decided as Ark Core decides the text read at once:
 
 - The chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their

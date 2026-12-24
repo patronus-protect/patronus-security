@@ -131,8 +131,12 @@ pub(super) async fn collect_events_inner(
                             event_elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0,
                             "worker result received"
                         );
-                        if let Err(error) = record_result(&mut received, &mut job.categories, &data)
-                        {
+                        if let Err(error) = record_result(
+                            &mut received,
+                            &mut job.categories,
+                            &mut job.routing,
+                            &data,
+                        ) {
                             tracing::warn!(job_id, category, %error, "worker result not readable");
                         }
                     }
@@ -171,13 +175,18 @@ pub(super) async fn collect_events_inner(
 
 /// Add one worker result to `received` and list its category's final result
 /// in `categories`: the results so far merged by [`patronus_ark::final_results`],
-/// as the synchronous reports list them.
+/// as the synchronous reports list them. The text's `routing` (with routing
+/// on, the worker sends it on one L1 result) goes to `routing`, the job's.
 fn record_result(
     received: &mut HashMap<String, Vec<patronus_ark::SecurityScanResult>>,
     categories: &mut HashMap<String, Value>,
+    routing: &mut Option<Value>,
     data: &Value,
 ) -> Result<(), serde_json::Error> {
-    let result: patronus_ark::SecurityScanResult = serde_json::from_value(data.clone())?;
+    let mut result: patronus_ark::SecurityScanResult = serde_json::from_value(data.clone())?;
+    if let Some(text) = result.routing.take() {
+        *routing = Some(serde_json::to_value(text)?);
+    }
     let category = result.category.clone();
     let results = received.entry(category.clone()).or_default();
     results.push(result);
@@ -325,11 +334,11 @@ mod contract_tests {
                     "thresholds": {}, "details": {}}]
             })
         };
-        let (mut received, mut categories) = (HashMap::new(), HashMap::new());
+        let (mut received, mut categories, mut routing) = (HashMap::new(), HashMap::new(), None);
         let mut pending = result("L2", "benign", "wolf-defender-small", "onnx");
         pending["layers"][0]["level"] = json!("L3");
         pending["layers"][0]["layer_type"] = json!("l3_pending");
-        record_result(&mut received, &mut categories, &pending).unwrap();
+        record_result(&mut received, &mut categories, &mut routing, &pending).unwrap();
         assert_eq!(categories["injection"]["level"], json!("L2"));
         for data in [
             result(
@@ -340,7 +349,7 @@ mod contract_tests {
             ),
             result("L3", "benign", "wolf-defender-small", "onnx"),
         ] {
-            record_result(&mut received, &mut categories, &data).unwrap();
+            record_result(&mut received, &mut categories, &mut routing, &data).unwrap();
         }
         assert_eq!(categories.len(), 1);
         let injection = &categories["injection"];
@@ -356,6 +365,38 @@ mod contract_tests {
                 &json!("native:injection_l1")
             )
         );
+    }
+
+    /// The `routing` a result carries goes to the job, not into the
+    /// category's compact result; results without it leave it unchanged.
+    #[test]
+    fn routing_goes_to_the_job() {
+        let text_routing = json!({
+            "labels": {"topics": ["legal"], "form": "user_request", "contains_document": false,
+                       "format": "prose", "surface": "other", "markers": []},
+            "p": {"topics": {"legal": 0.8}, "form": 0.9, "contains_document": 0.1,
+                  "format": {"prose": 1.0}, "surface": {"other": 1.0}, "text_kind": 0.9},
+            "text_kind": "general"
+        });
+        let result = |routing: Option<&Value>| {
+            let mut result = json!({
+                "request_id": "rq-1", "category": "injection", "class_name": "benign",
+                "confidence": 0.9, "level": "L1", "model": "native:injection_l1",
+                "duration_ms": 1.0, "evidence_spans": [], "label_scores": [], "layers": []
+            });
+            if let Some(routing) = routing {
+                result["routing"] = routing.clone();
+            }
+            result
+        };
+        let (mut received, mut categories, mut routing) = (HashMap::new(), HashMap::new(), None);
+        record_result(&mut received, &mut categories, &mut routing, &result(None)).unwrap();
+        assert!(routing.is_none());
+        let routed = result(Some(&text_routing));
+        record_result(&mut received, &mut categories, &mut routing, &routed).unwrap();
+        record_result(&mut received, &mut categories, &mut routing, &result(None)).unwrap();
+        assert_eq!(routing, Some(text_routing));
+        assert!(categories["injection"].get("routing").is_none());
     }
 
     /// The compact job result keeps the layers and label scores of the

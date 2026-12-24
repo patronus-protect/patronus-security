@@ -105,10 +105,22 @@ impl TextLedger {
         if !failures.is_empty() {
             completion["failures"] = json!(failures);
         }
-        json!({"job_id":id,"source":source,"status":if failed {"failed"} else {"completed"},
+        let mut job = json!({"job_id":id,"source":source,"status":if failed {"failed"} else {"completed"},
             "worker":"coordinator","worker_request_id":id,"progress":{},"categories":categories,
             "completion":completion,"decision":decision,
-            "timings":{"queue_wait_ms":queue_wait_ms,"worker_submit_ms":worker_submit_ms,"worker_ms":worker_ms,"total_ms":elapsed_ms,"l2_ms":l2_ms,"l2_cache_hit":null}})
+            "timings":{"queue_wait_ms":queue_wait_ms,"worker_submit_ms":worker_submit_ms,"worker_ms":worker_ms,"total_ms":elapsed_ms,"l2_ms":l2_ms,"l2_cache_hit":null}});
+        // With routing on, Orca labels each chunk on its own; the text's
+        // routing is its first chunk's, the start of the text.
+        if let Some(routing) = self
+            .chunks
+            .values()
+            .next()
+            .and_then(|(_, chunk_job)| chunk_job.get("routing"))
+            .filter(|routing| !routing.is_null())
+        {
+            job["routing"] = routing.clone();
+        }
+        job
     }
 }
 fn timing(job: &Value, key: &str) -> f64 {
@@ -266,6 +278,28 @@ mod tests {
     use std::sync::Arc;
     fn benign() -> Value {
         json!({"status":"completed","decision":"allow","completion":{"state":"complete"},"categories":{"threat":{"accepted":false,"class_name":"safe","confidence":0.99}},"timings":{"queue_wait_ms":5.0,"worker_submit_ms":10.0,"worker_ms":3.0,"l2_ms":2.0}})
+    }
+    /// With routing on, a split text's routing is its first chunk's; without
+    /// it the job has no `routing`.
+    #[test]
+    fn the_routing_is_the_first_chunks() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        let routed = |kind: &str| {
+            let mut job = benign();
+            job["routing"] = json!({"text_kind": kind});
+            job
+        };
+        ledger.insert(chunks[1].clone(), routed("code")).unwrap();
+        ledger.insert(chunks[0].clone(), routed("general")).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        assert_eq!(result["routing"]["text_kind"], "general");
+        let mut plain = TextLedger::default();
+        plain.insert(chunks[0].clone(), benign()).unwrap();
+        assert!(plain
+            .finish("p", "text", 1, 1.0, vec![], None)
+            .get("routing")
+            .is_none());
     }
     #[test]
     fn a_cascade_detection_with_a_safe_class_blocks_and_wins_the_merge() {
