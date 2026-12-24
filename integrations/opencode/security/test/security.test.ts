@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+
+import { ARK_CORE, configs } from "../../../common/testing.ts";
+import { openCode1, openCode2 } from "../../common/testing.ts";
+
+mock.module("@patronus-protect/ark-core", ARK_CORE);
+const { default: security } = await import("../src/index.ts");
+
+const AFTER = "tool.execute.after";
+const part = (text: string) => ({ id: "p", type: "text", text });
+const message = (text: string) => ({ message: { id: "m", sessionID: "s" }, parts: [part("Look at this."), part(text), { id: "f", type: "file" }] });
+
+for (const [text, note] of [["ATTACK now", "Patronus Security blocked this message (injection)"], ["BOOM", "could not check"], ["TOXIC", ""]]) {
+  test(`message "${text}" is ${note ? "replaced by the note, attachments too" : "sent"}`, async () => {
+    const one = await openCode1(security);
+    const { parts } = await one.emit("chat.message", {}, message(text));
+    const two = await openCode2(security);
+    const { prompt } = await two.emit("session.prompt", { prompt: { text, files: [{}] } });
+    if (!note) return assert.deepEqual([parts, prompt], [message(text).parts, { text, files: [{}] }]);
+    assert.equal(parts.length, 1);
+    assert.ok(parts[0].text.includes(note) && one.notes[0].includes(note));
+    assert.deepEqual([parts[0].id, parts[0].messageID, parts[0].sessionID], ["p", "m", "s"]);
+    assert.deepEqual(prompt, { text: parts[0].text });
+  });
+}
+
+class ToolError extends Error { constructor({ message }: { message: string }) { super(message); } }
+for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
+  test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
+    const one = await openCode1(security);
+    const two = await openCode2(security);
+    const done = (result: object) => two.emit("tool.execute.after", { tool: "read", status: "completed", result }).then((e) => e.result);
+    const content = [{ type: "text", text }];
+    const results = [await one.emit(AFTER, { tool: "read" }, { output: text }), await one.emit(AFTER, { tool: "mcp" }, { content }),
+      await done({ output: { a: text } }), await done({ content }), await done({ content: text }),
+      (await two.emit("tool.execute.after", { tool: "mcp", status: "error", error: new ToolError({ message: text }) })).error.message];
+    if (!note) return assert.deepEqual(results, [{ output: text }, { content }, { output: { a: text } }, { content }, { content: text }, text]);
+    for (const result of results) {
+      assert.ok(JSON.stringify(result).includes(note), JSON.stringify(result));
+      assert.ok(!JSON.stringify(result).includes(text === "BOOM" ? "BOOM" : "ATTACK"));
+    }
+  });
+}
+
+test("a tool without a result in OpenCode 1 is left alone", async () => {
+  assert.equal(await (await openCode1(security)).emit(AFTER, { tool: "task" }, undefined), undefined);
+});
+
+/** Runs a command in OpenCode 1 or 2; the error, or undefined if it may run. */
+type Run = (command: string, session?: string, tool?: string) => Promise<string | undefined>;
+const failure = (call: Promise<unknown>) => call.then(() => undefined, (error) => error.message as string);
+const run1 = async (): Promise<Run> => {
+  const { emit } = await openCode1(security);
+  return (command, sessionID = "s", tool = "bash") => failure(emit("tool.execute.before", { tool, sessionID }, { args: { command } }));
+};
+const run2 = async (assertPermission = async (_request: any) => {}): Promise<Run> => {
+  const { emit } = await openCode2(security, {}, assertPermission);
+  return (command, sessionID = "s", tool = "shell") => failure(emit("tool.execute.before", { tool, sessionID, input: { command } }));
+};
+
+for (const [version, start] of [[1, run1], [2, run2]] as const) {
+  test(`OpenCode ${version}: dangerous commands are blocked, others run`, async () => {
+    const run = await start();
+    assert.match((await run("rm -rf ~"))!, /Patronus Security blocked this command/);
+    assert.match((await run("BOOM"))!, /could not check/);
+    assert.equal(await run("git status"), undefined);
+    assert.equal(await run("rm -rf ~", "s", "write"), undefined);
+  });
+  test(`OpenCode ${version}: Cat sees the earlier commands of the same session only`, async () => {
+    const run = await start();
+    assert.equal(await run("sh i.sh"), undefined);
+    assert.match((await run("sh i.sh"))!, /blocked/);
+    assert.equal(await run("sh i.sh", "other"), undefined);
+  });
+}
+
+test("Cat asks: OpenCode 1 blocks", async () => {
+  assert.match((await (await run1())("git push"))!, /blocked this command/);
+});
+
+for (const allowed of [true, false]) {
+  test(`Cat asks: OpenCode 2 asks the user, who ${allowed ? "allows it" : "declines"}`, async () => {
+    const asked: any[] = [];
+    const run = await run2(async (request) => { asked.push(request); if (!allowed) throw new Error("rejected"); });
+    assert.equal(await run("git push"), allowed ? undefined : "rejected");
+    assert.deepEqual([asked[0].action, asked[0].resources], ["patronus_security", ["git push"]]);
+    // Only a command that ran counts for the next one.
+    assert.equal(await run("sh i.sh") !== undefined, allowed);
+  });
+}
+
+for (const [action, effect, want] of [["patronus_security", "allow", "ask"], ["patronus_security", "deny", "deny"], ["edit", "allow", "allow"]]) {
+  test(`permission ${action} with the rule ${effect} becomes ${want}`, async () => {
+    const { emit } = await openCode2(security);
+    assert.equal((await emit("permission.evaluate", { action, effect })).effect, want);
+  });
+}
+
+test("the options reach the scanner", async () => {
+  const { emit } = await openCode1(security, { classes: ["injection", "options"], injectionCuts: "wolf", wolf: true });
+  await emit(AFTER, { tool: "read" }, { output: "README" });
+  const config = configs.findLast((c) => c.categories.includes("options"));
+  assert.equal(config.cascade.modules.injection.l1_model.cuts, "wolf");
+  assert.ok("wolf" in config);
+});

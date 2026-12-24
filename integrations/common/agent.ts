@@ -48,6 +48,23 @@ export function maskCache(): (text: string, mask: (text: string) => string) => s
   };
 }
 
+/** Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together. */
+export class CommandLog {
+  private readonly sessions = new Map<string, object[]>();
+
+  /** The facts of the last commands of `session`, oldest first. */
+  ran(session: string): object[] {
+    return this.sessions.get(session) ?? [];
+  }
+
+  /** Call it when the command runs. The oldest session goes when there are many. */
+  add(session: string, facts: object | undefined): void {
+    if (!facts) return;
+    if (!this.sessions.has(session) && this.sessions.size >= 1000) this.sessions.delete(this.sessions.keys().next().value!);
+    this.sessions.set(session, [...this.ran(session), facts].slice(-64));
+  }
+}
+
 /** Where a check runs: the project's folder, and how to tell the user something. */
 export interface Host {
   cwd: string;

@@ -3,19 +3,17 @@
 // bash commands before they run (or asks the user first, where Cat asks).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { NOTE, textOf } from "./shared/agent.ts";
+import { CommandLog, NOTE, textOf } from "./shared/agent.ts";
 import type { Guard } from "./shared/guard.ts";
 import { Patronus } from "./shared/patronus.ts";
 
-// Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together.
-const PRIOR = 64;
 // The tools whose output is that of a shell command.
 const SHELLS = ["bash", "powershell"];
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "security", ["wolf"]);
-  let ran: object[] = [];
-  pi.on("session_start", () => void (ran = []));
+  let log = new CommandLog();
+  pi.on("session_start", () => void (log = new CommandLog()));
   patronus.guardInput();
 
   const withheld = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
@@ -36,14 +34,14 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
     const command = String(event.input.command);
-    const verdict = patronus.run<ReturnType<Guard["command"]> | string>(ctx, (guard) => guard.command(command, ran), (reason) => reason);
+    const verdict = patronus.run<ReturnType<Guard["command"]> | string>(ctx, (guard) => guard.command(command, log.ran("")), (reason) => reason);
     if (typeof verdict === "string") return { block: true, reason: verdict };
     const { decision, policies, facts } = verdict;
     if (decision === "block") return { block: true, reason: NOTE.command(policies) };
     if (decision === "ask" && !(await allowed(ctx, command, policies))) {
       return { block: true, reason: ctx.hasUI ? NOTE.declined(policies) : NOTE.command(policies) };
     }
-    if (facts) ran = [...ran, facts].slice(-PRIOR);
+    log.add("", facts);
     return undefined;
   });
 }

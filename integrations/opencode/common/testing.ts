@@ -12,9 +12,10 @@ export async function openCode1(plugin: any, options: object = {}) {
 }
 
 /** Starts `plugin` as OpenCode 2 does; `emit` calls a hook, named with its domain, and returns the event. */
-export async function openCode2(plugin: any, options: object = {}) {
+export async function openCode2(plugin: any, options: object = {}, assert: Handler = async () => {}) {
   const hooks = new Map<string, Handler>();
   const domain = (name: string) => ({ hook: async (hook: string, handler: Handler) => void hooks.set(`${name}.${hook}`, handler) });
-  await plugin.setup({ options, location: { directory: "/project" }, session: domain("session"), tool: domain("tool") });
-  return { emit: async (hook: string, event: any) => (await hooks.get(hook)!(event), event), hooks: [...hooks.keys()] };
+  await plugin.setup({ options, location: { directory: "/project" }, session: domain("session"), tool: domain("tool"),
+    permission: { ...domain("permission"), assert } });
+  return { emit: async (hook: string, event: any) => (await hooks.get(hook)!(event), event) };
 }
