@@ -2,8 +2,8 @@
 
 Masks PII and secrets before the model reads them: emails, phone numbers, card numbers, IBANs, API
 keys, passwords and private keys, in your messages, tool results, answers and shell output. It runs on
-your CPU: no API key, nothing sent anywhere. Findings become `[EMAIL]`, `[CREDENTIAL]` and so on.
-Your session keeps the originals. Masked texts are kept, so the history is not checked again on each call.
+your CPU: no API key, nothing sent anywhere. Findings become placeholders such as
+`[EMAIL_kfqt]`. Your session keeps the originals. Masked texts are kept, so the history is not checked again on each call.
 
 ## Install
 
@@ -15,8 +15,13 @@ pi install npm:@patronus-protect/pi-privacy
 
 ```text
 customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.
-the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
+the model reads: Invoice 2041 goes to [EMAIL_kfqt]. The staging database password is [CREDENTIAL_zwbn].
 ```
+
+A value keeps its placeholder, so the model can tell two addresses apart. When the model edits, writes or
+reads a file, that tool gets the value back, so the file holds no placeholder. Shell commands and web requests
+get no values back. The values stay in memory; after a restart, an edit with an old placeholder is stopped
+and the model is told to read the file again.
 
 Flag: `--patronus-privacy pii` masks personal data only (default `pii,dlp`: personal data and secrets).
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE } from "../../../common/testing.ts";
+import { ARK_CORE, same } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -16,13 +16,13 @@ const messages = (text: string) => [
 ];
 
 for (const [text, want] of [
-  ["Mail jane@x.io", "Mail [EMAIL]"],
+  ["Mail jane@x.io", "Mail [EMAIL_x]"],
   ["BOOM jane@x.io", "Patronus Privacy could not check this (scanner failed), so it was withheld."],
 ]) {
   test(`every message is masked before the model reads it: ${text}`, async () => {
     const { pi, emit } = fakePi();
     privacy(pi);
-    const { messages: masked } = await emit("context", { messages: messages(text) });
+    const { messages: masked } = same(await emit("context", { messages: messages(text) }));
     assert.deepEqual(masked.map((m: any) => m.output ?? (typeof m.content === "string" ? m.content : m.content[0].text)),
       [want, want, want, want]);
     assert.deepEqual(masked[1].content[1],
@@ -42,4 +42,24 @@ test("a context without findings is left as it is", async () => {
   const { pi, emit } = fakePi();
   privacy(pi);
   assert.equal(await emit("context", { messages: messages("git status") }), undefined);
+});
+
+test("an edit gets the originals back, a shell command does not", async () => {
+  const { pi, emit } = fakePi();
+  privacy(pi);
+  const { messages: [{ content }] } = await emit("context", { messages: [{ role: "user", content: "Mail jane@x.io" }] });
+  const edit = { path: "a", edits: [{ oldText: content, newText: `Dear ${content}` }] };
+  await emit("tool_call", { toolName: "edit", input: edit });
+  assert.deepEqual(edit, { path: "a", edits: [{ oldText: "Mail jane@x.io", newText: "Dear Mail jane@x.io" }] });
+  const bash = { command: `echo ${content}` };
+  await emit("tool_call", { toolName: "bash", input: bash });
+  assert.equal(bash.command, `echo ${content}`);
+});
+
+test("an edit with an unknown placeholder does not run", async () => {
+  const { pi, emit } = fakePi();
+  privacy(pi);
+  const { block, reason } = await emit("tool_call", { toolName: "write", input: { path: "a", content: "Mail [EMAIL_bcdf]" } });
+  assert.equal(block, true);
+  assert.match(reason, /does not know the original of \[EMAIL_bcdf\]/);
 });

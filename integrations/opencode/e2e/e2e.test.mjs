@@ -2,12 +2,12 @@
 // End to end: OpenCode 1 and 2 from npm with the packed packages, against a fake model. Run: e2e/run.sh.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const FAKE = "http://127.0.0.1:9099";
+const FAKE = `http://127.0.0.1:${process.env.E2E_PORT}`;
 const SCOPE = join(process.env.PLUGINS, "node_modules/@patronus-protect");
 const plugins = readdirSync(SCOPE).filter((name) => name.startsWith("opencode-")).map((name) => `file://${join(SCOPE, name)}`);
 
@@ -41,7 +41,7 @@ function agent(version) {
     const requests = await (await fetch(`${FAKE}/_requests`)).json();
     return { output, requests, toolResults: JSON.stringify(requests.flatMap((r) => r.messages.filter((m) => m.role === "tool"))) };
   };
-  return Object.assign(prompt, { list: () => run("session", "list") });
+  return Object.assign(prompt, { file: (name) => readFileSync(join(cwd, name), "utf8"), list: () => run("session", "list") });
 }
 
 for (const version of [1, 2]) {
@@ -49,14 +49,20 @@ for (const version of [1, 2]) {
 
   test(`OpenCode ${version}: no request, the one for the title included, holds an email or password`, async () => {
     const { requests, toolResults, output } = await opencode("I am bob.smith@example.com. run: cat customer.txt");
-    assert.match(toolResults, /Invoice 2041 goes to \[EMAIL\]\. The staging database password is \[CREDENTIAL\]\./, output);
+    assert.match(toolResults, /Invoice 2041 goes to \[EMAIL_\w{4}\]\. The staging database password is \[CREDENTIAL_\w{4}\]\./, output);
     // Two for the answer; OpenCode 2 also asks for a title.
     assert.equal(requests.length, version + 1);
     assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
   });
 
   if (version === 1) test("OpenCode 1: the masked message is the session's title", async () => {
-    assert.match(await opencode.list(), /I am \[EMAIL\]\. run: cat customer\.txt/);
+    assert.match(await opencode.list(), /I am \[EMAIL_\w{4}\]\. run: cat customer\.txt/);
+  });
+
+  test(`OpenCode ${version}: an edit of a line with masked values keeps the values in the file, and the model never sees them`, async () => {
+    const { requests, output } = await opencode("renumber: customer.txt");
+    assert.equal(opencode.file("customer.txt"), "Invoice 2042 goes to jane.doe@example.com. The staging database password is hunter22.\n", output);
+    assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
   });
 
   test(`OpenCode ${version}: an injection in a tool result is withheld`, async () => {

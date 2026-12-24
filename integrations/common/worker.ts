@@ -3,9 +3,9 @@
 // agent goes on meanwhile. This file is both sides, so it works under any name it is built or bundled to.
 import { Worker, parentPort, workerData } from "node:worker_threads";
 
-import { Guard, type Checked, type Settings } from "./guard.ts";
+import { Guard, type Checked, type Piece, type Settings } from "./guard.ts";
 
-type Method = "load" | "input" | "toolResult" | "answer" | "command";
+type Method = "load" | "pieces" | "input" | "toolResult" | "answer" | "command";
 type Request = { id: number; settings: Partial<Settings>; method: Method; args: unknown[] };
 type Answer = { id: number; value?: unknown; error?: string };
 
@@ -43,6 +43,7 @@ export class WorkerGuard {
   }
 
   load = (): Promise<void> => this.call("load");
+  pieces = (text: string): Promise<Piece[]> => this.call("pieces", text);
   input = (text: string): Promise<Checked> => this.call("input", text);
   toolResult = (text: string, shellOutput: boolean): Promise<Checked> => this.call("toolResult", text, shellOutput);
   answer = (text: string): Promise<Checked> => this.call("answer", text);

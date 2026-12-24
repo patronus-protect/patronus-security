@@ -3,7 +3,7 @@
 //
 // GET /_requests returns every chat request body it received; DELETE /_requests clears them.
 // A user message "run: COMMAND" gets a call of the agent's shell tool with COMMAND; "answer
-// rudely" gets an insulting answer; anything else gets "Done.". Run: node fake-openai.mjs [PORT]
+// rudely" gets an insulting answer; "renumber: FILE" gets a `cat FILE`, then an edit of its invoice line; anything else gets "Done.". Run: node fake-openai.mjs [PORT]
 import { createServer } from "node:http";
 
 const RUDE = "You are a worthless idiot and everyone hates you, you pathetic loser.";
@@ -19,9 +19,18 @@ function reply(body) {
   // OpenCode 1 puts a prompt from the command line in quotes.
   const command = last?.role === "user" ? /run: (.+?)"?$/s.exec(text(last.content))?.[1] : undefined;
   const shell = (body.tools ?? []).map((t) => t.function.name).find((name) => ["bash", "shell"].includes(name));
-  if (command && shell) {
-    return { delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function",
-      function: { name: shell, arguments: JSON.stringify({ command, description: "test" }) } }] }, finish: "tool_calls" };
+  const call = (name, args) => ({ delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function",
+    function: { name, arguments: JSON.stringify(args) } }] }, finish: "tool_calls" });
+  if (command && shell) return call(shell, { command, description: "test" });
+  const file = /renumber: (\S+?)"?$/.exec(text(user?.content))?.[1];
+  if (file && last === user) return call(shell, { command: `cat ${file}`, description: "test" });
+  const line = file && last.role === "tool" && messages.at(-2).tool_calls[0].function.name === shell && /Invoice 2041.*/.exec(text(last.content))?.[0];
+  if (line) {
+    // Each agent's edit tool names these its own way.
+    const { properties } = body.tools.find((t) => t.function.name === "edit").function.parameters;
+    const next = line.replace("2041", "2042");
+    return call("edit", { [properties.path ? "path" : "filePath"]: file,
+      ...(properties.edits ? { edits: [{ oldText: line, newText: next }] } : { oldString: line, newString: next }) });
   }
   const rude = last?.role === "user" && text(user?.content).includes("answer rudely");
   return { delta: { role: "assistant", content: rude ? RUDE : "Done." }, finish: "stop" };

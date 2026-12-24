@@ -122,8 +122,11 @@ export interface Checked {
   blocked: boolean;
 }
 
+/** A stretch of a text: plain, or a finding of Privacy with its kind. */
+export type Piece = string | { label: string; value: string };
+
 interface Report {
-  native: { evidence_spans: { label: string }[] }[];
+  native: { evidence_spans: { label: string; start_byte: number; end_byte: number }[] }[];
   decision?: { module: string; outcome: string }[];
 }
 
@@ -244,6 +247,26 @@ export class Guard {
       if (found.length) return { text, found, blocked: true };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
+  }
+
+  /**
+   * `text` cut at its personal data and secrets, for a caller that needs the originals back later.
+   * Findings that overlap are one, with the first one's kind, as in Ark Core's `redact`.
+   */
+  pieces(text: string): Piece[] {
+    const report: Report = this.scanner("privacy").scan(text);
+    const spans = report.native.flatMap((r) => r.evidence_spans).sort((a, b) => a.start_byte - b.start_byte || b.end_byte - a.end_byte);
+    const bytes = Buffer.from(text);
+    const pieces: Piece[] = [];
+    let end = 0;
+    for (let i = 0; i < spans.length;) {
+      const { label, start_byte: start, end_byte } = spans[i++];
+      let stop = end_byte;
+      while (i < spans.length && spans[i].start_byte < stop) stop = Math.max(stop, spans[i++].end_byte);
+      pieces.push(bytes.toString("utf8", end, start), { label, value: bytes.toString("utf8", start, stop) });
+      end = stop;
+    }
+    return [...pieces, bytes.toString("utf8", end)];
   }
 
   /** A user message, before the model reads it. */

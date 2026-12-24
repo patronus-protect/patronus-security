@@ -14,7 +14,12 @@ class Scanner {
   scan(text: string) {
     if (text.includes("BOOM")) throw new Error("scanner failed");
     return {
-      native: text.includes("jane@x.io") && this.config.categories.includes("pii") ? [{ evidence_spans: [{ label: "EMAIL" }] }] : [],
+      native: this.config.categories.includes("pii") ? [{ evidence_spans: [...text.matchAll(/\w+@x\.io/g)].flatMap((m) => {
+        const start_byte = Buffer.byteLength(text.slice(0, m.index));
+        const end_byte = start_byte + m[0].length;
+        // Two findings that overlap: the domain lies in the address.
+        return [{ label: "DOMAIN", start_byte: end_byte - 4, end_byte }, { label: "EMAIL", start_byte, end_byte }];
+      }) }] : [],
       decision: Object.entries(WORDS).filter(([word, module]) => text.includes(word) && this.config.categories.includes(module))
         .map(([, module]) => ({ module, outcome: "detected" })),
     };
@@ -35,3 +40,6 @@ export const inline = (Guard: new (settings: object) => any) => ({ exports: { Wo
     return new Proxy(guard, { get: (_target, method) => async (...args: unknown[]) => guard[method](...args) });
   }
 } } });
+
+/** `value` with every placeholder's random letters as `x`. */
+export const same = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/_[b-z]{4}\]/g, "_x]"));

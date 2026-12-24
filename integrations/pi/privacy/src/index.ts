@@ -2,7 +2,7 @@
 // Patronus Privacy for Pi: masks personal data and secrets in every message before the model reads it.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { maskCache, maskStrings } from "./shared/agent.ts";
+import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 type Part = { type: string; text?: string; thinking?: string; arguments?: unknown };
@@ -29,11 +29,20 @@ function maskMessage(message: Message, maskText: (text: string) => string): Mess
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "privacy");
-  const recall = maskCache();
+  const masker = new Masker();
 
   pi.on("context", async (event, ctx) => {
     const all = (mask: (text: string) => string) => (event.messages as Message[]).map((m) => maskMessage(m, mask));
-    const masked = await patronus.run(ctx, (guard) => recall(all, (text) => guard.input(text).text), (note) => all(() => note));
+    const masked = await patronus.run(ctx, (guard) => masker.mask(all, (text) => guard.pieces(text)), (note) => all(() => note));
     return masked.some((m, i) => m !== event.messages[i]) ? { messages: masked as typeof event.messages } : undefined;
+  });
+
+  pi.on("tool_call", ({ toolName, input }) => {
+    if (!FILE_TOOLS.includes(toolName)) return;
+    try {
+      Object.assign(input, masker.restore(input));
+    } catch (error) {
+      return { block: true, reason: (error as Error).message };
+    }
   });
 }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, inline } from "../../../common/testing.ts";
+import { ARK_CORE, inline, same } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -11,7 +11,7 @@ const { default: privacy } = await import("../src/index.ts");
 
 const TRANSFORM = "experimental.chat.messages.transform";
 const REQUESTS = ["session.context", "session.compaction", "session.generate", "session.title"];
-const CASES = [["Mail jane@x.io", "Mail [EMAIL]"],
+const CASES = [["Mail jane@x.io", "Mail [EMAIL_x]"],
   ["BOOM jane@x.io", "Patronus Privacy could not check this (scanner failed), so it was withheld."]];
 
 const one = (text: string) => [
@@ -30,12 +30,12 @@ const two = (text: string) => [
 for (const [text, want] of CASES) {
   test(`OpenCode 1: every text of a request is masked, ids and files stay: ${text}`, async () => {
     const { emit } = await openCode1(privacy);
-    assert.deepEqual((await emit(TRANSFORM, {}, { messages: one(text) })).messages, one(want));
+    assert.deepEqual(same((await emit(TRANSFORM, {}, { messages: one(text) })).messages), one(want));
   });
   for (const hook of REQUESTS) {
     test(`OpenCode 2, ${hook}: every text is masked, ids, provider data and images stay: ${text}`, async () => {
       const { emit } = await openCode2(privacy);
-      assert.deepEqual((await emit(hook, { messages: two(text) })).messages, two(want));
+      assert.deepEqual(same((await emit(hook, { messages: two(text) })).messages), two(want));
     });
   }
 }
@@ -60,14 +60,29 @@ test("OpenCode 1 does not ask the model for a title; the user's other settings s
   assert.deepEqual(config, { agent: { build: { model: "a/b" }, title: { model: "c/d", disable: true } } });
 });
 
-for (const [session, title] of [[{ title: "New session - 2026-12-23T17:00:00.000Z" }, "Mail [EMAIL]"], [{ title: "My own" }, undefined],
+for (const [session, title] of [[{ title: "New session - 2026-12-23T17:00:00.000Z" }, "Mail [EMAIL_x]"], [{ title: "My own" }, undefined],
   [{ title: "New session - 2026-12-23T17:00:00.000Z", parentID: "p" }, undefined]] as const) {
   test(`OpenCode 1: a session ${JSON.stringify(session)} ${title ? "gets the masked message as its title" : "keeps its title"}`, async () => {
     const titles: string[] = [];
     const { emit } = await openCode1(privacy, {}, { get: async () => ({ data: session }), update: async ({ body }: any) => void titles.push(body.title) });
     const parts = [{ type: "text", text: "Mail jane@x.io\nSecond line" }];
     await emit("chat.message", { sessionID: "s" }, { parts });
-    assert.deepEqual(titles, title ? [title] : []);
+    assert.deepEqual(same(titles), title ? [title] : []);
     assert.equal(parts[0].text, "Mail jane@x.io\nSecond line");
+  });
+}
+
+for (const version of [1, 2]) {
+  test(`OpenCode ${version}: an edit gets the originals back, a shell command does not, an unknown placeholder stops it`, async () => {
+    const text = "Mail jane@x.io";
+    const { emit } = version === 1 ? await openCode1(privacy) : await openCode2(privacy);
+    const { messages: [message] } = version === 1 ? await emit(TRANSFORM, {}, { messages: [{ parts: [{ type: "text", text }] }] })
+      : await (emit as any)("session.context", { messages: [{ role: "user", content: [{ type: "text", text }] }] });
+    const masked = (message.parts ?? message.content)[0].text;
+    const run = async (tool: string, args: object) => version === 1 ? (await emit("tool.execute.before", { tool }, { args })).args
+      : (await (emit as any)("tool.execute.before", { tool, input: args })).input;
+    assert.deepEqual(await run("edit", { oldString: masked, newString: `Dear ${masked}` }), { oldString: text, newString: `Dear ${text}` });
+    assert.deepEqual(await run("bash", { command: masked }), { command: masked });
+    await assert.rejects(run("write", { content: "[EMAIL_bcdf]" }), /does not know the original of \[EMAIL_bcdf\]/);
   });
 }
