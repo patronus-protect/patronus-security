@@ -1,30 +1,57 @@
 ---
-title: Commercial AI guardrails compared
+title: Self-hosted alternative to Lakera, Bedrock Guardrails and Azure Prompt Shields
 description: >-
-  Lakera, Azure Prompt Shields, Bedrock Guardrails, Model Armor, Prisma AIRS, White Circle, Gray Swan and
-  others: what each one checks, where it runs, who owns it, and when Patronus Ark fits instead.
+  Replace a hosted AI guardrail with Patronus Ark: the same checks on your own machine, without sending
+  prompts away or paying per request. With a table of 19 commercial guardrails.
 ---
 
-# Commercial AI guardrails compared
+# Replace a hosted AI guardrail with Patronus Ark
 
-Most commercial guardrails are a service: your application sends each prompt and answer to an API and gets
-a verdict back. Patronus Ark is a library and a server that you run yourself. This page helps you decide
-which kind you need, and lists what each vendor says about its product.
+A hosted guardrail reads every prompt, every answer and every document your application handles, on someone
+else's servers, and usually charges for the traffic. **Patronus Ark does this job on your own machine.** It
+checks for prompt injection, personal data, secrets, harmful content and risky agent actions as a library in
+your program or as an HTTP service in your network. No text leaves it, and there is no price per request.
 
-## Service or Ark?
+## What Ark replaces
 
-| You want … | Look at |
+| What the hosted service does | With Ark |
 | --- | --- |
-| a guardrail inside the cloud you already use, billed with it | [Azure, AWS or Google](#cloud-providers) |
-| an inventory of all AI tools and agents in the company, with dashboards and a security team behind it | [the security platforms](#security-platforms) |
-| rules in plain language, such as "no medical advice" | White Circle, Gray Swan Cygnal, Bedrock denied topics |
-| red teaming and runtime protection from one vendor | Gray Swan, General Analysis, F5, Lakera, Straiker |
-| texts that never leave your process, without an account or a price per request | Patronus Ark |
-| detection code you can read, test and change | Patronus Ark, or another [open-source tool](index.md) |
-| scanning on a laptop, at the edge or offline | Patronus Ark; several vendors offer self-hosting in a cluster |
+| Detect prompt injection and jailbreaks | rules and small models on the CPU, then [Wolf Defender](../concepts/models-and-ntdb.md) for unclear cases |
+| Find and mask personal data | [83 identifier types with checked digits](../how-to/find-personal-data.md), exact positions; names and places with the full Ark package |
+| Stop leaked keys and passwords | [139 secret formats](../how-to/find-secrets-and-confidential-data.md) |
+| Moderate harmful and toxic content | rules and small models, then Tiger Guard |
+| Control what an agent does | `allow`, `ask` or `block` for [tool calls](../how-to/check-tool-calls.md) and [shell commands](../how-to/check-shell-commands.md), with your own policies |
+| One API for all applications | [`ark-api`](../how-to/deploy-http-api.md) with API keys, in Docker, on one or [many hosts](../how-to/deploy-coordinator.md) |
+| Fast answers under load | prompt injection on 8 vCPU, about 1,480 tokens per text: 113 ms median, 34 ms with a [commercial license](../concepts/performance.md#faster-with-a-licence) |
 
-You can also combine them: [mask personal data and secrets locally](../how-to/find-personal-data.md#step-2-mask-the-findings-before-forwarding) with
-Ark first, and send only the masked text to the service.
+What you gain on top:
+
+- **You can check it.** Rules and code are open, and [our measurements](../benchmarks/comparison.md) run on
+  public data, including the cases where others are ahead.
+- **It runs anywhere.** On a laptop, on a server without a GPU, or [without any network](../how-to/offline-airgapped.md).
+- **It does not change behind your back.** You decide when a new version or model goes live.
+
+## What Ark does not replace
+
+- **Rules in plain language**, such as "no medical advice". White Circle, Gray Swan Cygnal and Bedrock's
+  denied topics do this. Ark's own policies cover tool calls and shell commands.
+- **A company-wide inventory** of AI tools and agents with a management console. The
+  [security platforms](#security-platforms) sell this. Ark can still be the check inside your applications.
+- **Threat classes in other languages.** Ark's rules for attacks are built for English and German. Test other
+  languages with your own texts first.
+- **Strict moderation.** Harmful and toxic content are Ark's weakest classes today; the
+  [numbers](../benchmarks/comparison.md) are public.
+
+## How to switch
+
+1. Start [`ark-api`](../how-to/deploy-http-api.md) next to your application, or install the library.
+2. Let Ark check the same traffic as your current service for a while, and only log its results.
+3. Compare the two: missed attacks, false alarms and response time, in your languages and with long documents
+   and tool results, not only chat messages.
+4. Set the [categories and levels](../how-to/choose-categories-and-levels.md), then block with Ark and turn the
+   old call off.
+
+The rest of this page shows what each vendor offers, so that you can see what you would replace.
 
 ## Cloud providers
 
@@ -71,18 +98,6 @@ more than the guardrail itself: finding AI use in the company, red teaming, and 
 Read from the vendors' own pages on 2026-12-24, for Cisco and SentinelOne from search extracts of them. We
 have not tested any of these products, so there is no quality or speed number here, and we do not repeat the
 vendors' own. An empty point means "not found", not "not possible".
-
-## How to test a service before you buy
-
-1. Take a few hundred real texts from your application, and mark which ones are attacks. Most must be
-   harmless, because false alarms are what users notice.
-2. Include your languages, long documents and tool results, not only chat messages.
-3. Set every candidate to the same share of false alarms, then compare how many attacks each one catches.
-4. Measure the response time from the region where your application runs.
-5. Ask where texts are processed and stored, for how long, and whether they are used for training.
-
-For Ark, [How Ark compares](../benchmarks/comparison.md) shows such a test on public data, with the method and
-the cases where others are ahead.
 
 ## Something wrong?
 

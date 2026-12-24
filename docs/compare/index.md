@@ -8,8 +8,8 @@ description: >-
 # Open-source LLM guardrails compared
 
 Most of these tools solve different problems. Pick by task first, then compare the two or three that are
-left. This page covers open-source tools; hosted services such as Lakera, Bedrock Guardrails or White
-Circle are under [Commercial AI guardrails compared](commercial.md).
+left. This page covers open-source tools; [Replace a hosted AI guardrail](commercial.md) covers
+services such as Lakera, Bedrock Guardrails and White Circle.
 
 ## Which tool for which task?
 
@@ -25,7 +25,7 @@ Circle are under [Commercial AI guardrails compared](commercial.md).
 | Control an agent's network traffic | Pipelock |
 | One policy gateway for models, tools and users | OpenGuardrails, NeuralTrust TrustGate |
 | Tracing, evaluation and guardrails in one self-hosted platform | Future AGI |
-| A managed service, or a guardrail in your cloud | [commercial guardrails](commercial.md) |
+| Replace a hosted guardrail such as Lakera, Bedrock Guardrails or Azure Prompt Shields | [Patronus Ark](commercial.md) |
 
 ## All tools in one table
 

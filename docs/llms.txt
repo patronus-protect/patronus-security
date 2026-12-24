@@ -56,7 +56,7 @@
 ## Compare
 
 - [Open-source LLM guardrails](https://patronus-protect.github.io/patronus-security/compare/): 17 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each one checks, what it needs to run, its license, and which one fits which task.
-- [Commercial AI guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/): Lakera, Azure Prompt Shields, Bedrock Guardrails, Model Armor, Prisma AIRS, White Circle, Gray Swan and others: what each one checks, where it runs, who owns it, and when Patronus Ark fits instead.
+- [Commercial AI guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/): Replace a hosted AI guardrail with Patronus Ark: the same checks on your own machine, without sending prompts away or paying per request. With a table of 19 commercial guardrails.
 - [Presidio](https://patronus-protect.github.io/patronus-security/compare/presidio/): Patronus Ark and Microsoft Presidio compared for PII detection and redaction: features, F1 on public data, speed, where Presidio is the better choice, and how to move your code.
 - [LLM Guard](https://patronus-protect.github.io/patronus-security/compare/llm-guard/): LLM Guard is archived since July 2026. What Patronus Ark replaces (PII, secrets, prompt injection, toxicity), what it does not, and how to move a scan_prompt pipeline.
 - [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/): Patronus Ark and Meta's LlamaFirewall compared: prompt injection, agent alignment, generated code, shell commands, PII and secrets, with numbers for Prompt Guard 2.

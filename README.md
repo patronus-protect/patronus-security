@@ -261,7 +261,7 @@ Features, when the other tool fits better, and migration code:
 [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/) ·
 [gitleaks, TruffleHog, detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/) ·
 [NeMo Guardrails, Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/) ·
-[Lakera, Bedrock, Azure, White Circle and other commercial guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/) ·
+[Replace Lakera, Bedrock Guardrails, Azure Prompt Shields and other hosted guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/) ·
 [17 open-source tools in one table](https://patronus-protect.github.io/patronus-security/compare/)
 
 ## Documentation
