@@ -253,6 +253,12 @@ def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
         Scanner({"conditional": [{"level": "l1", "when": {"text_kind": ["code"]}, "action": "cancel_l3"}]})
     with pytest.raises(ValueError):
         Scanner({"routing": {"min_confidence": 2.0}})
+    # A profile's module must be one of the model's modules.
+    with pytest.raises(ValueError, match="no such module"):
+        Scanner({**model, "conditional": [
+            {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+             "action": {"profile": {"module": "terminal"}}},
+        ]})
 
 
 def test_sensitive_document_needs_routing():
@@ -401,10 +407,13 @@ def test_tiger_guard_config_is_typed_and_validated():
 
 
 def test_l1_model_config_types_the_per_language_cuts():
-    from patronus_ark_core import L1ModelConfig, LanguageCuts
+    from patronus_ark_core import L1ModelConfig, L1ModuleFile, L1Profile, LanguageCuts
 
     assert "languages" in L1ModelConfig.__annotations__
     assert set(LanguageCuts.__annotations__) == {"detect_threshold", "clear_threshold"}
+    assert "modules" in L1ModelConfig.__annotations__
+    assert set(L1ModuleFile.__annotations__) == {"path", "sha256"}
+    assert set(L1Profile.__annotations__) == {"detect_threshold", "clear_threshold", "module"}
 
 
 def test_scanner_pickles_as_its_config_and_unpickles_into_a_new_scanner():
