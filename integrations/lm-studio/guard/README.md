@@ -1,4 +1,4 @@
-# Patronus Guard for LM Studio
+# Local prompt injection protection for LM Studio chats
 
 Patronus Guard checks every chat with a local model in LM Studio, on your CPU, with nothing sent
 anywhere:
@@ -19,6 +19,10 @@ before the model does and each answer before you do. It protects chats in the LM
 local server API (`/v1/chat/completions`) does not run plugins.
 
 You need LM Studio 0.4 or newer on Linux (x86_64, arm64), macOS (Apple silicon) or Windows (x86_64).
+
+**Can I check tool results already in the chat?**
+
+Yes. Patronus Guard checks tool results from earlier in the conversation when you enable it. [Install the plugin](https://lmstudio.ai/patronus-protect/guard) and [turn it on in your chat](#step-2-turn-it-on-in-a-chat).
 
 ## Step 1: Install
 

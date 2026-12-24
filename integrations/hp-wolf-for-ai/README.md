@@ -1,6 +1,6 @@
-# Patronus guardrails for HP Wolf for AI
+# Prompt injection guardrails for HP Wolf for AI on Windows
 
-Guardrails for the agent firewall of [HP Wolf for AI](https://github.com/HPInc/wolf-for-ai), built on
+Patronus provides guardrails for the agent firewall of [HP Wolf for AI](https://github.com/HPInc/wolf-for-ai), built on
 [Patronus Ark Core](../../ark-core/python). They run inside the firewall on your Windows computer, on the
 CPU; no text leaves it.
 
@@ -10,6 +10,10 @@ CPU; no text leaves it.
 | `patronus-security` | Prompt injection, jailbreaks, prompt extraction, tool poisoning (exfiltration on request) | `block`, `audit` |
 | `patronus-moderation` | Toxic language and harmful content in prompts and answers | `block`, `audit` |
 | `patronus-shell` | Shell commands in tool calls, checked by Cat before they run | `block`, `audit` |
+
+**How does HP Wolf for AI check tool results for prompt injection?**
+
+The `patronus-security` guardrail runs Ark Core inside the HP agent firewall. It sends uncertain injection cases to Wolf Defender Edge on the same Windows computer. See [how the checks work](#how-it-works).
 
 ## How it works
 

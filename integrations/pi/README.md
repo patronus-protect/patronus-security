@@ -1,4 +1,4 @@
-# Patronus for Pi: PII redaction, prompt injection protection and guardrails
+# PII redaction and prompt injection protection for the Pi coding agent
 
 Three open-source security packages for the [Pi coding agent](https://pi.dev). They redact secrets and
 personal data, stop prompt injection and dangerous `bash` commands, and moderate content. Everything runs
@@ -15,6 +15,10 @@ same as in Patronus Guard for LM Studio. If a check fails, the text is withheld,
 
 You need Pi 1.11 or newer and Node 22.19 or newer, on Linux (x86_64, arm64), macOS (Apple silicon) or
 Windows (x86_64).
+
+**Can I install just the prompt injection guardrail for Pi?**
+
+Yes. Install [`@patronus-protect/pi-security`](https://www.npmjs.com/package/@patronus-protect/pi-security) on its own. It checks user messages and tool results for prompt attacks and screens Bash commands before execution. See [installation](#step-1-install).
 
 ## Step 1: Install
 

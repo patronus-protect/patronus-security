@@ -1,6 +1,7 @@
-# Patronus processors for Mastra
+# Prompt injection guardrails for Mastra TypeScript agents
 
-Three [Mastra](https://mastra.ai) processors that check an agent's messages on your CPU with
+`PatronusSecurityProcessor` checks user messages and tool results for prompt injection. It is one of
+three [Mastra](https://mastra.ai) processors that check an agent's messages on your CPU with
 [Patronus Ark Core](https://github.com/patronus-protect/patronus-security). No LLM calls, nothing sent anywhere.
 
 | Processor | Checks | `strategy` |
@@ -11,6 +12,10 @@ Three [Mastra](https://mastra.ai) processors that check an agent's messages on y
 
 You need Node 20 or newer, `@mastra/core` 1.87 or newer, on Linux (x86_64, arm64 with glibc), macOS
 (Apple silicon) or Windows (x86_64).
+
+**How do I check tool results for prompt injection in Mastra?**
+
+Add `PatronusSecurityProcessor` to your agent. It checks user messages and tool results locally, with Wolf Defender Edge available for uncertain cases. See the [agent setup](#step-2-add-the-processors-to-an-agent).
 
 ## Step 1: Install
 
