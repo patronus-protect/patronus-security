@@ -110,14 +110,6 @@ The time from the model's tool call to its next request, for a `cat` of a short 
 without a plugin (median of 100 calls): Bunker added about 3.9 s (20 calls), leakshield about 70 ms. All
 others, Patronus with its default settings among them, stayed within the 10 ms by which our runs differ anyway.
 
-## Where the others are ahead
-
-- **cc-safety-net** stopped one harmless command, and 24 of the 30 dangerous ones. It also guards secret
-  files against the agent's file tools and has a dashboard for its rules.
-- **Bunker** stops more attacks in your messages than Patronus with its default setting.
-- **opencode-v2-guard** raised almost no false injection alarms.
-- **The plugins that only use patterns** need no model download and little memory.
-
 ## Method and limits
 
 - OpenCode 1.19.6 and 2.6.7, `opencode run` with one plugin installed at a time (Patronus Security and

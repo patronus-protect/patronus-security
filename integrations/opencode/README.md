@@ -78,8 +78,8 @@ and 500 public prompt attacks in tool results; harmless commands stopped, of 30:
 | leakshield | 38 | 46 | – | – | – |
 
 "–": the plugin does not do this. We chose most of the samples ourselves, partly from our own test data, so
-expect a smaller lead on yours. Eight more plugins, Bunker among them, false alarms, method and where the
-others are ahead: [COMPARISON.md](COMPARISON.md).
+expect a smaller lead on yours. More plugins, Bunker among them, false alarms and method:
+[COMPARISON.md](COMPARISON.md).
 
 ## Speed and memory
 
