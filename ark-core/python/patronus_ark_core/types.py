@@ -122,6 +122,9 @@ class L1Profile(TypedDict, total=False):
     model's decision-score (logit) scale; an unset cut keeps the cut in effect."""
     detect_threshold: float
     clear_threshold: float
+    module: str
+    """One of the model's `modules`, for the text kind the gate's `when`
+    requires: the model scores with its table, at its cuts."""
 
 
 class L1Route(TypedDict):
@@ -326,6 +329,12 @@ class LanguageCuts(TypedDict, total=False):
     clear_threshold: float
 
 
+class L1ModuleFile(TypedDict):
+    """A packed module file of an L1 model (`kind: fasttext_module`), pinned by its sha256."""
+    path: str
+    sha256: str
+
+
 class L1ModelConfig(TypedDict):
     """A module's L1 text model: a built-in model by name (`builtin`) or a
     pinned release (`bundle_dir` with `manifest_sha256`); cuts on its logit scale."""
@@ -341,6 +350,9 @@ class L1ModelConfig(TypedDict):
     # `instruction_injection` model `wolf` (the default where Wolf runs behind it) and the opt-in `wolf_hard` and
     # `fast` (the calibrated cuts, but read in chunks in front of Wolf).
     cuts: NotRequired[Literal["calibrated", "wolf", "wolf_hard", "fast"]]
+    modules: NotRequired[dict[str, L1ModuleFile]]
+    """The model's modules by name: value tables for one text kind each, which
+    L1 `profile` gates pick (`module`); 256 KiB of memory each."""
 
 
 class ModuleConfig(TypedDict, total=False):
