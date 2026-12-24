@@ -53,10 +53,3 @@ path = "fuzz_targets/orca_text.rs"
 test = false
 doc = false
 bench = false
-
-[[bin]]
-name = "l1_model_pack"
-path = "fuzz_targets/l1_model_pack.rs"
-test = false
-doc = false
-bench = false

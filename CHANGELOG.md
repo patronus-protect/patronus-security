@@ -25,14 +25,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `routing`. A category's L1 model can also be switched off with the `models` gate
   `l1_model:<category>`, which an API key can hold for its requests. No profiles ship yet; with
   routing off everything runs as before.
-- **L1 modules per text kind (Ark Core):** an L1 model can take modules, each a second table of
-  the same model for one text kind with its own cuts, listed under
-  `cascade.modules.<category>.l1_model.modules` (a pinned packed file each, 256 KiB of memory).
-  An L1 profile with `"module": "<name>"` makes the model score that kind of text with the module:
-  the text is still read once, only the table changes. The report shows the module in the L1
-  model's layer and in `routing.profiles`. An unknown module, or a gate that can match another
-  kind than the module's, is refused with the config; the `models` gate `l1_module:<category>`
-  keeps a model on its own table. No modules ship yet; without one nothing changes.
 - **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
   Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
   `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,
