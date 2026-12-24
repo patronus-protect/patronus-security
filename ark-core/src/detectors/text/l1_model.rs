@@ -1167,7 +1167,10 @@ pub(crate) mod tests {
             let answer = run(&with_module, &profile);
             assert_eq!(answer.score.to_bits(), own.score.to_bits());
             assert_eq!(answer.thresholds, own.thresholds);
-            assert_eq!((answer.outcome, answer.module), (own.outcome, None));
+            assert_eq!(
+                (answer.outcome, answer.module.as_deref()),
+                (own.outcome, None)
+            );
             let (layer, own_layer) = (answer.layer_result(), own.layer_result());
             assert_eq!(layer.details, own_layer.details);
             assert_eq!(layer.confidence.to_bits(), own_layer.confidence.to_bits());
