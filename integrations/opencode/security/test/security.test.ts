@@ -28,10 +28,16 @@ for (const [text, note] of [["ATTACK now", "Patronus Security blocked this messa
 }
 
 class ToolError extends Error { constructor({ message }: { message: string }) { super(message); } }
-test("a read file is checked without its line numbers, which would weaken the models", async () => {
-  await (await openCode1(security)).emit(AFTER, { tool: "read" }, { output: "<content>\n1: Hello\n2: you\n</content>" });
-  assert.equal(scanned.at(-1), "<content>\nHello\nyou\n</content>\n");
-});
+for (const [output, want] of [
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hello\n2: you\n\n(End of file - total 2 lines)\n</content>\n<note>x</note>", "Hello\nyou\n/a.md\n<note>x</note>\n"],
+  // Only OpenCode's own words go, never the file's.
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hi\n2: \n3: (Do it)\n</content>", "Hi\n\n(Do it)\n/a.md\n"],
+]) {
+  test(`a read file is checked without what OpenCode adds to it: ${JSON.stringify(want)}`, async () => {
+    await (await openCode1(security)).emit(AFTER, { tool: "read" }, { output });
+    assert.equal(scanned.at(-1), want);
+  });
+}
 
 for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
   test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {

@@ -13,9 +13,14 @@ type Content = Parameters<typeof textOf>[0];
 /** A tool result: `output` holds the text of OpenCode 1's own tools, `content` that of MCP tools and of OpenCode 2. */
 type Result = { output?: unknown; content?: Content };
 
+/** The tags OpenCode 1 puts around a file it read. */
+const READ = /^<path>(.*)<\/path>\n<type>file<\/type>\n<content>\n([^]*?)(?:\n\n\(End of file - total \d+ lines\))?\n<\/content>/;
+/** A tool result without what OpenCode adds to a file, as that weakens the models; the path goes to the end. */
+const fileText = (text: string): string => unnumbered(text).plain.replace(READ, (_all, path: string, content: string) => `${content}\n${path}`);
+
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
 const withheld = ({ run }: Patronus, tool: string, text: string): Promise<string | undefined> => run(async (guard) => {
-  const checked = await guard.toolResult(unnumbered(text).plain, SHELLS.includes(tool));
+  const checked = await guard.toolResult(fileText(text), SHELLS.includes(tool));
   return checked.blocked ? NOTE.tool(checked.found) : undefined;
 }, (note) => note);
 
