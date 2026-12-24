@@ -1,0 +1,54 @@
+# Patronus Privacy: PII redaction and secret masking for OpenCode
+
+Masks PII and secrets before the model reads them: emails, phone numbers, card numbers, IBANs, API
+keys, passwords and private keys, in your messages, tool results and answers. It runs on your CPU: no
+API key, nothing sent anywhere. Findings become `[EMAIL]`, `[CREDENTIAL]` and so on. Your session keeps
+the originals. Works with OpenCode 1 and 2.
+
+## Install
+
+OpenCode 1, in `opencode.json`:
+
+```json
+{ "plugin": ["@patronus-protect/opencode-privacy"] }
+```
+
+OpenCode 2, in `opencode.json`:
+
+```json
+{ "plugins": ["@patronus-protect/opencode-privacy"] }
+```
+
+## What the model sees
+
+```text
+customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.
+the model reads: Invoice 2041 goes to [EMAIL]. The staging database password is [CREDENTIAL].
+```
+
+The requests OpenCode makes on its own, for the session title and for compaction, are masked too.
+
+## Choose what is masked
+
+`classes` is `["pii", "dlp"]` by default: personal data and secrets. To mask secrets only:
+
+```json
+{ "plugin": [["@patronus-protect/opencode-privacy", { "classes": ["dlp"] }]] }
+```
+
+In OpenCode 2:
+
+```json
+{ "plugins": [{ "package": "@patronus-protect/opencode-privacy", "options": { "classes": ["dlp"] } }] }
+```
+
+## Limits
+
+- The model cannot edit a line that holds a masked value: it only knows `[EMAIL]`, and the file holds the
+  address. The edit fails, and the file stays as it is.
+- When the model writes a masked value into a new file, the file holds `[EMAIL]`.
+- Masking covers messages and tool results, not OpenCode's system prompt with your `AGENTS.md`.
+- Images and other attached files are not read.
+
+The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
+is open source. If a check fails, the text is withheld.

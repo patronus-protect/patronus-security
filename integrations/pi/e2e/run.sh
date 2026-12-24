@@ -14,7 +14,7 @@ cat > "$PI_CODING_AGENT_DIR/models.json" <<JSON
 {"providers": {"fake": {"baseUrl": "http://127.0.0.1:9099/v1", "api": "openai-completions", "apiKey": "e2e",
   "models": [{"id": "fake", "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}}
 JSON
-node "$HERE/fake-openai.mjs" 9099 &
+node "$HERE/../../common/e2e/fake-openai.mjs" 9099 &
 trap 'kill $!' EXIT
 sleep 1
 node --test "$HERE/e2e.test.mjs"

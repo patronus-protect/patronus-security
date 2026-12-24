@@ -1,0 +1,47 @@
+name: OpenCode
+
+on:
+  pull_request:
+    paths:
+      - integrations/opencode/**
+      - integrations/common/**
+      - integrations/lm-studio/guard/src/guard.ts
+      - ark-core/**
+      - .github/workflows/opencode.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The packages need the Core addon of this commit; build and test it once.
+  core-node:
+    uses: ./.github/workflows/core-node.yml
+
+  packages:
+    needs: core-node
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/opencode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-node-x86_64-unknown-linux-gnu
+          path: ark-core/node
+      - name: Install
+        # Test against this commit's addon, not the release on npm, so a Core change is tested before it ships.
+        run: |
+          npm pkg set 'dependencies.@patronus-protect/ark-core=file:../../../ark-core/node' --workspaces
+          npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - name: Each package carries the shared code
+        run: |
+          for package in */src/index.ts; do
+            npm pack --dry-run --json -w ${package%%/*} | grep -q '"path": "src/shared/guard.ts"'
+          done

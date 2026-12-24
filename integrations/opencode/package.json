@@ -1,0 +1,11 @@
+{
+  "name": "patronus-opencode",
+  "private": true,
+  "type": "module",
+  "workspaces": ["privacy"],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "typecheck": "npm run bundle --workspaces && tsc --noEmit"
+  },
+  "devDependencies": { "@opencode-ai/plugin": "^1.19.6", "@opencode/plugin": "^2.6.7", "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+}
