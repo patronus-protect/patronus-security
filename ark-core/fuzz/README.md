@@ -13,8 +13,6 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
 - `orca_text`: Orca Sonar Commander's structural features, text parts, cues and markers (its JSON,
   CSV, XML and diff checks included) never panic on any text; features are finite and parts are slices
   of the text.
-- `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
-  bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
 
 The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
