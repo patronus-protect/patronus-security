@@ -1402,6 +1402,16 @@ class PublicApiTests(unittest.TestCase):
         with self.assertWarns(DeprecationWarning):
             self.assertEqual(configured.onnx_batch_mode, "tensor_batch")
 
+    def test_the_old_sensitive_document_classifier_is_deprecated(self):
+        with self.assertWarnsRegex(DeprecationWarning, "sensitive_document_current"):
+            SecurityGateway({"categories": ["sensitive-document"], "max_level": "l1", "download": "never"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+            # With routing on, Orca's topics answer it instead.
+            SecurityGateway({"categories": ["sensitive_document"], "max_level": "l1", "download": "never",
+                             "routing": {"enabled": True}})
+
     def test_dynamic_pii_config_is_read_back_and_set(self):
         gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
         config = gateway.dynamic_pii_config

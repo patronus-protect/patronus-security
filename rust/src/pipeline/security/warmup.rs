@@ -307,6 +307,20 @@ impl SecurityGateway {
             None
         };
 
+        self.orca = if self.routing_configured(&execution) {
+            let routing = self.routing_config(&execution, &base_dir)?;
+            let orca = routing.load().map_err(std::io::Error::other)?;
+            log::info!(
+                "routing model {} loaded from {}",
+                patronus_ark_core::warmup::ORCA_MODEL,
+                routing.path(None).map_err(std::io::Error::other)?.display(),
+            );
+            metrics.checkpoint("routing_l1", "");
+            Some(orca)
+        } else {
+            None
+        };
+
         for session in sessions {
             match session? {
                 L3Session::Model(..) => unreachable!("dedicated models register above"),
@@ -438,6 +452,26 @@ impl SecurityGateway {
             )?;
         }
 
+        // Orca belongs to no category: `download` alone decides, as in Core.
+        if self.routing_configured(&execution) {
+            let routing = self.routing_config(&execution, &base_dir)?;
+            let download = allow_download && self.warmup.download == DownloadPolicy::Missing;
+            patronus_ark_core::warmup::prepare_orca_assets(
+                &routing,
+                &self.core_warmup_options(download),
+            )
+            .map_err(|error| {
+                if download {
+                    error.to_string()
+                } else {
+                    format!(
+                        "missing routing assets at {}; downloads disabled: {error}",
+                        routing.path(None).unwrap_or_default().display()
+                    )
+                }
+            })?;
+        }
+
         for category in &self.categories {
             if *category == SecurityCategory::ShellCommand {
                 if !self.shell_command_configured(&execution) {
@@ -555,6 +589,12 @@ impl SecurityGateway {
             };
             if configs.is_empty() {
                 continue;
+            }
+            if *category == SecurityCategory::SensitiveDocument {
+                patronus_ark_core::deprecation::warn_deprecated(
+                    super::ntdb_l2::OLD_SENSITIVE_DOCUMENT,
+                    super::ntdb_l2::SENSITIVE_DOCUMENT_REPLACEMENT,
+                );
             }
 
             // A configured extension package may provide the category's L2 package; Lion's

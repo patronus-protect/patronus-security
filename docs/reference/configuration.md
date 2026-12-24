@@ -33,7 +33,7 @@ does not read back.
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
-| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels every scanned text after the L1 rules and before the L1 models, L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)); its topics are the `sensitive_document` result ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)). Off, its block is neither downloaded nor loaded. | yes | not yet |
+| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels every scanned text after the L1 rules and before the L1 models, L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)); its topics are the `sensitive_document` result ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)). Off, its block is neither downloaded nor loaded. In Ark it loads at warmup, and the old `sensitive_document` classifier no longer runs. | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
@@ -194,7 +194,10 @@ The result has the shape of every classifier result ([result schema](result-sche
   otherwise.
 
 `sensitive_document` has no L2 or L3 in Ark Core and is not one of the cascade's modules, so it
-has no entry in `decision` (the report's list). Conditional gates read its class like any result:
+has no entry in `decision` (the report's list). Ark does the same with routing on: Orca's result
+replaces its old classifier, the transformer `orca-sonar-document-classifier` with its NTDB package
+`sensitive_document_current`. That classifier still runs with routing off, but it is deprecated
+(a warning when it loads) and is removed in 0.3.0. Conditional gates read its class like any result:
 `{"result": {"pipeline": "sensitive_document", "classes": ["legal", "hr"]}}`, also at L1. When
 the `models` gate `orca-sonar-commander` or `l1: false` keeps Orca from running, the category has
 no result.
@@ -207,7 +210,7 @@ any other category with an error. Ark accepts every category.
 | Categories | Core `Scanner` | Ark |
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
-| `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes |
+| `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes; with `routing` on from Orca's topics, else from the deprecated old classifier |
 | Ark-only: `dynamic-pii`, `routing`, `shell_command`, `tool_call` | no | yes |
 
 These are the canonical names; results and errors use them. Every name reads in any case and with

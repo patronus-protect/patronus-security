@@ -161,10 +161,16 @@ impl SecurityGateway {
     /// [`run_cascade_l1`] per text the inputs share, in input order; Core's
     /// gate results join `gate_results`, the token streams the cut kept join `tokens`. `None`
     /// when an L1 model failed.
+    ///
+    /// With `routing` on, Orca reads each text first, as in Core's scanner:
+    /// its text kind routes the L1 models, its topics are the
+    /// `sensitive_document` result (a new L1 result; the module then has no
+    /// step), and its labels go out with the text's first L1 result
+    /// ([`attach_routing`]).
     fn l1_steps(
         &self,
         inputs: &[ExternalL1Input],
-        l1_results: &mut [SecurityScanResult],
+        l1_results: &mut Vec<SecurityScanResult>,
         execution: &ScanExecution,
         metadata: &serde_json::Value,
         gate_results: &mut Vec<GateResult>,
@@ -176,10 +182,13 @@ impl SecurityGateway {
             .iter()
             .filter_map(|result| result.category.parse::<SecurityCategory>().ok())
             .collect::<Vec<_>>();
-        let natives = l1_results
+        let mut natives = l1_results
             .iter_mut()
             .map(|result| std::mem::take(&mut result.native))
             .collect::<Vec<_>>();
+        let orca = self.orca_for(execution);
+        // Per text read by Orca: its routing and the native result it goes out with.
+        let mut routings = Vec::new();
         let mut offsets = Vec::new();
         let cut = self.chunk_tokenizer.get().map(|tokenizer| L1Cut {
             tokenizer,
@@ -194,11 +203,21 @@ impl SecurityGateway {
             }
         }
         for text in texts {
-            let modules = inputs
+            let mut modules = inputs
                 .iter()
                 .filter(|input| input.text == *text)
                 .map(|input| input.category)
                 .collect::<Vec<_>>();
+            let mut routing = orca.map(|orca| {
+                let started = std::time::Instant::now();
+                let (routing, p) = orca.assess(text, execution.routing().min_confidence);
+                if modules.contains(&SecurityCategory::SensitiveDocument) {
+                    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    natives.push(orca.sensitive_document(&p, duration_ms));
+                    modules.retain(|&module| module != SecurityCategory::SensitiveDocument);
+                }
+                routing
+            });
             let prepared = patronus_ark_core::threat::NativeText::new(text);
             let tokenizer = cut.as_ref().map(|cut| cut as &dyn ChunkTokenizer);
             let host = L1Host {
@@ -206,7 +225,9 @@ impl SecurityGateway {
                 host_ran: &host_ran,
                 tokenizer,
                 token_offsets: &mut offsets,
-                text_kind: None,
+                text_kind: routing
+                    .as_ref()
+                    .map(|routing| (routing.text_kind, routing.p.text_kind)),
             };
             let cascade_l1 = run_cascade_l1(
                 execution,
@@ -229,6 +250,10 @@ impl SecurityGateway {
                             gate_results.push(result);
                         }
                     }
+                    if let Some(mut routing) = routing.take() {
+                        routing.route(execution, metadata, &modules, &natives);
+                        routings.push((text, routing));
+                    }
                     steps.as_mut()?.extend(modules.into_iter().zip(started));
                     if let Some(kept) = kept {
                         tokens.push((std::sync::Arc::clone(text), kept));
@@ -240,8 +265,13 @@ impl SecurityGateway {
                 }
             }
         }
-        for (result, native) in l1_results.iter_mut().zip(natives) {
+        let mut natives = natives.into_iter();
+        for (result, native) in l1_results.iter_mut().zip(natives.by_ref()) {
             result.native = native;
+        }
+        l1_results.extend(natives.map(SecurityScanResult::from));
+        for (text, routing) in routings {
+            attach_routing(l1_results, inputs, text, routing);
         }
         steps
     }
@@ -539,6 +569,38 @@ pub(super) fn publish_decision(
         None => {
             let mut carrier = decision_result(module, &decision.layers, decision.score);
             carrier.module_decision = Some(decision);
+            results.push(carrier);
+        }
+    }
+}
+
+/// Put Orca's `routing` of `text` on the first of `results` of a category
+/// `inputs` scan `text` for, or, when there is none, on a [`DECISION_MODEL`]
+/// result of the text's first category, which the synchronous reports leave
+/// out ([`super::scan_report`]).
+fn attach_routing(
+    results: &mut Vec<SecurityScanResult>,
+    inputs: &[ExternalL1Input],
+    text: &std::sync::Arc<str>,
+    routing: patronus_ark_core::detectors::orca::Routing,
+) {
+    let categories = inputs
+        .iter()
+        .filter(|input| input.text == *text)
+        .map(|input| input.category.as_str())
+        .collect::<Vec<_>>();
+    let routing = Some(Box::new(routing));
+    match results
+        .iter_mut()
+        .find(|result| categories.contains(&result.category.as_str()))
+    {
+        Some(result) => result.routing = routing,
+        None => {
+            let Some(first) = inputs.iter().find(|input| input.text == *text) else {
+                return;
+            };
+            let mut carrier = decision_result(first.category, &[], 0.0);
+            carrier.routing = routing;
             results.push(carrier);
         }
     }

@@ -265,6 +265,12 @@ It has no L1 rules. The L2 model (a small classifier package) answers first; whe
 the text is promoted to the L3 transformer. Allow the download once with `"download": "missing"`
 and call `warmup()`.
 
+This classifier is deprecated and is removed in 0.3.0. With `"routing": {"enabled": true}`,
+Orca Sonar Commander's topics answer `sensitive_document` on L1 instead, in Ark Core and in Ark,
+with its own classes (`tech_ops` and `business_internal` instead of `internal_and_tech`, plus
+`personal` and `public_sector`); see
+[Sensitive documents from Orca's topics](../reference/configuration.md#sensitive-documents-from-orcas-topics).
+
 ```python
 from patronus_ark import SecurityGateway
 

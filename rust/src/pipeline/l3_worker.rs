@@ -3113,6 +3113,7 @@ mod tests {
                 },
                 internal_l2_chunk_outputs: Vec::new(),
                 module_decision: None,
+                routing: None,
             },
             priority,
             ttl_ms: 10_000,
@@ -3157,6 +3158,7 @@ mod tests {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         }
     }
 }
