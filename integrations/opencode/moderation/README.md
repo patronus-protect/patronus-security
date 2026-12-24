@@ -43,7 +43,7 @@ is open source. If a check fails, the text is withheld.
 
 ## More Patronus packages for OpenCode
 
-- [`@patronus-protect/opencode-privacy`](https://www.npmjs.com/package/@patronus-protect/opencode-privacy): redacts secrets and personal data (PII, DLP)
-- [`@patronus-protect/opencode-security`](https://www.npmjs.com/package/@patronus-protect/opencode-security): stops prompt injection, jailbreaks and dangerous shell commands
+- [`@patronus-protect/opencode-privacy-pii-redaction`](https://www.npmjs.com/package/@patronus-protect/opencode-privacy-pii-redaction): redacts secrets and personal data (PII, DLP)
+- [`@patronus-protect/opencode-security-prompt-injection`](https://www.npmjs.com/package/@patronus-protect/opencode-security-prompt-injection): stops prompt injection, jailbreaks and dangerous shell commands
 
 Environment variables, memory and limits: [Patronus for OpenCode](https://github.com/patronus-protect/patronus-security/tree/main/integrations/opencode).

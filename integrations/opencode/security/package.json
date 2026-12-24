@@ -1,5 +1,5 @@
 {
-  "name": "@patronus-protect/opencode-security",
+  "name": "@patronus-protect/opencode-security-prompt-injection",
   "version": "0.1.0",
   "description": "Prompt injection and jailbreak detection with local models, and a guard for dangerous shell commands (rm -rf ~, curl | sh, force push). Runs on your CPU, no API key. For OpenCode 1 and 2.",
   "license": "MIT",

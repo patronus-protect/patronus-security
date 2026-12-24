@@ -1,5 +1,5 @@
 {
-  "name": "@patronus-protect/opencode-privacy",
+  "name": "@patronus-protect/opencode-privacy-pii-redaction",
   "version": "0.1.0",
   "description": "Redacts PII and secrets before the model reads them, and restores them in file edits: emails, phone numbers, cards, IBANs, API keys, passwords. Local, no API key. For OpenCode 1 and 2.",
   "license": "MIT",

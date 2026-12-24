@@ -10,13 +10,13 @@ CPU: no API key, nothing sent anywhere. Findings become placeholders such as
 OpenCode 1, in `opencode.json`:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-privacy"] }
+{ "plugin": ["@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
 OpenCode 2, in `opencode.json`:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-privacy"] }
+{ "plugins": ["@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
 ## What the model sees
@@ -39,13 +39,13 @@ before a plugin can mask it, so the package turns it off there: your first messa
 `classes` is `["pii", "dlp"]` by default: personal data and secrets. To mask secrets only:
 
 ```json
-{ "plugin": [["@patronus-protect/opencode-privacy", { "classes": ["dlp"] }]] }
+{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction", { "classes": ["dlp"] }]] }
 ```
 
 In OpenCode 2:
 
 ```json
-{ "plugins": [{ "package": "@patronus-protect/opencode-privacy", "options": { "classes": ["dlp"] } }] }
+{ "plugins": [{ "package": "@patronus-protect/opencode-privacy-pii-redaction", "options": { "classes": ["dlp"] } }] }
 ```
 
 ## Limits
@@ -57,7 +57,7 @@ is open source. If a check fails, the text is withheld.
 
 ## More Patronus packages for OpenCode
 
-- [`@patronus-protect/opencode-security`](https://www.npmjs.com/package/@patronus-protect/opencode-security): stops prompt injection, jailbreaks and dangerous shell commands
+- [`@patronus-protect/opencode-security-prompt-injection`](https://www.npmjs.com/package/@patronus-protect/opencode-security-prompt-injection): stops prompt injection, jailbreaks and dangerous shell commands
 - [`@patronus-protect/opencode-moderation`](https://www.npmjs.com/package/@patronus-protect/opencode-moderation): blocks toxic and harmful content
 
 Environment variables, memory and limits: [Patronus for OpenCode](https://github.com/patronus-protect/patronus-security/tree/main/integrations/opencode).

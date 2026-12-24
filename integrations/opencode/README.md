@@ -15,13 +15,13 @@ Add the packages you want to `opencode.json`. OpenCode installs them at the next
 OpenCode 1:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy"] }
+{ "plugin": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
 OpenCode 2:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy"] }
+{ "plugins": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
 Security and Moderation download their models from Hugging Face on first use.
