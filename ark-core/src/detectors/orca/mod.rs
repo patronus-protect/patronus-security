@@ -260,9 +260,11 @@ pub struct RoutingProbabilities {
 /// A tiny synthetic `orca-sonar` block for tests: one topic, the three
 /// forms that open the document look, one format and surface; zero weights,
 /// so every text gets the same answer (`contains_document` from a one-leaf
-/// forest of value 2).
-#[cfg(test)]
-pub(crate) fn synthetic_block() -> Vec<u8> {
+/// forest of value 2; the one topic `a` at its threshold 0.5). Ark's tests
+/// route with it too (`test-util`).
+#[cfg(any(test, feature = "test-util"))]
+#[doc(hidden)]
+pub fn synthetic_block() -> Vec<u8> {
     use crate::detectors::facts_common::block::test_block;
     let f32s = |values: &[f32]| {
         values
