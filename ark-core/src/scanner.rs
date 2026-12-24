@@ -2526,6 +2526,87 @@ mod routing_tests {
     }
 
     #[test]
+    fn a_routed_profile_scores_with_the_module_of_the_text_kind() {
+        let (routing, dir) = synthetic_routing("module");
+        // The synthetic block calls every text `general`.
+        let file = crate::detectors::text::l1_model::test_model::injection_module(
+            "scanner", "general", 7.0,
+        );
+        let module_dir = file.path.parent().unwrap().to_path_buf();
+        let scanner = |routing: &RoutingConfig, conditional: serde_json::Value| {
+            let mut config: ScannerConfig = serde_json::from_value(serde_json::json!({
+                "cascade": {"modules": {"injection": {"l1_model": {
+                    "builtin": "instruction_injection", "modules": {"general": file},
+                }}}},
+                "conditional": conditional,
+            }))
+            .unwrap();
+            config.routing = routing.clone();
+            Scanner::new(config).unwrap()
+        };
+        let module_gate = serde_json::json!([{
+            "level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+            "action": {"profile": {"module": "general"}},
+        }]);
+        let injection = |report: &ScanReport| {
+            report
+                .decision
+                .iter()
+                .find(|decision| decision.module == SecurityCategory::Injection)
+                .cloned()
+                .unwrap()
+        };
+        let plain = routed_scanner(&routing, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        // Loaded but not picked: as without the module.
+        let unpicked = scanner(&routing, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        assert_eq!(
+            untimed(serde_json::to_value(&unpicked).unwrap()),
+            untimed(serde_json::to_value(&plain).unwrap())
+        );
+        // Routing off: the gate does nothing.
+        let off = RoutingConfig::default();
+        let unrouted = scanner(&off, module_gate.clone()).scan(BENIGN).unwrap();
+        let plain_off = routed_scanner(&off, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        assert_eq!(
+            untimed(serde_json::to_value(&unrouted).unwrap()),
+            untimed(serde_json::to_value(&plain_off).unwrap())
+        );
+        // Picked: the module's table at its cuts, named in the layer and the route.
+        let routed = scanner(&routing, module_gate).scan(BENIGN).unwrap();
+        let decision = injection(&routed);
+        assert_eq!(
+            (decision.outcome, decision.decided_by, decision.score),
+            (
+                crate::cascade::StageOutcome::Detected,
+                crate::cascade::Stage::L1Model,
+                7.0
+            )
+        );
+        assert_eq!(decision.layers[0].details["module"], "general");
+        assert_eq!(decision.layers[0].thresholds["detect"], 5.0);
+        assert_eq!(
+            serde_json::to_value(&routed.routing.as_ref().unwrap().profiles).unwrap(),
+            serde_json::json!({"injection": {"l1_model": true, "profile": {"module": "general"}}})
+        );
+        assert_eq!(answers(&routed)["native"], answers(&plain)["native"]);
+        // A module the model does not have is refused with the config.
+        let unknown: Result<ScannerConfig, _> = serde_json::from_value(serde_json::json!({
+            "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+            "conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+                             "action": {"profile": {"module": "general"}}}],
+        }));
+        assert!(unknown.is_err_and(|error| error.to_string().contains("no such module")));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(module_dir).ok();
+    }
+
+    #[test]
     fn sensitive_document_takes_its_class_from_orca() {
         let documents = serde_json::json!(["pii", "injection", "sensitive_document"]);
         let off: ScannerConfig =
