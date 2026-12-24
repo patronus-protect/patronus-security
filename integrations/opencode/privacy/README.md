@@ -52,3 +52,10 @@ In OpenCode 2:
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld.
+
+## More Patronus packages for OpenCode
+
+- [`@patronus-protect/opencode-security`](https://www.npmjs.com/package/@patronus-protect/opencode-security): stops prompt injection, jailbreaks and dangerous shell commands
+- [`@patronus-protect/opencode-moderation`](https://www.npmjs.com/package/@patronus-protect/opencode-moderation): blocks toxic and harmful content
+
+Environment variables, memory and limits: [Patronus for OpenCode](https://github.com/patronus-protect/patronus-security/tree/main/integrations/opencode).

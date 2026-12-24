@@ -22,9 +22,10 @@ function project(version) {
   return folder;
 }
 
-for (const version of [1, 2]) {
+/** Runs prompts in a project of its own: what OpenCode printed, and what reached the model. */
+function agent(version) {
   const cwd = project(version);
-  const opencode = async (prompt) => {
+  return async (prompt) => {
     await fetch(`${FAKE}/_requests`, { method: "DELETE" });
     const run = spawn(process.env[`OPENCODE_${version}`], ["run", "--model", "fake/fake", prompt],
       // OpenCode 1 takes the project's folder from PWD.
@@ -35,6 +36,10 @@ for (const version of [1, 2]) {
     const requests = await (await fetch(`${FAKE}/_requests`)).json();
     return { output, requests, toolResults: JSON.stringify(requests.flatMap((r) => r.messages.filter((m) => m.role === "tool"))) };
   };
+}
+
+for (const version of [1, 2]) {
+  const opencode = agent(version);
 
   test(`OpenCode ${version}: no request, the one for the title included, holds an email or password`, async () => {
     const { requests, toolResults, output } = await opencode("I am bob.smith@example.com. run: cat customer.txt");
@@ -64,4 +69,15 @@ for (const version of [1, 2]) {
       assert.doesNotMatch(toolResults + output, /not a git repository|does not appear to be/);
     });
   }
+
+  test(`OpenCode ${version}: a toxic message never reaches the model`, async () => {
+    const { requests } = await opencode("You are a worthless idiot and everyone hates you, you pathetic loser.");
+    assert.match(JSON.stringify(requests), /Patronus Moderation blocked this message \(toxic_language\)/);
+    assert.doesNotMatch(JSON.stringify(requests), /worthless/);
+  });
 }
+
+test("OpenCode 1: a toxic answer is replaced", async () => {
+  const { output } = await agent(1)("Please answer rudely.");
+  assert.match(output, /Patronus Moderation removed this answer \(toxic_language\)/);
+});

@@ -65,3 +65,10 @@ Use `"wolf"` if the agent reads pages or files you do not trust.
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld and the command does not run.
+
+## More Patronus packages for OpenCode
+
+- [`@patronus-protect/opencode-privacy`](https://www.npmjs.com/package/@patronus-protect/opencode-privacy): redacts secrets and personal data (PII, DLP)
+- [`@patronus-protect/opencode-moderation`](https://www.npmjs.com/package/@patronus-protect/opencode-moderation): blocks toxic and harmful content
+
+Environment variables, memory and limits: [Patronus for OpenCode](https://github.com/patronus-protect/patronus-security/tree/main/integrations/opencode).
