@@ -41,7 +41,6 @@ export const maskStrings = (value: unknown, mask: (text: string) => string): unk
 /** Letters no word or number is made of, so that no other text looks like a placeholder. */
 const LETTERS = "bcdfghjkmnpqrstvwxz";
 const PLACEHOLDER = new RegExp(`\\[[A-Z0-9_]+_[${LETTERS}]{4}\\]`, "g");
-const ONLY_PLACEHOLDER = new RegExp(`^\\[?[A-Z0-9_]+_[${LETTERS}]{4}\\]?$`);
 
 /**
  * Puts a placeholder such as `[EMAIL_kfqt]` where a value was, the same one for the same value, and gives
@@ -81,8 +80,8 @@ export class Masker {
   }
 
   private placeholder(label: string, value: string): string {
-    // "password=[CREDENTIAL_kfqt]" reads like a password again.
-    if (ONLY_PLACEHOLDER.test(value)) return value;
+    // "password=[CREDENTIAL_kfqt]" reads like a password again. Only our own: a real one can look the same.
+    if (this.originals.has(`[${value.replace(/^\[|\]$/g, "")}]`)) return value;
     const kind = label.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     const key = `${kind} ${value}`;
     let name = this.placeholders.get(key);
@@ -95,19 +94,31 @@ export class Masker {
   }
 }
 
-/** The line number a read tool puts before each line, as in `12: `, `    12→` or `    12<tab>`. */
-const LINE_NUMBER = /^ *\d{1,6}(?:: |→|\t)/gm;
+/** Where the lines of a read file start: at the top, or after what OpenCode 1 or 2 puts above them. */
+const FILE_START = /^(?:<path>.*<\/path>\n<type>file<\/type>\n<content>\n|Read file .*, lines \d+-\d+\n)?(?= *\d{1,6}(?:: |→|\t))/;
 
-/** `text` without the line numbers of a read tool, which can hide a value or an attack, and where in `plain` they stood. */
+/**
+ * `text` without the line numbers of a read tool (`12: `, `    12→` or `    12<tab>`), which can hide a value
+ * or an attack, and where in `plain` they stood. Only numbers that count up from the start of the file go:
+ * any other number is the text's own and may be part of a value.
+ */
 export function unnumbered(text: string): { plain: string; numbers: { at: number; number: string }[] } {
+  const start = FILE_START.exec(text)?.[0];
+  if (start === undefined) return { plain: text, numbers: [] };
   const numbers: { at: number; number: string }[] = [];
-  let removed = 0;
-  const plain = text.replace(LINE_NUMBER, (number: string, index: number) => {
-    numbers.push({ at: index - removed, number });
-    removed += number.length;
-    return "";
-  });
-  return { plain, numbers };
+  const line = /( *(\d{1,6})(?:: |→|\t))(.*(?:\n|$))/y;
+  line.lastIndex = start.length;
+  let plain = start;
+  let end = start.length;
+  let first = 0;
+  for (let match; (match = line.exec(text)) && (!numbers.length || Number(match[2]) === first + numbers.length); end = line.lastIndex) {
+    if (!numbers.length) first = Number(match[2]);
+    numbers.push({ at: plain.length, number: match[1] });
+    plain += match[3];
+  }
+  // One number at the top of any text, unless it is a 1, is no line number.
+  if (!start && numbers.length === 1 && first !== 1) return { plain: text, numbers: [] };
+  return { plain: plain + text.slice(end), numbers };
 }
 
 /** The findings of `scan` in `text` without its line numbers, which are put back; a value over several lines stays one. */
@@ -138,6 +149,15 @@ export const FILE_TOOLS = ["edit", "write", "read"];
 /** Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together. */
 export class CommandLog {
   private readonly sessions = new Map<string, object[]>();
+  private readonly turns = new Map<string, Promise<unknown>>();
+
+  /** Runs `work` once the earlier ones of `session` are done, so a command sees those before it, also when an agent starts several at once. */
+  turn<T>(session: string, work: () => Promise<T>): Promise<T> {
+    const result = (this.turns.get(session) ?? Promise.resolve()).then(work);
+    const done = result.catch(() => {}).then(() => { if (this.turns.get(session) === done) this.turns.delete(session); });
+    this.turns.set(session, done);
+    return result;
+  }
 
   /** The facts of the last commands of `session`, oldest first. */
   ran(session: string): object[] {

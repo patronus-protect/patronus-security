@@ -32,16 +32,18 @@ function commands({ run }: Patronus) {
   return async (tool: string, session: string, input: unknown, ask: (command: string, policies: string[]) => Promise<void>) => {
     if (!SHELLS.includes(tool)) return;
     const command = String((input as { command?: unknown }).command);
-    const { decision, policies, facts } = await run((guard) => guard.command(command, log.ran(session)), (note) => { throw new Error(note); });
-    if (decision === "block") throw new Error(NOTE.command(policies));
-    if (decision === "ask") await ask(command, policies);
-    log.add(session, facts);
+    await log.turn(session, async () => {
+      const { decision, policies, facts } = await run((guard) => guard.command(command, log.ran(session)), (note) => { throw new Error(note); });
+      if (decision === "block") throw new Error(NOTE.command(policies));
+      if (decision === "ask") await ask(command, policies);
+      log.add(session, facts);
+    });
   };
 }
 
 export default plugin("security", (patronus) => {
   const check = commands(patronus);
-  /** The outcome per error text, so the history is not checked again for each request. */
+  /** The outcome per error text and kind of tool, so the history is not checked again for each request. */
   const errors = new Map<string, string>();
   return {
     "chat.message": checkMessage1(patronus),
@@ -60,8 +62,10 @@ export default plugin("security", (patronus) => {
       for (const part of messages.flatMap((m) => m.parts)) {
         if (part.type !== "tool" || part.state.status !== "error") continue;
         const { error } = part.state;
-        if (!errors.has(error)) errors.set(error, await withheld(patronus, part.tool, error) ?? error);
-        part.state = { ...part.state, error: errors.get(error)! };
+        // Shell output has a cut of its own.
+        const key = `${SHELLS.includes(part.tool)} ${error}`;
+        if (!errors.has(key)) errors.set(key, await withheld(patronus, part.tool, error) ?? error);
+        part.state = { ...part.state, error: errors.get(key)! };
       }
     },
   };

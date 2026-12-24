@@ -48,13 +48,37 @@ test("line numbers of a read file hide nothing and stay; a value over several li
   const { Masker } = await import("../src/shared/agent.ts");
   const seen: string[] = [];
   const masker = new Masker();
-  const masked = await masker.mask((mask) => mask("<content>\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), (text) => {
+  const masked = await masker.mask((mask) => mask("Read file /a, lines 1-6\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), (text) => {
     seen.push(text);
-    return ["<content>\n", { label: "KEY", value: "KEY" }, "\n", { label: "PEM", value: "a\nb" }, "\n\nEND\n"];
+    return ["Read file /a, lines 1-6\n", { label: "KEY", value: "KEY" }, "\n", { label: "PEM", value: "a\nb" }, "\n\nEND\n"];
   });
-  assert.deepEqual(seen, ["<content>\nKEY\na\nb\n\nEND\n"]);
-  assert.equal(same(masked), "<content>\n1: [KEY_x]\n2: [PEM_x]\n4: \n5: END\n6: ");
-  assert.equal(masker.restore(masked), "<content>\n1: KEY\n2: a\nb\n4: \n5: END\n6: ");
+  assert.deepEqual(seen, ["Read file /a, lines 1-6\nKEY\na\nb\n\nEND\n"]);
+  assert.equal(same(masked), "Read file /a, lines 1-6\n1: [KEY_x]\n2: [PEM_x]\n4: \n5: END\n6: ");
+  assert.equal(masker.restore(masked), "Read file /a, lines 1-6\n1: KEY\n2: a\nb\n4: \n5: END\n6: ");
+});
+
+for (const [name, text, plain] of [
+  ["OpenCode 1", "<path>/a</path>\n<type>file</type>\n<content>\n9: a\n10: b\n\n(End of file - total 10 lines)\n</content>",
+    "<path>/a</path>\n<type>file</type>\n<content>\na\nb\n\n(End of file - total 10 lines)\n</content>"],
+  ["OpenCode 2", "Read file /a, lines 1-2\n1: a\n2: b", "Read file /a, lines 1-2\na\nb"],
+  ["Claude Code", "     1→a\n     2→b", "a\nb"],
+  ["an IBAN over two lines", "IBAN: DE89\n3704\t0044 0532 0130 00", undefined],
+  ["a text that starts with a number", "3704\t0044 0532 0130 00", undefined],
+  ["numbers that do not count up", "1: a\n3704: b", "a\n3704: b"],
+] as const) {
+  test(`only the line numbers of a read file are left out: ${name}`, async () => {
+    const { unnumbered } = await import("../src/shared/agent.ts");
+    assert.equal(unnumbered(text).plain, plain ?? text);
+  });
+}
+
+test("a secret that looks like a placeholder is masked; our own placeholder is not masked again", async () => {
+  const { Masker } = await import("../src/shared/agent.ts");
+  const masker = new Masker();
+  const mask = (value: string) => masker.mask((m) => m(value), (text) => [{ label: "CREDENTIAL", value: text }]);
+  const masked = await mask("PROD_DB_2026_bcdf");
+  assert.equal(same(masked), "[CREDENTIAL_x]");
+  for (const own of [masked, masked.slice(1, -1)]) assert.equal(await mask(own), own);
 });
 
 test("the session's own parts stay as they are", async () => {

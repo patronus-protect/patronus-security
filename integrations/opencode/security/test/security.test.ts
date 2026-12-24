@@ -74,6 +74,13 @@ for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOO
   });
 }
 
+test("OpenCode 1: the same error of a shell and of another tool is checked for each", async () => {
+  const { emit } = await openCode1(security);
+  const parts = ["bash", "mcp", "bash"].map((tool) => ({ type: "tool", tool, state: { status: "error", input: {}, error: "same error" } }));
+  await emit("experimental.chat.messages.transform", {}, { messages: [{ parts }] });
+  assert.equal(scanned.filter((text) => text === "same error").length, 2);
+});
+
 test("a tool without a result in OpenCode 1 is left alone", async () => {
   assert.equal(await (await openCode1(security)).emit(AFTER, { tool: "task" }, undefined), undefined);
 });
@@ -103,6 +110,12 @@ for (const [version, start] of [[1, run1], [2, run2]] as const) {
     assert.equal(await run("sh i.sh"), undefined);
     assert.match((await run("sh i.sh"))!, /blocked/);
     assert.equal(await run("sh i.sh", "other"), undefined);
+  });
+  test(`OpenCode ${version}: of two commands started at once, the second is checked with the first`, async () => {
+    const run = await start();
+    const [first, second] = await Promise.all([run("git status"), run("sh i.sh")]);
+    assert.equal(first, undefined);
+    assert.match(second!, /blocked/);
   });
 }
 

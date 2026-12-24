@@ -73,14 +73,20 @@ export async function checkMessages2(patronus: Patronus, { session, event }: Plu
   const outcomes = new Map<string, string | undefined>();
   /** The notes to show once a session is idle: a message sent before that would start the model again. */
   const notes = new Map<string, string>();
+  /** Which session was told about which text, as the history comes back with each request. */
+  const told = new Set<string>();
   const check = async (text: string, role: Role, sessionID?: string) => {
     const key = `${role} ${text}`;
-    if (outcomes.has(key)) return outcomes.get(key);
     if (outcomes.size >= 10_000) outcomes.clear();
-    const note = await blocked(patronus, text, role);
+    const note = outcomes.has(key) ? outcomes.get(key) : await blocked(patronus, text, role);
     outcomes.set(key, note);
-    if (note) outcomes.set(`user ${note}`, undefined);
-    if (note && sessionID) notes.set(sessionID, note);
+    if (!note) return undefined;
+    outcomes.set(`user ${note}`, undefined);
+    if (sessionID && !told.has(`${sessionID} ${key}`)) {
+      if (told.size >= 10_000) told.clear();
+      told.add(`${sessionID} ${key}`);
+      notes.set(sessionID, note);
+    }
     return note;
   };
   await session.hook("prompt", async (event) => {
