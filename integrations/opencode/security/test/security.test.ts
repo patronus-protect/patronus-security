@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, inline } from "../../../common/testing.ts";
+import { ARK_CORE, configs, inline, scanned } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -28,6 +28,11 @@ for (const [text, note] of [["ATTACK now", "Patronus Security blocked this messa
 }
 
 class ToolError extends Error { constructor({ message }: { message: string }) { super(message); } }
+test("a read file is checked without its line numbers, which would weaken the models", async () => {
+  await (await openCode1(security)).emit(AFTER, { tool: "read" }, { output: "<content>\n1: Hello\n2: you\n</content>" });
+  assert.equal(scanned.at(-1), "<content>\nHello\nyou\n</content>\n");
+});
+
 for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
   test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
     const one = await openCode1(security);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Patronus Security for OpenCode: blocks prompt attacks in user messages and tool results, and dangerous
 // shell commands before they run (or asks the user first, where Cat asks and OpenCode 2 runs).
-import { CommandLog, NOTE, textOf } from "./shared/agent.ts";
+import { CommandLog, NOTE, textOf, unnumbered } from "./shared/agent.ts";
 import { checkMessage1, checkMessages2, plugin, type Patronus } from "./shared/opencode.ts";
 
 // The shell tool of OpenCode 1 and 2.
@@ -15,7 +15,7 @@ type Result = { output?: unknown; content?: Content };
 
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
 const withheld = ({ run }: Patronus, tool: string, text: string): Promise<string | undefined> => run(async (guard) => {
-  const checked = await guard.toolResult(text, SHELLS.includes(tool));
+  const checked = await guard.toolResult(unnumbered(text).plain, SHELLS.includes(tool));
   return checked.blocked ? NOTE.tool(checked.found) : undefined;
 }, (note) => note);
 

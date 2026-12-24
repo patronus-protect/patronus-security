@@ -60,7 +60,7 @@ export class Masker {
     if (scanned.size >= 10_000) scanned.clear();
     const texts = new Set<string>();
     rewrite((text) => (texts.add(text), text));
-    await Promise.all([...texts].filter((text) => !scanned.has(text)).map(async (text) => scanned.set(text, await scan(text))));
+    await Promise.all([...texts].filter((text) => !scanned.has(text)).map(async (text) => scanned.set(text, await scanLines(text, scan))));
     // Another call may have cleared the memory meanwhile; a text that is not masked must not pass.
     return rewrite((text) => scanned.get(text)?.map((p) => (typeof p === "string" ? p : this.placeholder(p.label, p.value))).join("") ?? "[removed]");
   }
@@ -93,6 +93,43 @@ export class Masker {
     this.originals.set(name, value);
     return name;
   }
+}
+
+/** The line number a read tool puts before each line, as in `12: `, `    12→` or `    12<tab>`. */
+const LINE_NUMBER = /^ *\d{1,6}(?:: |→|\t)/gm;
+
+/** `text` without the line numbers of a read tool, which can hide a value or an attack, and where in `plain` they stood. */
+export function unnumbered(text: string): { plain: string; numbers: { at: number; number: string }[] } {
+  const numbers: { at: number; number: string }[] = [];
+  let removed = 0;
+  const plain = text.replace(LINE_NUMBER, (number: string, index: number) => {
+    numbers.push({ at: index - removed, number });
+    removed += number.length;
+    return "";
+  });
+  return { plain, numbers };
+}
+
+/** The findings of `scan` in `text` without its line numbers, which are put back; a value over several lines stays one. */
+async function scanLines(text: string, scan: (text: string) => Piece[] | Promise<Piece[]>): Promise<Piece[]> {
+  const { plain, numbers } = unnumbered(text);
+  const out: Piece[] = [];
+  let at = 0;
+  for (const piece of await scan(plain)) {
+    const found = typeof piece !== "string";
+    const end = at + (found ? piece.value : piece).length;
+    if (found && numbers[0]?.at === at) out.push(numbers.shift()!.number);
+    if (found) out.push(piece);
+    while (numbers.length && numbers[0].at < end) {
+      const { at: next, number } = numbers.shift()!;
+      if (found) continue;
+      out.push(plain.slice(at, next), number);
+      at = next;
+    }
+    if (!found) out.push(plain.slice(at, end));
+    at = end;
+  }
+  return [...out, ...numbers.map(({ number }) => number)];
 }
 
 /** The tools of the agents that write or read a file: only there do the originals go back, never into a shell or the network. */

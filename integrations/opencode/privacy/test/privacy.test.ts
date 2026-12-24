@@ -44,6 +44,19 @@ for (const [text, want] of CASES) {
   }
 }
 
+test("line numbers of a read file hide nothing and stay; a value over several lines comes back without them", async () => {
+  const { Masker } = await import("../src/shared/agent.ts");
+  const seen: string[] = [];
+  const masker = new Masker();
+  const masked = await masker.mask((mask) => mask("<content>\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), (text) => {
+    seen.push(text);
+    return ["<content>\n", { label: "KEY", value: "KEY" }, "\n", { label: "PEM", value: "a\nb" }, "\n\nEND\n"];
+  });
+  assert.deepEqual(seen, ["<content>\nKEY\na\nb\n\nEND\n"]);
+  assert.equal(same(masked), "<content>\n1: [KEY_x]\n2: [PEM_x]\n4: \n5: END\n6: ");
+  assert.equal(masker.restore(masked), "<content>\n1: KEY\n2: a\nb\n4: \n5: END\n6: ");
+});
+
 test("the session's own parts stay as they are", async () => {
   const session = one("Mail jane@x.io");
   const { emit } = await openCode1(privacy);
