@@ -63,3 +63,26 @@ test("an edit with an unknown placeholder does not run", async () => {
   assert.equal(block, true);
   assert.match(reason, /does not know the original of \[EMAIL_bcdf\]/);
 });
+
+for (const [text, want] of [["Mail jane@x.io", "Mail [EMAIL_x]"], ["BOOM", "Patronus Privacy could not check this (scanner failed), so it was withheld."]]) {
+  test(`what Pi summarizes is masked, the session keeps the original: ${text}`, async () => {
+    const { pi, emit } = fakePi();
+    privacy(pi);
+    const message = { role: "user", content: text };
+    const compact = { messagesToSummarize: [message], turnPrefixMessages: [message], previousSummary: text };
+    await emit("session_before_compact", { preparation: compact });
+    assert.deepEqual(same(compact), { messagesToSummarize: [{ role: "user", content: want }], turnPrefixMessages: [{ role: "user", content: want }], previousSummary: want });
+    const entriesToSummarize = [{ type: "message", id: "jane@x.io", message }, { type: "compaction", summary: text }];
+    await emit("session_before_tree", { preparation: { entriesToSummarize } });
+    assert.deepEqual(same(entriesToSummarize), [{ type: "message", id: "jane@x.io", message: { role: "user", content: want } }, { type: "compaction", summary: want }]);
+    assert.equal(message.content, text);
+  });
+}
+
+test("a first compaction has no summary before it", async () => {
+  const { pi, emit } = fakePi();
+  privacy(pi);
+  const preparation = { messagesToSummarize: [], turnPrefixMessages: [], previousSummary: undefined };
+  await emit("session_before_compact", { preparation });
+  assert.equal(preparation.previousSummary, undefined);
+});

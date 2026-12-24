@@ -15,6 +15,8 @@ cat > "$PI_CODING_AGENT_DIR/models.json" <<JSON
 {"providers": {"fake": {"baseUrl": "http://127.0.0.1:$E2E_PORT/v1", "api": "openai-completions", "apiKey": "e2e",
   "models": [{"id": "fake", "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}}
 JSON
+# A compaction keeps nothing, so that a short session has something to summarize.
+node -e 'const fs = require("fs"), f = process.env.PI_CODING_AGENT_DIR + "/settings.json"; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f)), compaction: { keepRecentTokens: 1 } }))'
 node "$HERE/../../common/e2e/fake-openai.mjs" "$E2E_PORT" &
 trap 'kill $!' EXIT
 sleep 1

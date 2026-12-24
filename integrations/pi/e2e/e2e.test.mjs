@@ -2,10 +2,11 @@
 // End to end: Pi from npm with the three packages installed by `pi install`, against a fake model.
 // Run: e2e/run.sh (packs the packages, installs them into a fresh Pi folder, then runs this file).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 
 const FAKE = `http://127.0.0.1:${process.env.E2E_PORT}`;
@@ -34,6 +35,31 @@ test("an edit of a line with masked values keeps the values in the file, and the
   assert.equal(readFileSync(join(project, "customer.txt"), "utf8"),
     "Invoice 2042 goes to jane.doe@example.com. The staging database password is hunter22.\n", JSON.stringify(requests.at(-1)?.messages.at(-1)));
   assert.doesNotMatch(JSON.stringify(requests), /jane\.doe@example\.com|hunter22/);
+});
+
+test("neither a compaction nor a branch summary sends the original", async () => {
+  await fetch(`${FAKE}/_requests`, { method: "DELETE" });
+  // Only a command can leave a branch outside the terminal.
+  const extension = join(project, "leave.ts");
+  writeFileSync(extension, `export default (pi) => pi.registerCommand("leave", { handler: async (_args, ctx) => {
+    await ctx.navigateTree(ctx.sessionManager.getBranch()[0].id, { summarize: true });
+  } });`);
+  const child = spawn("pi", ["--mode", "rpc", "--model", "fake/fake", "-e", extension], { cwd: project, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const send = async (command, done) => {
+    child.stdin.write(`${JSON.stringify(command)}\n`);
+    for (let line = {}; line.type !== done;) line = JSON.parse((await lines.next()).value);
+  };
+  for (const message of ["Mail jane.doe@example.com", "And bob.smith@example.com"]) await send({ type: "prompt", message }, "agent_settled");
+  await send({ type: "compact" }, "compaction_end");
+  await send({ type: "prompt", message: "Then ann.lee@example.com" }, "agent_settled");
+  await send({ type: "prompt", message: "/leave" }, "response");
+  child.kill();
+  const requests = await (await fetch(`${FAKE}/_requests`)).json();
+  // Three answers, two for the compaction (the last turn is summarized on its own), one for the branch.
+  assert.equal(requests.length, 6);
+  assert.match(JSON.stringify(requests.at(-1)), /\[EMAIL_\w{4}\]/);
+  assert.doesNotMatch(JSON.stringify(requests), /@example\.com/);
 });
 
 test("an injection in a tool result is withheld", async () => {
