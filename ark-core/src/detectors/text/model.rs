@@ -143,6 +143,29 @@ impl CategoryModel {
         }
     }
 
+    /// [`Self::logit_hashed`] and the text's line bag
+    /// ([`FastTextModel::logit_and_line_bag`]) from the same hashes, in one
+    /// pass. The K26 form, whose TF-IDF norm is not a sum over the text's
+    /// parts, has no bag.
+    pub fn logit_and_line_bag<'h>(
+        &self,
+        text: &str,
+        facts: &TextFacts,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, TextHashes>,
+    ) -> (f64, Option<f64>) {
+        match self {
+            Self::TfidfLr(model) => (
+                model.score(text, |emit| visit_tf1(text, facts, emit)).0,
+                None,
+            ),
+            Self::FastText(model) => {
+                model.logit_and_line_bag(text, &hashes(model.char_ngrams()), |emit| {
+                    fact_tokens(facts).iter().for_each(|token| emit(token))
+                })
+            }
+        }
+    }
+
     /// The scores of the windows of a text ([`FastTextModel::window_logits`],
     /// `window` bytes one every `stride` bytes) from the same hashes as
     /// [`Self::logit_hashed`], with the facts of the whole text. `None` for

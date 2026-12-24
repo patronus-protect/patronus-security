@@ -161,6 +161,28 @@ header, then one little-endian `f64` per bucket) whose header has `"kind": "fast
 model's own fields (`analyzer_func`, `hash`, `buckets`, `char_ngram_range`, `decision_rule`) and the
 module's `bias`, `thresholds` (`0_1pct_fpr`, `1pct_fpr`) and optional `language_thresholds`.
 
+**In front of Wolf, a module reads the chunk line by line.** When the model reads Wolf's 512-token
+chunks (`cuts` `wolf`, `wolf_hard` or `fast`), a module decides each chunk in two parts:
+
+1. Detected: the score of the whole chunk is above the detect cut, as without a module.
+2. Clear: the **line bag** of the chunk is at or below the clear cut. The line bag is the highest
+   score of the chunk's lines, each line scored alone (lines without a word do not count). A chunk
+   of more than 64 lines is read in 64 blocks of the same number of consecutive lines (the last
+   block may be shorter).
+3. Everything else goes to Wolf.
+
+So one injected line in long benign output is not cleared, however much benign text is around
+it. The layer of the L1 model shows the line bag in `details.line_bag`. The model's own table
+(no module, routing off) reads whole chunks as before.
+
+**Built-in modules.** The built-in `instruction_injection` model also loads the modules that ship
+with Core, one per text kind. With `routing.enabled`, each scores the texts of its kind at its
+own cuts, without a gate: this is the start profile of that kind, and the profile gates you
+configure apply over it (a gate's cuts over the module's; a gate's `"module"` replaces it). A
+module you configure under the same name replaces the shipped file. The `models` gate
+`l1_module:injection` off keeps the model on its own table. With routing off nothing changes. No
+module ships yet.
+
 ### Sensitive documents from Orca's topics
 
 With routing on, Ark Core also scans the category `sensitive_document`: which kind of document a

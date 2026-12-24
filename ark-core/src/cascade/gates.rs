@@ -1384,9 +1384,12 @@ impl LayerExecution {
     /// gate of the module holds; the profiles of the module's L1 profile
     /// gates that hold set its cuts and module, in the gates' order, each
     /// later one over an earlier one; the `models` gate `l1_module:<module>`
-    /// off drops the module. The rules run regardless. Without a text kind in
-    /// `results` (routing off) an L1 gate that reads the text kind does
-    /// nothing, so routing off runs every L1 model as without such gates.
+    /// off drops the module. The profile gates apply over the model's default
+    /// profile for the text kind ([`crate::detectors::text::L1TextModel::default_profile`]: its
+    /// built-in module). The rules run regardless. Without a text kind in
+    /// `results` (routing off) there is no default profile and an L1 gate
+    /// that reads the text kind does nothing, so routing off runs every L1
+    /// model as without such gates.
     pub fn l1_route(
         &self,
         module: SecurityCategory,
@@ -1395,9 +1398,11 @@ impl LayerExecution {
     ) -> L1Route {
         let gates = &self.gates;
         let pipeline = module.as_str();
-        let kind_known = results
+        let kind = results
             .iter()
-            .any(|result| result.pipeline == TEXT_KIND_PIPELINE);
+            .find(|result| result.pipeline == TEXT_KIND_PIPELINE)
+            .map(|result| result.class_name.as_str());
+        let kind_known = kind.is_some();
         let applies = |gate: &&ConditionalPipelineGate| {
             kind_known || !gate.when.reads_results_of(TEXT_KIND_PIPELINE)
         };
@@ -1406,7 +1411,10 @@ impl LayerExecution {
                 && normal_gates(&gates.conditional, SecurityLevel::L1, pipeline)
                     .filter(applies)
                     .all(|gate| gate.when.matches(metadata, results)),
-            profile: L1Profile::NONE,
+            profile: kind
+                .and_then(|kind| gates.cascade.l1_model(module)?.default_profile(kind))
+                .cloned()
+                .unwrap_or(L1Profile::NONE),
         };
         let profiles = gates.conditional.iter().filter(applies).filter(|gate| {
             gate.level == SecurityLevel::L1

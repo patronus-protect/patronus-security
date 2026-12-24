@@ -33,6 +33,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   model's layer and in `routing.profiles`. An unknown module, or a gate that can match another
   kind than the module's, is refused with the config; the `models` gate `l1_module:<category>`
   keeps a model on its own table. No modules ship yet; without one nothing changes.
+- **Line-by-line clearing for L1 modules in front of Wolf (Ark Core):** when the injection L1
+  model reads Wolf's chunks with a module, a chunk is clear only when each of its lines is clear
+  on its own (a chunk of more than 64 lines in 64 blocks of lines); the whole chunk's score still
+  decides detection. One injected line in long benign output then goes to Wolf instead of being
+  cleared. The L1 model's layer shows it in `details.line_bag`. Without a module nothing changes.
+- **Built-in L1 modules per text kind (Ark Core):** the built-in injection model loads the modules
+  that ship with Core, and with routing on each scores its text kind without a gate; your L1
+  profile gates apply over it and `l1_module:injection` off turns them off. No module ships yet;
+  with routing off nothing changes.
 - **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
   Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
   `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,

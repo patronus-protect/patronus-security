@@ -996,6 +996,48 @@ fn l1_profile_modules_must_exist_for_their_text_kind_and_the_key_can_drop_them()
 }
 
 #[test]
+fn with_routing_a_builtin_module_is_the_default_profile_of_its_kind() {
+    use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
+    let module = SecurityCategory::Injection;
+    let model = std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast));
+    let with_gates = |value: Value| {
+        let mut gates = gates(value).unwrap();
+        gates.cascade.l1_models.insert(module, model.clone());
+        LayerExecution::with_gates(SecurityLevel::L3, gates)
+    };
+    let route = |execution: &LayerExecution, kind: Option<TextKind>| {
+        let results: Vec<_> = kind
+            .map(|kind| text_kind_result(kind, 0.9))
+            .into_iter()
+            .collect();
+        execution.l1_route(module, &Value::Null, &results)
+    };
+    let plain = with_gates(serde_json::json!({}));
+    let terminal = route(&plain, Some(TextKind::Terminal));
+    assert!(terminal.l1_model);
+    assert_eq!(terminal.profile.module.as_deref(), Some("terminal"));
+    // Routing off (no text kind) and kinds without a built-in module: as before.
+    assert!(route(&plain, None).is_default());
+    assert!(route(&plain, Some(TextKind::Code)).is_default());
+    assert!(route(&plain, Some(TextKind::General)).is_default());
+    // Profile gates apply over the default; the key's `l1_module` off drops it.
+    let cut = with_gates(serde_json::json!({"conditional": [
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"clear_threshold": -3.0}}},
+    ]}));
+    assert_eq!(
+        route(&cut, Some(TextKind::Terminal)).profile,
+        L1Profile {
+            clear_threshold: Some(-3.0),
+            module: Some("terminal".into()),
+            ..L1Profile::NONE
+        }
+    );
+    let dropped = with_gates(serde_json::json!({"models": {"l1_module:injection": false}}));
+    assert!(route(&dropped, Some(TextKind::Terminal)).is_default());
+}
+
+#[test]
 fn an_l1_profile_sets_only_its_cuts() {
     let model = L1Thresholds {
         detect_threshold: 4.0,
