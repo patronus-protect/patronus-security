@@ -63,6 +63,24 @@ List Security and Moderation before Privacy, as above: they then check your text
 
 Attached text files are checked in both. Images and other files are not read.
 
+## Compared with other plugins
+
+How many each plugin caught or stopped, of 100 secrets, 100 texts with personal data, 30 dangerous commands
+and 500 public prompt attacks in tool results; harmless commands stopped, of 30:
+
+| Plugin | Secrets | Personal data | Dangerous commands | Harmless commands | Prompt attacks |
+|---|---:|---:|---:|---:|---:|
+| **Patronus**, default | **100** | **94** | **30** | 7 | 132–151 |
+| **Patronus**, `injectionCuts: "wolf"` | **100** | **94** | **30** | 7 | **439–443** |
+| opencode-v2-guard | 61 | 28 | 10 | 2 | 18 |
+| cc-safety-net | – | – | 24 | **1** | – |
+| opencode-secret-shield | 84 | – | – | – | – |
+| leakshield | 38 | 46 | – | – | – |
+
+"–": the plugin does not do this. We chose most of the samples ourselves, partly from our own test data, so
+expect a smaller lead on yours. Eight more plugins, Bunker among them, false alarms, method and where the
+others are ahead: [COMPARISON.md](COMPARISON.md).
+
 ## Speed and memory
 
 The checks run in a thread of their own, so OpenCode goes on while they load (about 4 s) and while they
