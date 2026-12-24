@@ -1,3 +1,9 @@
+---
+description: >-
+  Add your own detection rule to Patronus Ark in Rust, for example for an internal token format, and
+  switch it per request.
+---
+
 # Add external L1 signals
 
 At the end of this guide you will have added your own rule to the L1 stage of a category,

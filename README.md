@@ -86,8 +86,8 @@ Next: [the same in Rust](https://patronus-protect.github.io/patronus-security/ge
   [tool calls](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/)).
 - **One engine everywhere.** Python, Rust and the HTTP service run the same Rust code, so rule
   ids and L1 findings match in every package.
-- **Measured in the open.** Every comparison runs on public data against named open-source tools,
-  including where they are ahead ([how it compares](#how-it-compares)).
+- **Measured in the open.** Every comparison runs against named open-source tools, on public data and texts
+  we generated, including where the others are ahead ([how it compares](#how-it-compares)).
 
 ## Which package do I need?
 
@@ -203,7 +203,7 @@ speed-ups. Each is measured on its own, against the plain model on the same hard
 | **Adaptive Inference** | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
 
 The Adaptive Inference engine is part of Ark's public source; the NTDB model packages it runs
-come with the commercial license. [Talk to us about a license](https://patronus.studio/enterprise)
+come with the commercial license.
 
 ### Patronus Runtime Engine
 
@@ -254,6 +254,16 @@ same hardware:
 | Validation | 24,289 | −0.93 points | +0.48 points | −0.90 points |
 
 [How NTDBs decide](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/)
+
+### Ark for companies
+
+A commercial license is for closed products and AI gateways that ship Ark to their customers, for services
+that offer a changed Ark without its source, and for everyone who wants the speed-ups. Using Ark inside
+your own company does not require one by itself ([details](rust/LICENSE-COMMERCIAL.md)).
+
+**[Talk to us about a license](https://patronus.studio/en/enterprise)** ·
+[Run ark-api with a licence](https://patronus-protect.github.io/patronus-security/how-to/deploy-commercial/) ·
+[Offline & air-gapped scanning](https://patronus-protect.github.io/patronus-security/how-to/offline-airgapped/)
 
 ## How it compares
 

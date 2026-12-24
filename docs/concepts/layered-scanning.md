@@ -1,3 +1,9 @@
+---
+description: >-
+  How Patronus Ark decides on a text: rules first, then small models, then a transformer such as
+  Wolf Defender only for unclear cases, with one decision per category.
+---
+
 # How a scan decides: modules and layers
 
 Patronus Ark analyses text with one framework in two dimensions: **analysis modules** (one per

@@ -1,3 +1,9 @@
+---
+description: >-
+  How Patronus Ark is built: Ark Core, the Ark library, ark-api and the coordinator, the scan
+  pipeline, the L3 background worker and the model-output cache.
+---
+
 # Architecture
 
 This page explains what Patronus Ark is made of: the two packages, the components of the Ark

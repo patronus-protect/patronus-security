@@ -1,3 +1,9 @@
+---
+description: >-
+  Choose which risks Patronus Ark checks and how much work it spends per scan, with examples for
+  chatbots, agents and documents.
+---
+
 # Choose categories & levels
 
 At the end of this guide you will know which **categories** to scan for your use case and how

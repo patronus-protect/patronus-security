@@ -1,3 +1,9 @@
+---
+description: >-
+  Self-host a guardrail API: run Patronus Ark as an authenticated HTTP service, send texts and
+  files, read the decisions and deploy it with Docker.
+---
+
 # Deploy the HTTP API
 
 At the end of this guide you will have the Patronus Ark HTTP API (`ark-api`) running on your

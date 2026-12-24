@@ -1,3 +1,9 @@
+---
+description: >-
+  Run Wolf Defender on the Patronus Runtime Engine on the CPU and check that it decides like ONNX
+  Runtime.
+---
+
 # Run Wolf on the Patronus Runtime Engine (CPU)
 
 At the end of this guide Ark runs Wolf, alone or cut into Adaptive Inference segments, on the

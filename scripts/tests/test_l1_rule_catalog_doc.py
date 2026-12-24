@@ -71,4 +71,7 @@ def test_threat_classes_page_lists_classes_families_points_and_attributed_source
 
 def test_threat_classes_page_is_current():
     # The page reads the taxonomy, which the docs workflow does not watch.
-    assert (ROOT / "docs/reference/threat-classes.md").read_text() == GENERATE_DOCS.generate_threat_classes_doc()
+    page = GENERATE_DOCS.with_description(
+        "reference/threat-classes.md", GENERATE_DOCS.generate_threat_classes_doc()
+    )
+    assert (ROOT / "docs/reference/threat-classes.md").read_text() == page

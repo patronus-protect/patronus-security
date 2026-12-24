@@ -1,3 +1,10 @@
+---
+title: "Local LLM guardrails for prompt injection, PII and secrets"
+description: >-
+  Open-source, self-hosted LLM guardrails: Patronus Ark scans prompts, tool calls and documents for
+  prompt injection, jailbreaks, PII and secrets on your own CPU, in Python, Rust or over HTTP.
+---
+
 # Patronus Ark
 
 **Local security scanning for AI and agent traffic: prompt injection, jailbreaks, agent attacks,
@@ -48,7 +55,7 @@ each category answers is on [Categories](concepts/categories.md).
 | Section | Use it when you want to … | Pages |
 | --- | --- | --- |
 | **Get started** | install and learn by doing | [Installation](getting-started/installation.md) · [Tutorial: Ark Core](getting-started/core.md) · [Tutorial: Ark](getting-started/quickstart.md) |
-| **How-to guides** | do one specific task | [Choose categories & levels](how-to/choose-categories-and-levels.md) · [Find personal data](how-to/find-personal-data.md) · [Find secrets & confidential data](how-to/find-secrets-and-confidential-data.md) · [Check shell commands](how-to/check-shell-commands.md) · [Check tool calls](how-to/check-tool-calls.md) · [Offline & air-gapped](how-to/offline-airgapped.md) · [Manage model assets](how-to/manage-assets.md) · [Configure caching](how-to/configure-caching.md) · [Tune performance](how-to/tune-performance.md) · [Deploy the HTTP API](how-to/deploy-http-api.md) · [Spread scans over several hosts](how-to/deploy-coordinator.md) · [more](how-to/normalize-text-before-scanning.md) |
+| **How-to guides** | do one specific task | [Choose categories & levels](how-to/choose-categories-and-levels.md) · [Find personal data](how-to/find-personal-data.md) · [Find secrets & confidential data](how-to/find-secrets-and-confidential-data.md) · [Check shell commands](how-to/check-shell-commands.md) · [Check tool calls](how-to/check-tool-calls.md) · [Offline & air-gapped](how-to/offline-airgapped.md) · [Manage model assets](how-to/manage-assets.md) · [Configure caching](how-to/configure-caching.md) · [Tune performance](how-to/tune-performance.md) · [Deploy the HTTP API](how-to/deploy-http-api.md) · [Run ark-api with a licence](how-to/deploy-commercial.md) · [Spread scans over several hosts](how-to/deploy-coordinator.md) · [more](how-to/normalize-text-before-scanning.md) |
 | **Concepts** | understand how it works | [Architecture](concepts/architecture.md) · [How a scan decides](concepts/layered-scanning.md) · [Categories](concepts/categories.md) · [Models & NTDB](concepts/models-and-ntdb.md) · [PII and DLP scoring](concepts/pii-and-dlp-scoring.md) · [Threat model](concepts/threat-model.md) · [Performance](concepts/performance.md) |
 | **Reference** | look up an exact name or value | [Configuration](reference/configuration.md) · [Result schema](reference/result-schema.md) · [HTTP API](reference/http-api.md) · [Python API](python-api.md) · [Rust API](rust-api.md) · [Examples](USAGE.md) · [L1 rule families](concepts/detectors.md) · [L1 rule catalog](reference/l1-rule-catalog.md) · [Threat classes](reference/threat-classes.md) · [L1 coverage](reference/l1-capabilities.md) · [Assets](assets.md) |
 | **Benchmarks** | compare Ark with other tools | [How Ark compares](benchmarks/comparison.md) · [Reproduce the threat comparison](how-to/reproduce-threat-comparison.md) |

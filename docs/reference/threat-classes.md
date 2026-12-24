@@ -1,3 +1,8 @@
+---
+description: >-
+  The eleven attack classes of Patronus Ark Core, from prompt injection to tool poisoning, with their rule families.
+---
+
 # Threat classes and rule families
 
 Ark Core answers eleven questions about attacks on models and agents, one [category](../concepts/categories.md) per attack class. The rules of a class are grouped into **families**: one family is one shape of the attack (for example an imperative to discard earlier instructions, or a request to repeat the system prompt), described by its word classes, anchor terms and the context that supports or weakens it. A result's `details.matched_rules` names each rule; the [rule catalog](l1-rule-catalog.md) lists every rule with its family. Core families are the shapes each class covers in German and English; extended and optional families add coverage where a class needs it.

@@ -1,3 +1,9 @@
+---
+description: >-
+  Run ark-api with a Patronus licence in Docker: load Smart Scan, Adaptive Inference and the Runtime
+  Engine, renew the licence and roll back an update.
+---
+
 # Run ark-api with a licence
 
 At the end of this guide you will run the public `ark-api` image with your Patronus licence and

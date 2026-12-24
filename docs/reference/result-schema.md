@@ -1,3 +1,9 @@
+---
+description: >-
+  The fields of a Patronus Ark scan report: decisions, results per category, evidence spans,
+  confidence and layers.
+---
+
 # Result schema
 
 What the async queue (`enqueue` + `consume_next_event`) and the blocking `scan_*` helpers

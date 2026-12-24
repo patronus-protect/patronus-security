@@ -1,3 +1,9 @@
+---
+description: >-
+  Where the time and memory of a Patronus Ark scan go, how caching and threads change it, and how to
+  measure it on your own hardware.
+---
+
 # Performance & memory
 
 Patronus Ark is built to sit in the request path on ordinary hardware — a laptop CPU, no

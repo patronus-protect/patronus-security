@@ -38,14 +38,14 @@ Re-run it after changing Rust code that the Python bindings touch.
 | `rust/examples/`, `python/examples/` | Runnable examples for the main flows. |
 | `rust/tests/`, `python/tests/` | Integration and unit tests. |
 | `python/patronus_ark/` | Python wrapper, benchmark harness, GLiNER category map. |
-| `scripts/generate_docs.py` | **Generates** `docs/{rust-api,python-api,assets}.md` and `docs/reference/{l1-rule-catalog,l1-capabilities,threat-classes}.md` — do not hand-edit those. |
+| `scripts/generate_docs.py` | **Generates** `docs/{rust-api,python-api,assets}.md` and `docs/reference/{l1-rule-catalog,l1-capabilities,threat-classes}.md`, and `docs/llms.txt` from the navigation and each page's `description` — do not hand-edit those. |
 | `docs/` | The documentation site (MkDocs Material). |
 
 ## Making a change
 
 1. Work in a focused branch.
 2. Add or update tests for any behavior change (see [Testing](#testing)).
-3. If you changed public Rust/Python API or the asset manifest, regenerate the reference docs:
+3. If you changed public Rust/Python API, the asset manifest, or the navigation or description of a docs page, regenerate the reference docs:
    ```bash
    python scripts/generate_docs.py
    ```

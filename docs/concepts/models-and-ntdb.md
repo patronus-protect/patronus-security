@@ -1,3 +1,9 @@
+---
+description: >-
+  The models Patronus Ark runs locally: Wolf Defender, Tiger Guard, GLiNER and the NTDB format for
+  small classifiers, with ONNX Runtime on the CPU or GPU.
+---
+
 # Models & the NTDB format
 
 Patronus Ark's layers are backed by Patronus-trained models. This page explains the model

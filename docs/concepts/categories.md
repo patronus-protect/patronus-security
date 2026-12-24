@@ -1,3 +1,9 @@
+---
+description: >-
+  All Patronus Ark scan categories: prompt injection, jailbreak, PII, secrets, moderation, shell
+  commands, tool calls and more, and which layers answer each one.
+---
+
 # Categories
 
 A **category** is one kind of security question Patronus Ark can answer about a text.

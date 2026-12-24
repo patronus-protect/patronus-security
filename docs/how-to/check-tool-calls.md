@@ -1,3 +1,9 @@
+---
+description: >-
+  Check tool calls of an AI agent before they run: Husky answers allow, ask or block for a tool and
+  its arguments, with your own policies.
+---
+
 # Check tool calls (Husky)
 
 At the end of this guide your agent asks **Husky** before it runs a tool call and gets back
