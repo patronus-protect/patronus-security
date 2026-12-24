@@ -27,3 +27,11 @@ class Scanner {
   }
 }
 export const ARK_CORE = { exports: { Scanner, redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
+
+/** `worker.ts` without the thread, which the stub scanner would not reach; for `mock.module`. */
+export const inline = (Guard: new (settings: object) => any) => ({ exports: { WorkerGuard: class {
+  constructor(settings: object) {
+    const guard = new Guard(settings);
+    return new Proxy(guard, { get: (_target, method) => async (...args: unknown[]) => guard[method](...args) });
+  }
+} } });

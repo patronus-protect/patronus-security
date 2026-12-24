@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs } from "../../../common/testing.ts";
+import { ARK_CORE, configs, inline } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
+mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: moderation } = await import("../src/index.ts");
 
 for (const [text, note] of [["TOXIC words", "Patronus Moderation blocked this message (toxic_language)"], ["BOOM", "could not check"], ["ATTACK now", "ATTACK now"]]) {

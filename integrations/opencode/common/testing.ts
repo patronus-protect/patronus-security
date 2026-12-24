@@ -3,9 +3,9 @@
 type Handler = (...args: any[]) => unknown;
 
 /** Starts `plugin` as OpenCode 1 does; `emit` calls a hook and returns its output object. */
-export async function openCode1(plugin: any, options: object = {}) {
+export async function openCode1(plugin: any, options: object = {}, session: object = {}) {
   const notes: string[] = [];
-  const client = { tui: { showToast: async ({ body }: any) => void notes.push(body.message) } };
+  const client = { tui: { showToast: async ({ body }: any) => void notes.push(body.message) }, session };
   const hooks: Record<string, Handler> = await plugin.server({ client, directory: "/project" }, options);
   const emit = async (hook: string, input: object, output: any) => (await hooks[hook](input, output), output);
   return { emit, notes };

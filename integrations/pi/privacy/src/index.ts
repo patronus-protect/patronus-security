@@ -31,11 +31,9 @@ export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "privacy");
   const recall = maskCache();
 
-  pi.on("context", (event, ctx) => {
-    const masked = patronus.run(ctx, (guard) => {
-      const mask = (text: string) => recall(text, (original) => guard.input(original).text);
-      return (event.messages as Message[]).map((m) => maskMessage(m, mask));
-    }, (note) => (event.messages as Message[]).map((m) => maskMessage(m, () => note)));
+  pi.on("context", async (event, ctx) => {
+    const all = (mask: (text: string) => string) => (event.messages as Message[]).map((m) => maskMessage(m, mask));
+    const masked = await patronus.run(ctx, (guard) => recall(all, (text) => guard.input(text).text), (note) => all(() => note));
     return masked.some((m, i) => m !== event.messages[i]) ? { messages: masked as typeof event.messages } : undefined;
   });
 }

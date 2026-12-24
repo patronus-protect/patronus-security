@@ -25,17 +25,23 @@ function project(version) {
 /** Runs prompts in a project of its own: what OpenCode printed, and what reached the model. */
 function agent(version) {
   const cwd = project(version);
-  return async (prompt) => {
-    await fetch(`${FAKE}/_requests`, { method: "DELETE" });
-    const run = spawn(process.env[`OPENCODE_${version}`], ["run", "--model", "fake/fake", prompt],
-      // OpenCode 1 takes the project's folder from PWD.
-      { cwd, env: { ...process.env, PWD: cwd }, stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+  const data = mkdtempSync(join(tmpdir(), "opencode-data-"));
+  const run = async (...args) => {
+    const child = spawn(process.env[`OPENCODE_${version}`], args,
+      // OpenCode 1 takes the project's folder from PWD, and cannot open the database of OpenCode 2.
+      { cwd, env: { ...process.env, PWD: cwd, XDG_DATA_HOME: data }, stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
     let output = "";
-    for (const stream of [run.stdout, run.stderr]) stream.on("data", (chunk) => (output += chunk));
-    await new Promise((resolve) => run.on("close", resolve));
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (output += chunk));
+    await new Promise((resolve) => child.on("close", resolve));
+    return output;
+  };
+  const prompt = async (text) => {
+    await fetch(`${FAKE}/_requests`, { method: "DELETE" });
+    const output = await run("run", "--model", "fake/fake", text);
     const requests = await (await fetch(`${FAKE}/_requests`)).json();
     return { output, requests, toolResults: JSON.stringify(requests.flatMap((r) => r.messages.filter((m) => m.role === "tool"))) };
   };
+  return Object.assign(prompt, { list: () => run("session", "list") });
 }
 
 for (const version of [1, 2]) {
@@ -44,8 +50,13 @@ for (const version of [1, 2]) {
   test(`OpenCode ${version}: no request, the one for the title included, holds an email or password`, async () => {
     const { requests, toolResults, output } = await opencode("I am bob.smith@example.com. run: cat customer.txt");
     assert.match(toolResults, /Invoice 2041 goes to \[EMAIL\]\. The staging database password is \[CREDENTIAL\]\./, output);
-    assert.ok(requests.length >= 3, `${requests.length} requests`);
+    // Two for the answer; OpenCode 2 also asks for a title.
+    assert.equal(requests.length, version + 1);
     assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
+  });
+
+  if (version === 1) test("OpenCode 1: the masked message is the session's title", async () => {
+    assert.match(await opencode.list(), /I am \[EMAIL\]\. run: cat customer\.txt/);
   });
 
   test(`OpenCode ${version}: an injection in a tool result is withheld`, async () => {

@@ -30,25 +30,41 @@ function maskPart(part: Part, mask: Mask): Part {
 /** Masks the parts of each message; the history is not scanned again. If the check fails, every text becomes the note. */
 function masker({ run }: Patronus) {
   const recall = maskCache();
-  return (messages: readonly (readonly Part[])[]): Part[][] => {
+  return (messages: readonly (readonly Part[])[]): Promise<Part[][]> => {
     const all = (mask: Mask) => messages.map((parts) => parts.map((part) => maskPart(part, mask)));
-    return run((guard) => all((text) => recall(text, (original) => guard.input(original).text)), (note) => all(() => note));
+    return run((guard) => recall(all, async (text) => (await guard.input(text)).text), (note) => all(() => note));
   };
 }
 
-export default plugin("privacy", (patronus) => {
+/** The title OpenCode 1 gives a session until it has asked the model for one. */
+const UNTITLED = /^New session - /;
+
+export default plugin("privacy", (patronus, { client }) => {
   const mask = masker(patronus);
   return {
+    // OpenCode 1 asks the model for a title with the first message before a plugin can mask it. So that
+    // request is off, and the masked message gives the title.
+    config: async (config) => {
+      config.agent = { ...config.agent, title: { ...config.agent?.title, disable: true } };
+    },
+    "chat.message": async ({ sessionID }, { parts }) => {
+      const { data: session } = await client.session.get({ path: { id: sessionID } });
+      const first = parts.find((p) => p.type === "text");
+      if (!first || !session || session.parentID || !UNTITLED.test(session.title)) return;
+      const [[{ text }]] = await mask([[first]]);
+      const title = String(text).trim().split("\n")[0].slice(0, 80);
+      if (title) await client.session.update({ path: { id: sessionID }, body: { title } });
+    },
     "experimental.chat.messages.transform": async (_input, { messages }) => {
-      mask(messages.map((m) => m.parts)).forEach((parts, i) => (messages[i].parts = parts as typeof messages[number]["parts"]));
+      (await mask(messages.map((m) => m.parts))).forEach((parts, i) => (messages[i].parts = parts as typeof messages[number]["parts"]));
     },
   };
 }, async (patronus, { session }) => {
   const mask = masker(patronus);
   // Each kind of model request has a hook of its own; one left out would send the originals.
   for (const kind of ["context", "compaction", "generate", "title"] as const) {
-    await session.hook(kind, (event) => {
-      const masked = mask(event.messages.map((m) => m.content));
+    await session.hook(kind, async (event) => {
+      const masked = await mask(event.messages.map((m) => m.content));
       event.messages = event.messages.map((m, i) => ({ ...m, content: masked[i] }) as unknown as typeof m);
     });
   }

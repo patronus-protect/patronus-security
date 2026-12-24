@@ -3,7 +3,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { Checker, LIST, NOTE, SHELL_CLEAR, type Check, type Host } from "./agent.ts";
-import { DEFAULTS, INJECTION_CUTS, SHELL_CLEAR_MAX, type Guard } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, SHELL_CLEAR_MAX } from "./guard.ts";
 
 /** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
 const LOAD_AFTER_MS = 1000;
@@ -14,14 +14,14 @@ const hostOf = (ctx: ExtensionContext): Host => ({ cwd: ctx.cwd,
 /** One check of one package: its flags, and the checker built from them for each session. */
 export class Patronus {
   private readonly pi: ExtensionAPI;
-  private readonly checker: Checker;
+  private readonly checker: Checker<Guard>;
 
   constructor(pi: ExtensionAPI, check: Check, flags: ("wolf" | "tiger")[] = []) {
     this.pi = pi;
     this.checker = new Checker(check, () => ({ classes: pi.getFlag(`patronus-${check}`),
       wolf: pi.getFlag("patronus-no-wolf") !== true, tigerGuard: pi.getFlag("patronus-no-tiger") !== true,
       injectionCuts: pi.getFlag("patronus-cuts"), shellClear: pi.getFlag("patronus-shell-clear") }),
-    { injectionCuts: "--patronus-cuts", shellClear: "--patronus-shell-clear" });
+    (settings) => new Guard(settings), { injectionCuts: "--patronus-cuts", shellClear: "--patronus-shell-clear" });
     pi.registerFlag(`patronus-${check}`, { type: "string",
       description: `Classes Patronus ${this.checker.name} checks, comma-separated (default ${DEFAULTS[LIST[check]].join(",")})` });
     for (const flag of flags) {
@@ -43,7 +43,7 @@ export class Patronus {
     });
   }
 
-  run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => T): T {
+  run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => Awaited<T>): T {
     return this.checker.run(hostOf(ctx), work, failed);
   }
 
