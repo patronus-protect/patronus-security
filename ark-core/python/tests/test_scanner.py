@@ -240,7 +240,11 @@ def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
     ]}).scan(text)
     plain = Scanner(model).scan(text)
     assert "routing" not in gated
-    assert gated["decision"] == plain["decision"]
+    untimed = lambda decisions: [  # noqa: E731
+        {**d, "layers": [{k: v for k, v in layer.items() if k != "duration_ms"} for layer in d.get("layers", [])]}
+        for d in decisions
+    ]
+    assert untimed(gated["decision"]) == untimed(plain["decision"])
     # The `models` gate `l1_model:<category>` switches one category's L1 model off.
     off = Scanner({**model, "models": {"l1_model:injection": False}}).scan(text)
     injection = next(d for d in off["decision"] if d["module"] == "injection")
