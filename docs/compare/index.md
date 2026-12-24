@@ -1,14 +1,15 @@
 ---
 title: Open-source LLM guardrails compared
 description: >-
-  15 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each
+  17 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each
   one checks, what it needs to run, its license, and which one fits which task.
 ---
 
 # Open-source LLM guardrails compared
 
 Most of these tools solve different problems. Pick by task first, then compare the two or three that are
-left.
+left. This page covers open-source tools; hosted services such as Lakera, Bedrock Guardrails or White
+Circle are under [Commercial AI guardrails compared](commercial.md).
 
 ## Which tool for which task?
 
@@ -22,7 +23,9 @@ left.
 | Secrets in Git history and CI | [gitleaks, TruffleHog, detect-secrets](secret-scanners.md) |
 | Mask chats and coding agents through a proxy, no code change | PasteGuard |
 | Control an agent's network traffic | Pipelock |
-| One policy gateway for models, tools and users | OpenGuardrails |
+| One policy gateway for models, tools and users | OpenGuardrails, NeuralTrust TrustGate |
+| Tracing, evaluation and guardrails in one self-hosted platform | Future AGI |
+| A managed service, or a guardrail in your cloud | [commercial guardrails](commercial.md) |
 
 ## All tools in one table
 
@@ -40,6 +43,8 @@ project's README.
 | [OpenAI Guardrails](https://github.com/openai/openai-guardrails-python) (preview) | client wrapper | ✓ | ✓ | (✓) | (✓) | (✓) | needs a model endpoint for most checks | MIT |
 | [Superagent](https://github.com/superagent-ai/superagent) | SDK | (✓) | (✓) | ✓ | – | – | needs a model endpoint | MIT |
 | [OpenGuardrails](https://github.com/openguardrails/openguardrails) | policy gateway | ✓ | ✓ | ✓ | (✓) | ✓ | local rules first, then a model | Apache-2.0 |
+| [NeuralTrust TrustGate](https://github.com/NeuralTrust/TrustGate) | AI gateway | (✓) | (✓) | (✓) | (✓) | ✓ tool allowlists | pattern and tool rules only | Apache-2.0 |
+| [Future AGI](https://github.com/future-agi/future-agi) | evaluation platform with gateway | ✓ | ✓ | ✓ | (✓) | ✓ | not stated in the README | Apache-2.0 |
 | [Pipelock](https://github.com/pipelab-org/pipelock) | network proxy for agents | (✓) | ✓ | ✓ | – | ✓ | yes | Apache-2.0; enterprise part ELv2 |
 | [PasteGuard](https://github.com/sgasser/pasteguard) | privacy proxy | ✓ | ✓ | – | – | – | yes | Apache-2.0 |
 | [DataFog](https://github.com/DataFog/datafog-python) | scanner: library, hooks | ✓ | – | – | – | – | yes | MIT |
@@ -54,11 +59,6 @@ good it is.
 
 Measured numbers, with the data, the versions and the cases where Ark is behind, are on
 [How Ark compares](../benchmarks/comparison.md). Tools we have not measured have no number there.
-
-## Behind an AI gateway
-
-Ark also runs as a guardrail service behind a gateway:
-[Prompt injection guardrail for API7 AISIX](../how-to/guardrail-api7-aisix.md).
 
 ## Patronus Ark and Patronus AI
 

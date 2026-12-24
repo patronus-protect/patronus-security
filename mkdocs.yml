@@ -106,7 +106,6 @@ nav:
       - Deploy:
           - Deploy the HTTP API: how-to/deploy-http-api.md
           - Run ark-api with a licence: how-to/deploy-commercial.md
-          - Guardrail for API7 AISIX: how-to/guardrail-api7-aisix.md
           - Spread scans over several hosts: how-to/deploy-coordinator.md
   - Concepts:
       - Architecture: concepts/architecture.md
@@ -130,6 +129,7 @@ nav:
       - Assets: assets.md
   - Compare:
       - Open-source LLM guardrails: compare/index.md
+      - Commercial AI guardrails: compare/commercial.md
       - Presidio: compare/presidio.md
       - LLM Guard: compare/llm-guard.md
       - LlamaFirewall: compare/llamafirewall.md

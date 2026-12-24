@@ -213,8 +213,7 @@ Together in `ark-api`, as a prompt injection guardrail on the CPU (Intel Xeon, 4
 | F1 · false-positive rate, public cases | 92.8 % · 1.90 % | 92.7 % · 1.95 % |
 
 [How each speed-up works and was measured](https://patronus-protect.github.io/patronus-security/concepts/performance/#faster-with-a-licence) ·
-[All ark-api numbers](evaluations/guardrail-benchmark/reports/aisix.md) ·
-[Guardrail for API7 AISIX](https://patronus-protect.github.io/patronus-security/how-to/guardrail-api7-aisix/)
+[All ark-api numbers](evaluations/guardrail-benchmark/reports/aisix.md)
 
 ### Ark for companies
 
@@ -262,7 +261,8 @@ Features, when the other tool fits better, and migration code:
 [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/) ·
 [gitleaks, TruffleHog, detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/) ·
 [NeMo Guardrails, Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/) ·
-[15 tools in one table](https://patronus-protect.github.io/patronus-security/compare/)
+[Lakera, Bedrock, Azure, White Circle and other commercial guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/) ·
+[17 open-source tools in one table](https://patronus-protect.github.io/patronus-security/compare/)
 
 ## Documentation
 

@@ -27,7 +27,6 @@
 - [Run the local benchmark](https://patronus-protect.github.io/patronus-security/how-to/run-local-benchmark/): Measure latency, throughput and false positives of Patronus Ark on your own hardware with the built-in benchmark.
 - [Deploy the HTTP API](https://patronus-protect.github.io/patronus-security/how-to/deploy-http-api/): Self-host a guardrail API: run Patronus Ark as an authenticated HTTP service, send texts and files, read the decisions and deploy it with Docker.
 - [Run ark-api with a licence](https://patronus-protect.github.io/patronus-security/how-to/deploy-commercial/): Run ark-api with a Patronus licence in Docker: load Smart Scan, Adaptive Inference and the Runtime Engine, renew the licence and roll back an update.
-- [Guardrail for API7 AISIX](https://patronus-protect.github.io/patronus-security/how-to/guardrail-api7-aisix/): Block prompt injections in the API7 AISIX AI gateway with a self-hosted Patronus Ark guardrail on the CPU: setup, the guardrail script, latency and throughput numbers.
 - [Spread scans over several hosts](https://patronus-protect.github.io/patronus-security/how-to/deploy-coordinator/): Spread Patronus Ark scans over several hosts with ark-coordinator: setup, authentication, failure behaviour and scaling.
 
 ## Concepts
@@ -56,7 +55,8 @@
 
 ## Compare
 
-- [Open-source LLM guardrails](https://patronus-protect.github.io/patronus-security/compare/): 15 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each one checks, what it needs to run, its license, and which one fits which task.
+- [Open-source LLM guardrails](https://patronus-protect.github.io/patronus-security/compare/): 17 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each one checks, what it needs to run, its license, and which one fits which task.
+- [Commercial AI guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/): Lakera, Azure Prompt Shields, Bedrock Guardrails, Model Armor, Prisma AIRS, White Circle, Gray Swan and others: what each one checks, where it runs, who owns it, and when Patronus Ark fits instead.
 - [Presidio](https://patronus-protect.github.io/patronus-security/compare/presidio/): Patronus Ark and Microsoft Presidio compared for PII detection and redaction: features, F1 on public data, speed, where Presidio is the better choice, and how to move your code.
 - [LLM Guard](https://patronus-protect.github.io/patronus-security/compare/llm-guard/): LLM Guard is archived since July 2026. What Patronus Ark replaces (PII, secrets, prompt injection, toxicity), what it does not, and how to move a scan_prompt pipeline.
 - [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/): Patronus Ark and Meta's LlamaFirewall compared: prompt injection, agent alignment, generated code, shell commands, PII and secrets, with numbers for Prompt Guard 2.
