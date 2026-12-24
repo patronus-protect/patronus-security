@@ -1839,7 +1839,7 @@ mod config_tests {
         }) else {
             panic!("routing must be rejected");
         };
-        assert!(message.contains("expected pii, dlp or an attack class"));
+        assert!(message.contains("expected pii, dlp, sensitive_document or an attack class"));
         assert!("threat".parse::<SecurityCategory>().is_err());
         let mut scanner = Scanner::new(ScannerConfig::default()).unwrap();
         assert!(matches!(
@@ -2318,7 +2318,18 @@ mod routing_tests {
             .iter()
             .map(|r| (&r.category, &r.class_name, r.confidence, &r.evidence_spans))
             .collect();
-        serde_json::json!({"native": native, "decision": report.decision})
+        let mut decision = serde_json::to_value(&report.decision).unwrap();
+        // Timings differ between scans; the answers do not.
+        for layer in decision
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter_map(|module| module.get_mut("layers")?.as_array_mut())
+            .flatten()
+        {
+            layer.as_object_mut().unwrap().remove("duration_ms");
+        }
+        serde_json::json!({"native": native, "decision": decision})
     }
 
     #[test]
