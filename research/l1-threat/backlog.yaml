@@ -1989,15 +1989,15 @@ tasks:
   # patronus-protect/ark-l1-threat-training. Model files, data and private paths are never committed.
   - id: ORL1
     title: "Supervisor: Orca Sonar Commander as the first L1 model in Ark Core (Rust runtime, parity with block.py, `routing` on/off, default off)"
-    status: manual
+    status: done  # built in #830 (stacked PR, not merged yet)
     owner: supervisor
   - id: ORL2
     title: "Supervisor: L1 gates read Orca's result and pick a profile (module, cuts, models) per category; user override config → key (ceiling) → request"
-    status: manual
+    status: done  # built in #848 (stacked PR, not merged yet)
     owner: supervisor
   - id: ORL3
     title: "Supervisor: L1 module format (a weight table or delta per text kind over the shared features, with its own cuts) and its selection in the L1 models"
-    status: manual
+    status: done  # built in #849 (stacked PR, not merged yet)
     owner: supervisor
   - id: ORL4
     title: "Supervisor: sensitive_document from Orca's topics in Core; old Orca transformer and its NTDB package deprecated in Ark (removed in 0.3.0)"
