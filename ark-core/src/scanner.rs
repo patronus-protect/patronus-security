@@ -2349,14 +2349,12 @@ mod routing_tests {
     /// below a temporary directory named after `tag`.
     fn synthetic_routing(tag: &str) -> (RoutingConfig, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("core-orca-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("block.safetensors");
-        let bytes = crate::detectors::orca::synthetic_block();
-        std::fs::write(&path, &bytes).unwrap();
+        let pin = crate::detectors::orca::write_synthetic_block(&path).unwrap();
         let routing = RoutingConfig {
             enabled: true,
             block_path: Some(path),
-            block_sha256: crate::detectors::facts_common::bundle::sha256_hex(&bytes),
+            block_sha256: pin,
             ..RoutingConfig::default()
         };
         (routing, dir)

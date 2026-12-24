@@ -328,6 +328,19 @@ pub fn synthetic_block() -> Vec<u8> {
     )
 }
 
+/// Write the synthetic block ([`synthetic_block`]) to `path`, creating its
+/// directory, and return its sha256, the pin to load it with.
+#[cfg(any(test, feature = "test-util"))]
+#[doc(hidden)]
+pub fn write_synthetic_block(path: &Path) -> std::io::Result<String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let bytes = synthetic_block();
+    std::fs::write(path, &bytes)?;
+    Ok(crate::detectors::facts_common::bundle::sha256_hex(&bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
