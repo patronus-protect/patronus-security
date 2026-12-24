@@ -227,7 +227,8 @@ export class Guard {
   }
 
   private detected(name: "security" | "moderation", text: string, shellOutput: boolean): string[] {
-    const report: Report = this.scanner(name, shellOutput).scan(text);
+    // A line break at the end alone can turn a short harmless text into a finding.
+    const report: Report = this.scanner(name, shellOutput).scan(text.trim());
     return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
   }
 

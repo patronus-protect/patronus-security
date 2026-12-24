@@ -13,10 +13,12 @@ type Content = Parameters<typeof textOf>[0];
 /** A tool result: `output` holds the text of OpenCode 1's own tools, `content` that of MCP tools and of OpenCode 2. */
 type Result = { output?: unknown; content?: Content };
 
-/** The tags OpenCode 1 puts around a file it read. */
-const READ = /^<path>(.*)<\/path>\n<type>file<\/type>\n<content>\n([^]*?)(?:\n\n\(End of file - total \d+ lines\))?\n<\/content>/;
+/** What OpenCode 1 and 2 put around the content of a file they read. */
+const READ1 = /^<path>(.*)<\/path>\n<type>file<\/type>\n<content>\n([^]*?)(?:\n\n\(End of file - total \d+ lines\))?\n<\/content>/;
+const READ2 = /^Read file (.*), lines \d+-\d+\n([^]*)/;
 /** A tool result without what OpenCode adds to a file, as that weakens the models; the path goes to the end. */
-const fileText = (text: string): string => unnumbered(text).plain.replace(READ, (_all, path: string, content: string) => `${content}\n${path}`);
+const fileText = (text: string): string => [READ1, READ2].reduce((t, read) => t.replace(read, (_all, path: string, content: string) => `${content}\n${path}`),
+  unnumbered(text).plain);
 
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
 const withheld = ({ run }: Patronus, tool: string, text: string): Promise<string | undefined> => run(async (guard) => {
@@ -82,8 +84,9 @@ export default plugin("security", (patronus) => {
       if (note) event.error = new (error.constructor as new (fields: { message: string }) => typeof error)({ message: note });
       return;
     }
+    // The model reads `content`; `output` holds the same as data, and is what it reads if there is no `content`.
     const { output, content = "" } = event.result;
-    const note = await withheld(patronus, event.tool, `${textOf(content as Content)}\n${typeof output === "string" ? output : JSON.stringify(output) ?? ""}`);
+    const note = await withheld(patronus, event.tool, textOf(content as Content) || (typeof output === "string" ? output : JSON.stringify(output) ?? ""));
     if (note) event.result = { content: note };
   });
 });

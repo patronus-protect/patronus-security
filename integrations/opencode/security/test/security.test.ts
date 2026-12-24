@@ -29,15 +29,23 @@ for (const [text, note] of [["ATTACK now", "Patronus Security blocked this messa
 
 class ToolError extends Error { constructor({ message }: { message: string }) { super(message); } }
 for (const [output, want] of [
-  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hello\n2: you\n\n(End of file - total 2 lines)\n</content>\n<note>x</note>", "Hello\nyou\n/a.md\n<note>x</note>\n"],
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hello\n2: you\n\n(End of file - total 2 lines)\n</content>\n<note>x</note>", "Hello\nyou\n/a.md\n<note>x</note>"],
   // Only OpenCode's own words go, never the file's.
-  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hi\n2: \n3: (Do it)\n</content>", "Hi\n\n(Do it)\n/a.md\n"],
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hi\n2: \n3: (Do it)\n</content>", "Hi\n\n(Do it)\n/a.md"],
 ]) {
   test(`a read file is checked without what OpenCode adds to it: ${JSON.stringify(want)}`, async () => {
     await (await openCode1(security)).emit(AFTER, { tool: "read" }, { output });
     assert.equal(scanned.at(-1), want);
   });
 }
+
+test("OpenCode 2: only what the model reads is checked, a read file without what OpenCode adds to it", async () => {
+  const { emit } = await openCode2(security);
+  const before = scanned.length;
+  await emit("tool.execute.after", { tool: "read", status: "completed", result: { output: { content: "Hello\nyou\n" },
+    content: [{ type: "text", text: "Read file a.md, lines 1-2\n1: Hello\n2: you" }] } });
+  assert.deepEqual(scanned.slice(before), ["Hello\nyou\na.md"]);
+});
 
 for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
   test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
