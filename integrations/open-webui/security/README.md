@@ -1,4 +1,4 @@
-# Patronus Security for Open WebUI
+# Local prompt injection filter for Open WebUI
 
 This filter stops prompt injection, jailbreaks, prompt extraction, tool poisoning and data
 exfiltration before the model acts on them: in your messages, in uploaded files and retrieved
@@ -7,6 +7,10 @@ sources, and in tool results. It runs on your Open WebUI server's CPU with
 
 You need Open WebUI 0.14 or newer and admin rights. The filter downloads one model, Wolf
 Defender Edge (about 120 MB), once when Open WebUI loads it.
+
+**Does the filter check retrieved documents and tool results?**
+
+Yes. Patronus Security checks retrieved sources, uploaded files and tool results as well as chat messages. See [what the filter covers](#what-the-filter-covers).
 
 ## Step 1: Install the filter
 

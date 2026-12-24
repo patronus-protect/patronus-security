@@ -108,20 +108,24 @@ later without changing your rules or results.
 Ready-made guardrails for AI agents and chat apps. All of them run Ark Core on the local CPU: they redact
 personal data and secrets, stop prompt injection and moderate content, without an API key.
 
+For prompt injection detection, Ark Core checks the text first. With Wolf enabled, it sends selected
+cases to [Wolf Defender Edge](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-edge)
+for a second check.
+
 <table>
   <tr>
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><img src="https://avatars.githubusercontent.com/u/51827949?s=96&amp;v=4" width="44" height="44" alt="Haystack"></a><br>
-      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack"><b>Haystack</b></a><br>
-      <sub>Components and hooks<br>for pipelines and agents</sub><br><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack/security"><b>Haystack</b></a><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack/security">Prompt injection checks<br>for pipelines and agents</a></sub><br><br>
       <a href="https://pypi.org/project/patronus-haystack-privacy/"><img src="https://img.shields.io/pypi/v/patronus-haystack-privacy?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=privacy" alt="privacy on PyPI"></a><br>
       <a href="https://pypi.org/project/patronus-haystack-security/"><img src="https://img.shields.io/pypi/v/patronus-haystack-security?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=security" alt="security on PyPI"></a><br>
       <a href="https://pypi.org/project/patronus-haystack-moderation/"><img src="https://img.shields.io/pypi/v/patronus-haystack-moderation?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=moderation" alt="moderation on PyPI"></a>
     </td>
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui"><img src="https://avatars.githubusercontent.com/u/158137808?s=96&amp;v=4" width="44" height="44" alt="Open WebUI"></a><br>
-      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui"><b>Open WebUI</b></a><br>
-      <sub>Filters for your<br>self-hosted chat</sub><br><br>
+      <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui/security"><b>Open WebUI</b></a><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/open-webui/security">Local prompt injection<br>filter for self-hosted chats</a></sub><br><br>
       <a href="https://openwebui.com/posts/d019818c-4bbc-4754-a28c-918815f936c6"><img src="https://img.shields.io/badge/privacy-openwebui.com-38bdf8?style=flat-square" alt="privacy on openwebui.com"></a><br>
       <a href="https://openwebui.com/posts/3b7418a7-1b47-47b7-9cbd-cddd34a4a9f0"><img src="https://img.shields.io/badge/security-openwebui.com-38bdf8?style=flat-square" alt="security on openwebui.com"></a><br>
       <a href="https://openwebui.com/posts/ad366787-4c51-4aad-a987-d8f48009a908"><img src="https://img.shields.io/badge/moderation-openwebui.com-38bdf8?style=flat-square" alt="moderation on openwebui.com"></a>
@@ -129,7 +133,7 @@ personal data and secrets, stop prompt injection and moderate content, without a
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard"><img src="https://avatars.githubusercontent.com/u/133744619?s=96&amp;v=4" width="44" height="44" alt="LM Studio"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard"><b>LM Studio</b></a><br>
-      <sub>One plugin that checks<br>every local chat</sub><br><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/lm-studio/guard">Prompt injection checks<br>for local chats and tools</a></sub><br><br>
       <a href="https://lmstudio.ai/patronus-protect/guard"><img src="https://img.shields.io/badge/guard-LM%20Studio%20Hub-38bdf8?style=flat-square" alt="guard on LM Studio Hub"></a>
     </td>
   </tr>
@@ -137,13 +141,13 @@ personal data and secrets, stop prompt injection and moderate content, without a
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai"><img src="https://avatars.githubusercontent.com/u/9728779?s=96&amp;v=4" width="44" height="44" alt="HP Wolf for AI"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai"><b>HP Wolf for AI</b></a><br>
-      <sub>Guardrails for HP's agent<br>firewall on Windows</sub><br><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai">Prompt injection guardrails<br>for the Windows agent firewall</a></sub><br><br>
       <a href="https://pypi.org/project/patronus-hp-wolf-for-ai/"><img src="https://img.shields.io/pypi/v/patronus-hp-wolf-for-ai?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=guardrails" alt="guardrails on PyPI"></a>
     </td>
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><img src="https://avatars.githubusercontent.com/u/207902832?s=96&amp;v=4" width="44" height="44" alt="Pi"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi"><b>Pi</b></a><br>
-      <sub>Packages for the<br>Pi coding agent</sub><br><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/pi">Prompt injection protection<br>for the Pi coding agent</a></sub><br><br>
       <a href="https://www.npmjs.com/package/@patronus-protect/pi-privacy"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-privacy?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=privacy" alt="privacy on npm"></a><br>
       <a href="https://www.npmjs.com/package/@patronus-protect/pi-security"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-security?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=security" alt="security on npm"></a><br>
       <a href="https://www.npmjs.com/package/@patronus-protect/pi-moderation"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fpi-moderation?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=moderation" alt="moderation on npm"></a>
@@ -151,7 +155,7 @@ personal data and secrets, stop prompt injection and moderate content, without a
     <td align="center" valign="top" width="33%">
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><img src="https://avatars.githubusercontent.com/u/149120496?s=96&amp;v=4" width="44" height="44" alt="Mastra"></a><br>
       <a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra"><b>Mastra</b></a><br>
-      <sub>Processors for<br>TypeScript agents</sub><br><br>
+      <sub><a href="https://github.com/patronus-protect/patronus-security/tree/main/integrations/mastra">Prompt injection checks<br>for TypeScript agents</a></sub><br><br>
       <a href="https://www.npmjs.com/package/@patronus-protect/mastra"><img src="https://img.shields.io/npm/v/%40patronus-protect%2Fmastra?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;label=guardrails" alt="guardrails on npm"></a>
     </td>
   </tr>

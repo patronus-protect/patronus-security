@@ -1,6 +1,7 @@
-# patronus-haystack-security
+# Prompt injection detection for Haystack pipelines and agents
 
-Haystack components and Agent hooks that stop prompt attacks (injected instructions, jailbreaks,
+`patronus-haystack-security` provides Haystack components and Agent hooks that stop prompt attacks
+(injected instructions, jailbreaks,
 attempts to extract the system prompt, poisoned tool descriptions) and dangerous shell commands.
 They run on your CPU with [Patronus Ark Core](../../../ark-core/python/README.md): no external API.
 
@@ -12,6 +13,10 @@ You need Python 3.11 or newer and Haystack 3.2 or newer.
 | `PatronusSecurityDocumentRouter` | `haystack_integrations.components.routers.patronus_security` | splits Documents into `clean` and `flagged` |
 | `PatronusSecurityHook` | `haystack_integrations.hooks.patronus_security` | checks an Agent's user input and tool results before the model reads them |
 | `PatronusShellHook` | `haystack_integrations.hooks.patronus_security` | checks shell commands before an Agent's tool runs them |
+
+**Can I check documents for prompt injection before indexing them?**
+
+Yes. `PatronusSecurityDocumentRouter` separates clean and flagged documents. Connect only the clean output to the document store. See the [document routing example](#step-3-keep-poisoned-documents-out-of-the-store).
 
 ## Step 1: Install
 
