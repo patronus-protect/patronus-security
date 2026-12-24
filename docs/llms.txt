@@ -36,7 +36,7 @@
 - [Categories](https://patronus-protect.github.io/patronus-security/concepts/categories/): All Patronus Ark scan categories: prompt injection, jailbreak, PII, secrets, moderation, shell commands, tool calls and more, and which layers answer each one.
 - [Models & the NTDB format](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/): The models Patronus Ark runs locally: Wolf Defender, Tiger Guard, GLiNER and the NTDB format for small classifiers, with ONNX Runtime on the CPU or GPU.
 - [PII and DLP scoring](https://patronus-protect.github.io/patronus-security/concepts/pii-and-dlp-scoring/): How Patronus Ark scores personal data and secrets: validators, check digits and context, and the modes strict, balanced and recall.
-- [Performance](https://patronus-protect.github.io/patronus-security/concepts/performance/): Where the time and memory of a Patronus Ark scan go, how caching and threads change it, and how Smart Scan, the Runtime Engine and Adaptive Inference speed it up.
+- [Performance](https://patronus-protect.github.io/patronus-security/concepts/performance/): Where the time and memory of a Patronus Ark scan go, how caching and threads change it, and how to measure it on your own hardware.
 - [Threat model](https://patronus-protect.github.io/patronus-security/concepts/threat-model/): What Patronus Ark defends LLM applications and agents against, what it does not guarantee, and which assumptions and trust boundaries apply.
 
 ## Reference
@@ -53,19 +53,9 @@
 - [Examples](https://patronus-protect.github.io/patronus-security/USAGE/): Runnable Patronus Ark examples in Python and Rust: PII redaction, prompt injection detection, secret scanning, shell commands and tool calls.
 - [Assets](https://patronus-protect.github.io/patronus-security/assets/): Every model file Patronus Ark can download, with its Hugging Face repository, size, license and cache folder.
 
-## Compare
-
-- [Open-source LLM guardrails](https://patronus-protect.github.io/patronus-security/compare/): 17 open-source tools for LLM guardrails, PII redaction and secret scanning in one table: what each one checks, what it needs to run, its license, and which one fits which task.
-- [Commercial AI guardrails](https://patronus-protect.github.io/patronus-security/compare/commercial/): Replace the check behind a commercial AI guardrail with Patronus Ark: open source, in your own network, no contract needed. With 18 vendors: guardrail API or platform, what they check, where they run.
-- [Presidio](https://patronus-protect.github.io/patronus-security/compare/presidio/): Patronus Ark and Microsoft Presidio compared for PII detection and redaction: features, F1 on public data, speed, where Presidio is the better choice, and how to move your code.
-- [LLM Guard](https://patronus-protect.github.io/patronus-security/compare/llm-guard/): LLM Guard is archived since July 2026. What Patronus Ark replaces (PII, secrets, prompt injection, toxicity), what it does not, and how to move a scan_prompt pipeline.
-- [LlamaFirewall](https://patronus-protect.github.io/patronus-security/compare/llamafirewall/): Patronus Ark and Meta's LlamaFirewall compared: prompt injection, agent alignment, generated code, shell commands, PII and secrets, with numbers for Prompt Guard 2.
-- [gitleaks, TruffleHog & detect-secrets](https://patronus-protect.github.io/patronus-security/compare/secret-scanners/): Secret detection in prompts, tool outputs and logs: Patronus Ark compared with gitleaks, TruffleHog and detect-secrets on precision, recall, speed and use case.
-- [NeMo Guardrails & Guardrails AI](https://patronus-protect.github.io/patronus-security/compare/frameworks/): Guardrail framework or scanner: what NeMo Guardrails and Guardrails AI do, what Patronus Ark does, when you need which, and working code to run Ark inside both.
-
 ## Benchmarks
 
-- [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/): Benchmarks of Patronus Ark against Presidio, gitleaks, TruffleHog, Prompt Guard 2 and ProtectAI on public data: prompt injection, PII, secrets and speed, including where others lead.
+- [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/): Benchmarks of Patronus Ark against Presidio, gitleaks, TruffleHog, Prompt Guard 2 and ProtectAI: prompt injection, PII, secrets and speed, including where others lead.
 - [Reproduce the threat comparison](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/): Rebuild the texts and tables of the Patronus Ark threat comparison yourself, from public datasets at fixed versions and the stored scores of every system.
 
 ## More
