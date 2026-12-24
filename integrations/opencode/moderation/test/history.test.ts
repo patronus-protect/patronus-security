@@ -37,6 +37,15 @@ for (const [text, note] of [["TOXIC you", REMOVED], ["Done.", undefined]]) {
   });
 }
 
+test("the same toxic answer in two sessions is noted in both", async () => {
+  const { emit, idle, shown } = await openCode2(moderation, {}, undefined, [{ type: "assistant", content: [{ type: "text", text: "TOXIC you" }] }]);
+  for (const sessionID of ["a", "b"]) {
+    await emit("session.experimental.idle", { sessionID });
+    await idle(sessionID);
+  }
+  assert.deepEqual(shown.map((note: any) => [note.sessionID, note.text]), [["a", REMOVED], ["b", REMOVED]]);
+});
+
 test("the user sees the note about an attached file, once", async () => {
   const { emit, idle, shown } = await openCode2(moderation);
   for (let request = 0; request < 2; request++) {

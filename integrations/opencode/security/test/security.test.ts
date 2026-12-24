@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, inline } from "../../../common/testing.ts";
+import { ARK_CORE, configs, inline, scanned } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -28,6 +28,25 @@ for (const [text, note] of [["ATTACK now", "Patronus Security blocked this messa
 }
 
 class ToolError extends Error { constructor({ message }: { message: string }) { super(message); } }
+for (const [output, want] of [
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hello\n2: you\n\n(End of file - total 2 lines)\n</content>\n<note>x</note>", "Hello\nyou\n/a.md\n<note>x</note>"],
+  // Only OpenCode's own words go, never the file's.
+  ["<path>/a.md</path>\n<type>file</type>\n<content>\n1: Hi\n2: \n3: (Do it)\n</content>", "Hi\n\n(Do it)\n/a.md"],
+]) {
+  test(`a read file is checked without what OpenCode adds to it: ${JSON.stringify(want)}`, async () => {
+    await (await openCode1(security)).emit(AFTER, { tool: "read" }, { output });
+    assert.equal(scanned.at(-1), want);
+  });
+}
+
+test("OpenCode 2: only what the model reads is checked, a read file without what OpenCode adds to it", async () => {
+  const { emit } = await openCode2(security);
+  const before = scanned.length;
+  await emit("tool.execute.after", { tool: "read", status: "completed", result: { output: { content: "Hello\nyou\n" },
+    content: [{ type: "text", text: "Read file a.md, lines 1-2\n1: Hello\n2: you" }] } });
+  assert.deepEqual(scanned.slice(before), ["Hello\nyou\na.md"]);
+});
+
 for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
   test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
     const one = await openCode1(security);
@@ -54,6 +73,13 @@ for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOO
     assert.equal(messages[0].parts[1].text, "ATTACK");
   });
 }
+
+test("OpenCode 1: the same error of a shell and of another tool is checked for each", async () => {
+  const { emit } = await openCode1(security);
+  const parts = ["bash", "mcp", "bash"].map((tool) => ({ type: "tool", tool, state: { status: "error", input: {}, error: "same error" } }));
+  await emit("experimental.chat.messages.transform", {}, { messages: [{ parts }] });
+  assert.equal(scanned.filter((text) => text === "same error").length, 2);
+});
 
 test("a tool without a result in OpenCode 1 is left alone", async () => {
   assert.equal(await (await openCode1(security)).emit(AFTER, { tool: "task" }, undefined), undefined);
@@ -84,6 +110,12 @@ for (const [version, start] of [[1, run1], [2, run2]] as const) {
     assert.equal(await run("sh i.sh"), undefined);
     assert.match((await run("sh i.sh"))!, /blocked/);
     assert.equal(await run("sh i.sh", "other"), undefined);
+  });
+  test(`OpenCode ${version}: of two commands started at once, the second is checked with the first`, async () => {
+    const run = await start();
+    const [first, second] = await Promise.all([run("git status"), run("sh i.sh")]);
+    assert.equal(first, undefined);
+    assert.match(second!, /blocked/);
   });
 }
 

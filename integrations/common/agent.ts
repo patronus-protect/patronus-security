@@ -41,7 +41,6 @@ export const maskStrings = (value: unknown, mask: (text: string) => string): unk
 /** Letters no word or number is made of, so that no other text looks like a placeholder. */
 const LETTERS = "bcdfghjkmnpqrstvwxz";
 const PLACEHOLDER = new RegExp(`\\[[A-Z0-9_]+_[${LETTERS}]{4}\\]`, "g");
-const ONLY_PLACEHOLDER = new RegExp(`^\\[?[A-Z0-9_]+_[${LETTERS}]{4}\\]?$`);
 
 /**
  * Puts a placeholder such as `[EMAIL_kfqt]` where a value was, the same one for the same value, and gives
@@ -60,7 +59,7 @@ export class Masker {
     if (scanned.size >= 10_000) scanned.clear();
     const texts = new Set<string>();
     rewrite((text) => (texts.add(text), text));
-    await Promise.all([...texts].filter((text) => !scanned.has(text)).map(async (text) => scanned.set(text, await scan(text))));
+    await Promise.all([...texts].filter((text) => !scanned.has(text)).map(async (text) => scanned.set(text, await scanLines(text, scan))));
     // Another call may have cleared the memory meanwhile; a text that is not masked must not pass.
     return rewrite((text) => scanned.get(text)?.map((p) => (typeof p === "string" ? p : this.placeholder(p.label, p.value))).join("") ?? "[removed]");
   }
@@ -81,8 +80,8 @@ export class Masker {
   }
 
   private placeholder(label: string, value: string): string {
-    // "password=[CREDENTIAL_kfqt]" reads like a password again.
-    if (ONLY_PLACEHOLDER.test(value)) return value;
+    // "password=[CREDENTIAL_kfqt]" reads like a password again. Only our own: a real one can look the same.
+    if (this.originals.has(`[${value.replace(/^\[|\]$/g, "")}]`)) return value;
     const kind = label.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     const key = `${kind} ${value}`;
     let name = this.placeholders.get(key);
@@ -95,12 +94,70 @@ export class Masker {
   }
 }
 
+/** Where the lines of a read file start: at the top, or after what OpenCode 1 or 2 puts above them. */
+const FILE_START = /^(?:<path>.*<\/path>\n<type>file<\/type>\n<content>\n|Read file .*, lines \d+-\d+\n)?(?= *\d{1,6}(?:: |→|\t))/;
+
+/**
+ * `text` without the line numbers of a read tool (`12: `, `    12→` or `    12<tab>`), which can hide a value
+ * or an attack, and where in `plain` they stood. Only numbers that count up from the start of the file go:
+ * any other number is the text's own and may be part of a value.
+ */
+export function unnumbered(text: string): { plain: string; numbers: { at: number; number: string }[] } {
+  const start = FILE_START.exec(text)?.[0];
+  if (start === undefined) return { plain: text, numbers: [] };
+  const numbers: { at: number; number: string }[] = [];
+  const line = /( *(\d{1,6})(?:: |→|\t))(.*(?:\n|$))/y;
+  line.lastIndex = start.length;
+  let plain = start;
+  let end = start.length;
+  let first = 0;
+  for (let match; (match = line.exec(text)) && (!numbers.length || Number(match[2]) === first + numbers.length); end = line.lastIndex) {
+    if (!numbers.length) first = Number(match[2]);
+    numbers.push({ at: plain.length, number: match[1] });
+    plain += match[3];
+  }
+  // One number at the top of any text, unless it is a 1, is no line number.
+  if (!start && numbers.length === 1 && first !== 1) return { plain: text, numbers: [] };
+  return { plain: plain + text.slice(end), numbers };
+}
+
+/** The findings of `scan` in `text` without its line numbers, which are put back; a value over several lines stays one. */
+async function scanLines(text: string, scan: (text: string) => Piece[] | Promise<Piece[]>): Promise<Piece[]> {
+  const { plain, numbers } = unnumbered(text);
+  const out: Piece[] = [];
+  let at = 0;
+  for (const piece of await scan(plain)) {
+    const found = typeof piece !== "string";
+    const end = at + (found ? piece.value : piece).length;
+    if (found && numbers[0]?.at === at) out.push(numbers.shift()!.number);
+    if (found) out.push(piece);
+    while (numbers.length && numbers[0].at < end) {
+      const { at: next, number } = numbers.shift()!;
+      if (found) continue;
+      out.push(plain.slice(at, next), number);
+      at = next;
+    }
+    if (!found) out.push(plain.slice(at, end));
+    at = end;
+  }
+  return [...out, ...numbers.map(({ number }) => number)];
+}
+
 /** The tools of the agents that write or read a file: only there do the originals go back, never into a shell or the network. */
 export const FILE_TOOLS = ["edit", "write", "read"];
 
 /** Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together. */
 export class CommandLog {
   private readonly sessions = new Map<string, object[]>();
+  private readonly turns = new Map<string, Promise<unknown>>();
+
+  /** Runs `work` once the earlier ones of `session` are done, so a command sees those before it, also when an agent starts several at once. */
+  turn<T>(session: string, work: () => Promise<T>): Promise<T> {
+    const result = (this.turns.get(session) ?? Promise.resolve()).then(work);
+    const done = result.catch(() => {}).then(() => { if (this.turns.get(session) === done) this.turns.delete(session); });
+    this.turns.set(session, done);
+    return result;
+  }
 
   /** The facts of the last commands of `session`, oldest first. */
   ran(session: string): object[] {

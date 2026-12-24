@@ -4,6 +4,8 @@
 const WORDS: Record<string, string> = { ATTACK: "injection", TOXIC: "toxic_language" };
 /** The configuration of every scanner built, newest last. */
 export const configs: any[] = [];
+/** Every text a scanner got, newest last. */
+export const scanned: string[] = [];
 class Scanner {
   private readonly config: { categories: string[] };
   constructor(config: { categories: string[] }) {
@@ -12,6 +14,7 @@ class Scanner {
     configs.push(config);
   }
   scan(text: string) {
+    scanned.push(text);
     if (text.includes("BOOM")) throw new Error("scanner failed");
     return {
       native: this.config.categories.includes("pii") ? [{ evidence_spans: [...text.matchAll(/\w+@x\.io/g)].flatMap((m) => {
