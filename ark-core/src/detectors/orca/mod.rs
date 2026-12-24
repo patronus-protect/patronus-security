@@ -257,75 +257,17 @@ pub struct RoutingProbabilities {
     pub text_kind: f64,
 }
 
-/// A tiny synthetic `orca-sonar` block for tests: one topic, the three
-/// forms that open the document look, one format and surface; zero weights,
-/// so every text gets the same answer (`contains_document` from a one-leaf
-/// forest of value 2; the one topic `a` at its threshold 0.5). Ark's tests
-/// route with it too (`test-util`).
+/// A tiny synthetic `orca-sonar` block for tests
+/// (`tests/fixtures/orca_synthetic.safetensors`): one topic `a` at its
+/// threshold 0.5, the three forms that open the document look, one format
+/// and surface; zero weights, so every text gets the same answer
+/// (`general`, topic `a` at 0.5, `contains_document` from a one-leaf forest
+/// of value 2). Ark's tests and the HTTP API's compose E2E route with it too
+/// (`test-util`).
 #[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub fn synthetic_block() -> Vec<u8> {
-    use crate::detectors::facts_common::block::test_block;
-    let f32s = |values: &[f32]| {
-        values
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect::<Vec<u8>>()
-    };
-    let f64s = |values: &[f64]| {
-        values
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect::<Vec<u8>>()
-    };
-    let leaf = |value: f64| f64s(&[-1.0, 0.0, 0.0, 0.0, value]);
-    let config = serde_json::json!({
-        "vocab": {"word": ["hello"], "char": [" h"]},
-        "word_ngram": [1, 2], "char_ngram": [2, 3],
-        "topics": ["a"], "forms": ["user_request", "message", "structured_data"],
-        "kinds": ["prose"], "surfaces": ["other"],
-        "heads": [
-            {"name": "topics", "offset": 0, "kind": "sigmoid", "classes": [0]},
-            {"name": "contains_document", "offset": 1, "kind": "sigmoid"},
-            {"name": "form", "offset": 2, "kind": "softmax", "classes": [0, 1, 2]},
-            {"name": "format", "offset": 5, "kind": "softmax", "classes": [0]},
-            {"name": "surface", "offset": 6, "kind": "softmax", "classes": [0]},
-            {"name": "document", "offset": 7, "kind": "sigmoid"},
-        ],
-        "maxc": 7000, "len_cap": 7000, "topic_thr": [0.5], "doc_thr": 0.5, "doc_gate": 0.0,
-        "forests": {
-            "topic0": {"roots": [0], "num_class": 1},
-            "format": {"roots": [0], "num_class": 1, "classes": [0]},
-            "document": {"roots": [0], "num_class": 1},
-        },
-        "n_struct": STRUCT_FEATURES,
-    })
-    .to_string();
-    let rows = 2 + STRUCT_FEATURES;
-    test_block(
-        &[("block", "orca-sonar"), ("config", &config)],
-        &[
-            ("word_idf", "F32", vec![1], f32s(&[1.0])),
-            ("char_idf", "F32", vec![1], f32s(&[1.0])),
-            ("weights", "F32", vec![rows, 8], f32s(&vec![0.0; rows * 8])),
-            ("intercepts", "F32", vec![8], f32s(&[0.0; 8])),
-            (
-                "struct_mean",
-                "F64",
-                vec![STRUCT_FEATURES],
-                f64s(&[0.0; STRUCT_FEATURES]),
-            ),
-            (
-                "struct_scale",
-                "F64",
-                vec![STRUCT_FEATURES],
-                f64s(&[1.0; STRUCT_FEATURES]),
-            ),
-            ("forest_topic0", "F64", vec![1, 5], leaf(0.0)),
-            ("forest_format", "F64", vec![1, 5], leaf(0.0)),
-            ("forest_document", "F64", vec![1, 5], leaf(2.0)),
-        ],
-    )
+    include_bytes!("../../../tests/fixtures/orca_synthetic.safetensors").to_vec()
 }
 
 /// Write the synthetic block ([`synthetic_block`]) to `path`, creating its
