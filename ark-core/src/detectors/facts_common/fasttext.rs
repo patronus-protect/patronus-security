@@ -28,7 +28,9 @@
 //! fasttext_module` with the model's `name` in `base` and the text kind in
 //! `text_kind`, its own `bias` and cuts, and one value per bucket over the
 //! model's own features (same `buckets`, `char_ngram_range` and analyzer), so
-//! the model's hashes of a text score with either table.
+//! the model's hashes of a text score with either table. A module may also
+//! carry named sets of cuts (`cut_sets`, each with `thresholds` and optional
+//! `language_thresholds`), one per way its model runs.
 
 use std::collections::BTreeMap;
 
@@ -91,15 +93,56 @@ struct PackedHeader {
     /// A module's text kind.
     #[serde(default)]
     text_kind: Option<TextKind>,
+    /// A module's named sets of cuts.
+    #[serde(default)]
+    cut_sets: BTreeMap<String, PackedCuts>,
+}
+
+/// One named set of cuts of a packed module, in the header's own form.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackedCuts {
+    thresholds: BTreeMap<String, f64>,
+    #[serde(default)]
+    language_thresholds: BTreeMap<String, BTreeMap<String, f64>>,
+}
+
+/// Cuts module-wide (for a text in a language without its own) and per
+/// language.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCuts {
+    pub thresholds: L1Thresholds,
+    pub language_thresholds: Vec<(String, L1Thresholds)>,
+}
+
+impl ModelCuts {
+    fn read(
+        thresholds: &BTreeMap<String, f64>,
+        language_thresholds: &BTreeMap<String, BTreeMap<String, f64>>,
+        form: ModelForm,
+        what: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            thresholds: L1Thresholds::from_model(thresholds, form, what)?,
+            language_thresholds: language_thresholds
+                .iter()
+                .map(|(language, cuts)| {
+                    L1Thresholds::from_model(cuts, form, what).map(|cuts| (language.clone(), cuts))
+                })
+                .collect::<Result<_, _>>()?,
+        })
+    }
 }
 
 /// What a packed module ([`FastTextModel::module_from_packed`]) belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModuleOf {
     /// The name of the model whose features the module reads.
     pub base: String,
     /// The text kind the module is for.
     pub text_kind: TextKind,
+    /// Its named sets of cuts, by name.
+    pub cut_sets: Vec<(String, ModelCuts)>,
 }
 
 /// A loaded fastText-type model with the output layer folded into one value
@@ -207,14 +250,18 @@ impl FastTextModel {
         let header: PackedHeader = serde_json::from_slice(header)
             .map_err(|error| format!("invalid packed {label} fastText model header: {error}"))?;
         let module = match (header.kind.as_str(), header.base, header.text_kind) {
-            (PACKED_KIND, None, None) if header.format_version == 1 => None,
+            (PACKED_KIND, None, None)
+                if header.format_version == 1 && header.cut_sets.is_empty() =>
+            {
+                None
+            }
             (MODULE_KIND, Some(base), Some(text_kind)) if header.format_version == 1 => {
-                Some(ModuleOf { base, text_kind })
+                Some((base, text_kind))
             }
             _ => {
                 return Err(format!(
                     "unsupported {label} fastText model kind {} format_version {} \
-                     (a module needs base and text_kind, a model neither)",
+                     (a module needs base and text_kind, a model none of them nor cut_sets)",
                     header.kind, header.format_version
                 ))
             }
@@ -242,16 +289,28 @@ impl FastTextModel {
             ));
         }
         let what = format!("{label} fastText model");
-        let language_thresholds = header
-            .language_thresholds
-            .iter()
-            .map(|(language, cuts)| {
-                L1Thresholds::from_model(cuts, form, &what).map(|cuts| (language.clone(), cuts))
+        let own = ModelCuts::read(&header.thresholds, &header.language_thresholds, form, &what)?;
+        let module = module
+            .map(|(base, text_kind)| {
+                let cut_sets = header
+                    .cut_sets
+                    .iter()
+                    .map(|(name, cuts)| {
+                        let what = format!("{what} cut set {name}");
+                        ModelCuts::read(&cuts.thresholds, &cuts.language_thresholds, form, &what)
+                            .map(|cuts| (name.clone(), cuts))
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok::<_, String>(ModuleOf {
+                    base,
+                    text_kind,
+                    cut_sets,
+                })
             })
-            .collect::<Result<_, _>>()?;
+            .transpose()?;
         let model = Self {
-            thresholds: L1Thresholds::from_model(&header.thresholds, form, &what)?,
-            language_thresholds,
+            thresholds: own.thresholds,
+            language_thresholds: own.language_thresholds,
             name: header.name,
             char_ngrams: (header.char_ngram_range[0], header.char_ngram_range[1]),
             values,
@@ -926,6 +985,7 @@ mod tests {
             ModuleOf {
                 base: "toy".into(),
                 text_kind: TextKind::Terminal,
+                cut_sets: Vec::new(),
             }
         );
         assert_eq!((module.name(), module.buckets()), ("toy-terminal", 2));
@@ -946,6 +1006,27 @@ mod tests {
         assert!(FastTextModel::from_packed(&plain, FORM).is_ok());
         assert!(FastTextModel::module_from_packed(&plain, FORM)
             .is_err_and(|error| error.contains("is a model")));
+        // A module's named cut sets, each module-wide and per language.
+        let with_sets = serde_json::json!({"base": "toy", "text_kind": "terminal", "cut_sets": {
+            "wolf": {"thresholds": {"ask": -2.0, "block": 3.0},
+                     "language_thresholds": {"en": {"ask": -4.0, "block": 5.0}}},
+        }});
+        let bytes = pack(&packed_header(MODULE_KIND, with_sets), &[3.0, -1.0]);
+        let (_, read) = FastTextModel::module_from_packed(&bytes, FORM).unwrap();
+        let at = |detect_threshold, clear| L1Thresholds {
+            detect_threshold,
+            clear_threshold: Some(clear),
+        };
+        assert_eq!(
+            read.cut_sets,
+            vec![(
+                "wolf".to_string(),
+                ModelCuts {
+                    thresholds: at(3.0, -2.0),
+                    language_thresholds: vec![("en".to_string(), at(5.0, -4.0))],
+                }
+            )]
+        );
     }
 
     #[test]
@@ -986,6 +1067,23 @@ mod tests {
         assert!(refused(
             packed_header(MODULE_KIND, of.clone()),
             &[f64::INFINITY, 0.0]
+        ));
+        // Cut sets on a model, and a cut set without its cuts.
+        let cut_sets = |of: serde_json::Value| {
+            let mut extra = of.as_object().unwrap().clone();
+            extra.insert(
+                "cut_sets".into(),
+                serde_json::json!({"wolf": {"thresholds": {"ask": -1.0}}}),
+            );
+            serde_json::Value::Object(extra)
+        };
+        assert!(refused(
+            packed_header(PACKED_KIND, cut_sets(serde_json::json!({}))),
+            &[0.0, 0.0]
+        ));
+        assert!(refused(
+            packed_header(MODULE_KIND, cut_sets(of.clone())),
+            &[0.0, 0.0]
         ));
         // A header longer than the bytes, and no magic.
         let mut short = pack(&packed_header(MODULE_KIND, of), &[0.0, 0.0]);

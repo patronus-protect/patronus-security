@@ -437,6 +437,7 @@ impl L1Module {
         name: &str,
         file: &L1ModuleFile,
         base: &CategoryModel,
+        at: L1Cuts,
     ) -> Result<Self, String> {
         let what = format!("{} L1 module {name}", category.as_str());
         if name.trim().is_empty() {
@@ -455,14 +456,24 @@ impl L1Module {
                 file.sha256
             ));
         }
-        Self::read(name, &bytes, base).map_err(|error| format!("{what}: {error}"))
+        Self::read(name, &bytes, base, at).map_err(|error| format!("{what}: {error}"))
     }
 
     /// Module `name` of `base` from its packed `bytes`
-    /// ([`CategoryModel::read_module`]), at the module's own cuts.
-    fn read(name: &str, bytes: &[u8], base: &CategoryModel) -> Result<Self, String> {
-        let (model, text_kind) = base.read_module(bytes)?;
-        let cuts = (model.thresholds(), model.language_thresholds().to_vec());
+    /// ([`CategoryModel::read_module`]), at its cut set named like the
+    /// model's cuts `at` (`wolf`, `wolf_hard`, `fast`), else at its own cuts.
+    fn read(name: &str, bytes: &[u8], base: &CategoryModel, at: L1Cuts) -> Result<Self, String> {
+        let (model, of) = base.read_module(bytes)?;
+        let mut cuts = (model.thresholds(), model.language_thresholds().to_vec());
+        for (set, set_cuts) in of.cut_sets {
+            let named = serde_json::from_value::<L1Cuts>(serde_json::Value::String(set.clone()))
+                .ok()
+                .filter(|named| named.in_front_of_wolf())
+                .ok_or_else(|| format!("unknown cut set {set}: wolf, wolf_hard or fast"))?;
+            if named == at {
+                cuts = (set_cuts.thresholds, set_cuts.language_thresholds);
+            }
+        }
         let ordered = |cuts: &L1Thresholds| {
             cuts.clear_threshold
                 .is_none_or(|clear| clear <= cuts.detect_threshold)
@@ -472,7 +483,7 @@ impl L1Module {
         }
         Ok(Self {
             name: name.to_string(),
-            text_kind,
+            text_kind: of.text_kind,
             model,
             cuts,
         })
@@ -559,20 +570,21 @@ impl L1TextModel {
         builtin: &[BuiltinModule],
     ) -> Result<Self, String> {
         let model = config.model(category)?;
+        let at = config.cuts.unwrap_or_default();
         let mut modules = config
             .modules
             .iter()
-            .map(|(name, file)| L1Module::load(category, name, file, &model))
+            .map(|(name, file)| L1Module::load(category, name, file, &model, at))
             .collect::<Result<Vec<_>, _>>()?;
         let mut defaults = Vec::new();
-        let in_front_of_wolf = config.cuts.is_some_and(L1Cuts::in_front_of_wolf);
+        let in_front_of_wolf = at.in_front_of_wolf();
         for module in builtin
             .iter()
             .filter(|module| in_front_of_wolf && config.builtin.as_deref() == Some(module.model))
         {
             if !modules.iter().any(|loaded| loaded.name == module.name) {
                 let loaded =
-                    L1Module::read(module.name, module.bytes, &model).map_err(|error| {
+                    L1Module::read(module.name, module.bytes, &model, at).map_err(|error| {
                         format!("{} L1 module {}: {error}", category.as_str(), module.name)
                     })?;
                 modules.push(loaded);
@@ -1382,14 +1394,15 @@ pub(crate) mod tests {
         let base =
             CategoryModel::from_packed(builtin_bytes("instruction_injection").unwrap()).unwrap();
         let module_bytes = std::fs::read(&file.path).unwrap();
-        assert!(L1Module::read("terminal", &module_bytes, &base).is_ok());
+        assert!(L1Module::read("terminal", &module_bytes, &base, L1Cuts::Wolf).is_ok());
         assert!(L1Module::read(
             "terminal",
             builtin_bytes("instruction_injection").unwrap(),
-            &base
+            &base,
+            L1Cuts::Wolf
         )
         .is_err());
-        assert!(L1Module::read("terminal", b"ARKFT1\0\0garbage", &base).is_err());
+        assert!(L1Module::read("terminal", b"ARKFT1\0\0garbage", &base, L1Cuts::Wolf).is_err());
         let header = |buckets: usize, cuts: serde_json::Value| {
             serde_json::json!({
                 "kind": "fasttext_module", "format_version": 1, "name": "m",
@@ -1401,25 +1414,34 @@ pub(crate) mod tests {
         };
         let cuts = serde_json::json!({"0_1pct_fpr": 1.0, "1pct_fpr": 0.0});
         let pack = crate::detectors::facts_common::fasttext::pack;
-        assert!(
-            L1Module::read("m", &pack(&header(64, cuts.clone()), &[0.0; 64]), &base)
-                .is_err_and(|error| error.contains("does not read the features"))
-        );
+        assert!(L1Module::read(
+            "m",
+            &pack(&header(64, cuts.clone()), &[0.0; 64]),
+            &base,
+            L1Cuts::Wolf
+        )
+        .is_err_and(|error| error.contains("does not read the features")));
         let inverted = serde_json::json!({"0_1pct_fpr": 0.0, "1pct_fpr": 1.0});
         assert!(L1Module::read(
             "m",
             &pack(&header(32768, inverted), &vec![0.0; 32768]),
-            &base
+            &base,
+            L1Cuts::Wolf
         )
         .is_err_and(|error| error.contains("must not exceed")));
-        assert!(
-            L1Module::read("m", &pack(&header(32768, cuts), &vec![0.0; 32768]), &base)
-                .is_ok_and(|module| module.text_kind == TextKind::Code)
-        );
+        assert!(L1Module::read(
+            "m",
+            &pack(&header(32768, cuts), &vec![0.0; 32768]),
+            &base,
+            L1Cuts::Wolf
+        )
+        .is_ok_and(|module| module.text_kind == TextKind::Code));
         // A model of the K26 form takes no module.
         let k26 = CategoryModel::from_json_slice(SYNTHETIC).unwrap();
-        assert!(L1Module::read("terminal", &module_bytes, &k26)
-            .is_err_and(|error| error.contains("takes no module")));
+        assert!(
+            L1Module::read("terminal", &module_bytes, &k26, L1Cuts::Wolf)
+                .is_err_and(|error| error.contains("takes no module"))
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1613,6 +1635,51 @@ pub(crate) mod tests {
             error.starts_with("injection L1 module terminal:"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_module_runs_at_its_cut_set_named_like_the_model_cuts() {
+        let base =
+            CategoryModel::from_packed(builtin_bytes("instruction_injection").unwrap()).unwrap();
+        let pack = crate::detectors::facts_common::fasttext::pack;
+        let module = |cut_sets: serde_json::Value| {
+            let header = serde_json::json!({
+                "kind": "fasttext_module", "format_version": 1, "name": "m",
+                "base": "ark-l1-instruction_injection-fasttext", "text_kind": "code",
+                "analyzer_func": "tf1", "hash": "fnv1a_32", "buckets": 32768,
+                "char_ngram_range": [3, 5], "bias": 0.0,
+                "thresholds": {"0_1pct_fpr": 5.0, "1pct_fpr": 0.0},
+                "decision_rule": "score > threshold", "cut_sets": cut_sets,
+            });
+            pack(&header, &vec![0.0; 32768])
+        };
+        let bytes = module(serde_json::json!({
+            "wolf": {"thresholds": {"0_1pct_fpr": 4.0, "1pct_fpr": -1.0},
+                     "language_thresholds": {"en": {"0_1pct_fpr": 3.0, "1pct_fpr": -2.0}}},
+            "wolf_hard": {"thresholds": {"0_1pct_fpr": 2.0, "1pct_fpr": -3.0}},
+        }));
+        let at = |cuts| L1Module::read("m", &bytes, &base, cuts).unwrap().cuts;
+        let cut = |detect_threshold, clear| L1Thresholds {
+            detect_threshold,
+            clear_threshold: Some(clear),
+        };
+        assert_eq!(
+            at(L1Cuts::Wolf),
+            (cut(4.0, -1.0), vec![("en".to_string(), cut(3.0, -2.0))])
+        );
+        assert_eq!(at(L1Cuts::WolfHard), (cut(2.0, -3.0), vec![]));
+        // Without a set of that name: the module's own cuts.
+        assert_eq!(at(L1Cuts::Fast), (cut(5.0, 0.0), vec![]));
+        // A set of no cuts in front of Wolf is refused.
+        for name in ["calibrated", "medium"] {
+            let set =
+                serde_json::json!({ name: {"thresholds": {"0_1pct_fpr": 1.0, "1pct_fpr": 0.0}} });
+            assert!(
+                L1Module::read("m", &module(set), &base, L1Cuts::Wolf)
+                    .is_err_and(|error| error.contains("unknown cut set")),
+                "{name}"
+            );
+        }
     }
 
     #[test]

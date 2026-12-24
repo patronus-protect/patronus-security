@@ -160,6 +160,10 @@ header, then one little-endian `f64` per bucket) whose header has `"kind": "fast
 `"format_version": 1`, the model's `name` in `base` and the module's `text_kind`, next to the
 model's own fields (`analyzer_func`, `hash`, `buckets`, `char_ngram_range`, `decision_rule`) and the
 module's `bias`, `thresholds` (`0_1pct_fpr`, `1pct_fpr`) and optional `language_thresholds`.
+A module may also carry `cut_sets`: cuts for the three ways the model runs in front of Wolf, by
+name (`wolf`, `wolf_hard`, `fast`), each with its own `thresholds` and optional
+`language_thresholds`. The module runs at the set named like the model's `cuts`, and at its own
+`thresholds` where it has no such set. Any other name is refused at load.
 
 **In front of Wolf, a module reads the chunk line by line.** When the model reads Wolf's 512-token
 chunks (`cuts` `wolf`, `wolf_hard` or `fast`), a module decides each chunk in two parts:
