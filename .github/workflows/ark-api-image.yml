@@ -91,7 +91,7 @@ jobs:
         run: |
           docker compose -f ark-api/deploy/compose.yaml config --quiet
           docker compose -f ark-api/deploy/compose.yaml --profile local-redis config --quiet
-          E2E_DIR=/tmp docker compose -f ark-api/deploy/compose.yaml -f ark-api/deploy/e2e/compose.yaml --profile local-redis config --quiet
+          E2E_DIR=/tmp ORCA_BLOCK=ark-core/tests/fixtures/orca_synthetic.safetensors docker compose -f ark-api/deploy/compose.yaml -f ark-api/deploy/e2e/compose.yaml --profile local-redis config --quiet
   build:
     # Pull requests build the image without pushing it, so a Dockerfile, build config or warmup break
     # shows up before main. The publish job below builds and pushes it after the merge.
