@@ -126,6 +126,36 @@ pub struct Routing {
     pub profiles: BTreeMap<String, crate::cascade::L1Route>,
 }
 
+impl Routing {
+    /// Set [`Self::profiles`]: the L1 route of each of `modules` that the
+    /// L1 gates of `execution` change for `metadata`, the L1 results
+    /// `native` and this text kind ([`crate::cascade::l1_routes`]); none
+    /// when no gate routes L1. Core's scanner and Ark's gateway report it.
+    pub fn route(
+        &mut self,
+        execution: &crate::cascade::LayerExecution,
+        metadata: &serde_json::Value,
+        modules: &[crate::SecurityCategory],
+        native: &[crate::NativeResult],
+    ) {
+        if !execution.gates().routes_l1() {
+            return;
+        }
+        let results =
+            crate::cascade::l1_route_results(native, Some((self.text_kind, self.p.text_kind)));
+        self.profiles = modules
+            .iter()
+            .zip(
+                crate::cascade::l1_routes(execution, metadata, modules, &results)
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter(|(_, route)| !route.is_default())
+            .map(|(module, route)| (module.as_str().to_string(), route))
+            .collect();
+    }
+}
+
 /// The kind of a text, from Orca's labels: what L1 gates pick a profile by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

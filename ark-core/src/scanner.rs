@@ -1,7 +1,7 @@
 use crate::{
     cascade::{
-        l1_route_results, l1_routes, run_cascade, CascadeHost, L1Host, LayerExecution,
-        ModuleDecision, ScanGateMatrix, SecurityLevel,
+        run_cascade, CascadeHost, L1Host, LayerExecution, ModuleDecision, ScanGateMatrix,
+        SecurityLevel,
     },
     detectors::orca::{OrcaBlock, Routing, RoutingConfig},
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
@@ -795,15 +795,8 @@ impl Scanner {
             native,
             control,
         )?;
-        if let Some(routing) = routing.filter(|_| self.execution.gates().routes_l1()) {
-            let results = l1_route_results(native, text_kind);
-            let routes = l1_routes(&self.execution, metadata, &modules, &results);
-            routing.profiles = modules
-                .iter()
-                .zip(routes.into_iter().flatten())
-                .filter(|(_, route)| !route.is_default())
-                .map(|(module, route)| (module.as_str().to_string(), route))
-                .collect();
+        if let Some(routing) = routing {
+            routing.route(&self.execution, metadata, &modules, native);
         }
         // Wolf is the first model when it runs; its result goes to the report.
         #[cfg(feature = "wolf")]
