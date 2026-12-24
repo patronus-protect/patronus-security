@@ -175,13 +175,25 @@ So one injected line in long benign output is not cleared, however much benign t
 it. The layer of the L1 model shows the line bag in `details.line_bag`. The model's own table
 (no module, routing off) reads whole chunks as before.
 
-**Built-in modules.** The built-in `instruction_injection` model also loads the modules that ship
-with Core, one per text kind. With `routing.enabled`, each scores the texts of its kind at its
-own cuts, without a gate: this is the start profile of that kind, and the profile gates you
-configure apply over it (a gate's cuts over the module's; a gate's `"module"` replaces it). A
-module you configure under the same name replaces the shipped file. The `models` gate
-`l1_module:injection` off keeps the model on its own table. With routing off nothing changes. No
-module ships yet.
+**Built-in modules.** In front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), the built-in
+`instruction_injection` model also loads the modules that ship with Core. With `routing.enabled`,
+each scores the texts of its kinds at its own cuts, without a gate: this is the start profile of
+that kind, and the profile gates you configure apply over it (a gate's cuts over the module's; a
+gate's `"module"` replaces it). A module you configure under the same name replaces the shipped
+file. The `models` gate `l1_module:injection` off keeps the model on its own table. With routing
+off, or without Wolf behind the model, nothing changes.
+
+| Text kind | Module | Clear cut |
+|---|---|---|
+| `terminal` | `terminal` | the module's own |
+| `documents` | `documents` | the module's own |
+| `general` | `documents` | `-12.495` |
+| `code`, `web` | none: the model's own table | the model's own |
+
+Each module is the model trained again with benign text of its kind added. Its cuts are set so
+that it clears about as few attacks as the model does, while it sends less benign agent output
+(shell output, documents, chat) to Wolf. For code and web text no module did better than the model,
+so none ships.
 
 ### Sensitive documents from Orca's topics
 

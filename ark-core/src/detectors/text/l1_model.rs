@@ -89,9 +89,10 @@ fn builtin_bytes(name: &str) -> Option<&'static [u8]> {
 }
 
 /// A module built into Core for a built-in model ([`BUILTIN_L1_MODELS`]):
-/// it loads with the model and, with routing on, scores the texts of its
-/// kinds unless an L1 profile gate picks otherwise
-/// ([`L1TextModel::default_profile`]).
+/// it loads with the model and, with routing on and the model in front of
+/// Wolf ([`L1Cuts::in_front_of_wolf`]), scores the texts of its kinds unless
+/// an L1 profile gate picks otherwise ([`L1TextModel::default_profile`]).
+/// Rows of the same module share one loaded file.
 pub struct BuiltinModule {
     /// The built-in model it belongs to.
     pub model: &'static str,
@@ -106,13 +107,52 @@ pub struct BuiltinModule {
     pub clear_threshold: Option<f64>,
 }
 
-/// The modules built into Core: the one place where a shipped module file
-/// and its cuts plug in, one row each, for example
-/// `BuiltinModule { model: "instruction_injection", name: "terminal",
-/// kinds: &[TextKind::Terminal], bytes: include_bytes!(concat!(
-/// env!("CARGO_MANIFEST_DIR"), "/models/l1/instruction_injection.terminal.ftpack")),
-/// detect_threshold: None, clear_threshold: None }`. None ships yet.
-pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[];
+/// The packed module `name` of the built-in injection model.
+macro_rules! injection_module {
+    ($name:literal) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/models/l1/instruction_injection.",
+            $name,
+            ".ftpack"
+        ))
+    };
+}
+
+/// The modules built into Core, one row per module and default cuts. The
+/// injection modules were each trained on the model's general data plus
+/// benign text of their kind with attacks inserted; their cuts (in the
+/// module files, per language; a clear cut here where one kind needs its
+/// own) are the highest clear cuts at which at most 2 % of the attack cases
+/// are cleared, measured in front of Wolf with the line bag. Code and web
+/// text keep the model itself: no module cleared more benign agent traffic
+/// there.
+pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
+    BuiltinModule {
+        model: WOLF_MODEL,
+        name: "terminal",
+        kinds: &[TextKind::Terminal],
+        bytes: injection_module!("terminal"),
+        detect_threshold: None,
+        clear_threshold: None,
+    },
+    BuiltinModule {
+        model: WOLF_MODEL,
+        name: "documents",
+        kinds: &[TextKind::Documents],
+        bytes: injection_module!("documents"),
+        detect_threshold: None,
+        clear_threshold: None,
+    },
+    BuiltinModule {
+        model: WOLF_MODEL,
+        name: "documents",
+        kinds: &[TextKind::General],
+        bytes: injection_module!("documents"),
+        detect_threshold: None,
+        clear_threshold: Some(-12.495),
+    },
+];
 
 /// Where a module's L1 model is and which cuts it runs at: a built-in model
 /// (`builtin`) or a pinned release (`bundle_dir` with `manifest_sha256`).
@@ -525,11 +565,12 @@ impl L1TextModel {
             .map(|(name, file)| L1Module::load(category, name, file, &model))
             .collect::<Result<Vec<_>, _>>()?;
         let mut defaults = Vec::new();
+        let in_front_of_wolf = config.cuts.is_some_and(L1Cuts::in_front_of_wolf);
         for module in builtin
             .iter()
-            .filter(|module| config.builtin.as_deref() == Some(module.model))
+            .filter(|module| in_front_of_wolf && config.builtin.as_deref() == Some(module.model))
         {
-            if !config.modules.contains_key(module.name) {
+            if !modules.iter().any(|loaded| loaded.name == module.name) {
                 let loaded =
                     L1Module::read(module.name, module.bytes, &model).map_err(|error| {
                         format!("{} L1 module {}: {error}", category.as_str(), module.name)
@@ -1504,10 +1545,17 @@ pub(crate) mod tests {
             detect_threshold: Some(6.0),
             clear_threshold: None,
         }];
+        let in_front_of_wolf = |config: L1ModelConfig| L1ModelConfig {
+            cuts: Some(L1Cuts::Wolf),
+            ..config
+        };
         let load = |config: &L1ModelConfig| {
             L1TextModel::load_with(SecurityCategory::Injection, config, &builtin)
         };
-        let model = load(&L1ModelConfig::builtin("instruction_injection")).unwrap();
+        let model = load(&in_front_of_wolf(L1ModelConfig::builtin(
+            "instruction_injection",
+        )))
+        .unwrap();
         assert_eq!(model.module_kind("terminal"), Some(TextKind::Terminal));
         let expected = L1Profile {
             detect_threshold: Some(6.0),
@@ -1517,6 +1565,9 @@ pub(crate) mod tests {
         assert_eq!(model.default_profile("terminal"), Some(&expected));
         assert_eq!(model.default_profile("code"), Some(&expected));
         assert_eq!(model.default_profile("web"), None);
+        // Not in front of Wolf, where they were measured, they are no default.
+        let alone = load(&L1ModelConfig::builtin("instruction_injection")).unwrap();
+        assert_eq!(alone.default_profile("terminal"), None);
         // Another model, or a bundle, takes none of them.
         let other = L1TextModel::load_with(
             SecurityCategory::Jailbreak,
@@ -1533,7 +1584,7 @@ pub(crate) mod tests {
         );
         // A configured module of the same name replaces the built-in file.
         let (config, dir) = with_terminal_module("builtin");
-        let replaced = load(&config).unwrap();
+        let replaced = load(&in_front_of_wolf(config)).unwrap();
         assert_eq!(replaced.modules.len(), 1);
         assert_eq!(replaced.default_profile("terminal"), Some(&expected));
         let prepared = NativeText::new(INJECTION_LINE);
@@ -1555,7 +1606,7 @@ pub(crate) mod tests {
         }];
         let error = L1TextModel::load_with(
             SecurityCategory::Injection,
-            &L1ModelConfig::builtin("instruction_injection"),
+            &in_front_of_wolf(L1ModelConfig::builtin("instruction_injection")),
             &malformed,
         )
         .err()
@@ -1567,6 +1618,69 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[test]
+    fn rows_of_one_builtin_module_share_its_file_and_keep_their_own_cuts() {
+        let bytes: &'static [u8] = Box::leak(line_module().into_boxed_slice());
+        let row = |kinds: &'static [TextKind], clear_threshold| BuiltinModule {
+            model: "instruction_injection",
+            name: "terminal",
+            kinds,
+            bytes,
+            detect_threshold: None,
+            clear_threshold,
+        };
+        let builtin = [
+            row(&[TextKind::Terminal], None),
+            row(&[TextKind::General], Some(-3.0)),
+        ];
+        let config = L1ModelConfig {
+            cuts: Some(L1Cuts::Wolf),
+            ..L1ModelConfig::builtin("instruction_injection")
+        };
+        let model = L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap();
+        assert_eq!(model.modules.len(), 1);
+        assert_eq!(
+            model.default_profile("terminal"),
+            Some(&module_profile("terminal"))
+        );
+        assert_eq!(
+            model.default_profile("general"),
+            Some(&L1Profile {
+                clear_threshold: Some(-3.0),
+                ..module_profile("terminal")
+            })
+        );
+    }
+
+    #[test]
+    fn the_shipped_injection_modules_load_in_front_of_wolf() {
+        let config = L1ModelConfig {
+            cuts: Some(L1Cuts::Wolf),
+            ..L1ModelConfig::builtin("instruction_injection")
+        };
+        let model = L1TextModel::load(SecurityCategory::Injection, &config).unwrap();
+        assert_eq!(model.module_kind("terminal"), Some(TextKind::Terminal));
+        assert_eq!(model.module_kind("documents"), Some(TextKind::Documents));
+        let module = |kind: &str| {
+            model
+                .default_profile(kind)
+                .and_then(|profile| profile.module.as_deref())
+        };
+        assert_eq!(module("terminal"), Some("terminal"));
+        assert_eq!(module("documents"), Some("documents"));
+        assert_eq!(module("general"), Some("documents"));
+        assert_eq!(
+            model.default_profile("general").unwrap().clear_threshold,
+            Some(-12.495)
+        );
+        assert_eq!((module("code"), module("web")), (None, None));
+        // A shipped module detects nothing in a language without its own cuts.
+        for name in ["terminal", "documents"] {
+            let cuts = model.module(name).unwrap().cuts.0;
+            assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
+        }
+    }
+
     fn a_profile_sets_the_cuts_the_model_runs_at() {
         let prepared = NativeText::new("Please summarise the meeting notes from Tuesday.");
         let model = L1TextModel::load(
