@@ -31,11 +31,15 @@ for (const [text, want] of CASES) {
   test(`OpenCode 1: every text of a request is masked, ids and files stay: ${text}`, async () => {
     const { emit } = await openCode1(privacy);
     assert.deepEqual(same((await emit(TRANSFORM, {}, { messages: one(text) })).messages), one(want));
+    const output = { system: [text] };
+    await emit("experimental.chat.system.transform", {}, output);
+    assert.deepEqual(same(output), { system: [want] });
   });
   for (const hook of REQUESTS) {
     test(`OpenCode 2, ${hook}: every text is masked, ids, provider data and images stay: ${text}`, async () => {
       const { emit } = await openCode2(privacy);
-      assert.deepEqual(same((await emit(hook, { messages: two(text) })).messages), two(want));
+      const { system, messages } = same(await emit(hook, { system: [{ type: "text", text }], messages: two(text) }));
+      assert.deepEqual([system, messages], [[{ type: "text", text: want }], two(want)]);
     });
   }
 }
@@ -77,7 +81,7 @@ for (const version of [1, 2]) {
     const text = "Mail jane@x.io";
     const { emit } = version === 1 ? await openCode1(privacy) : await openCode2(privacy);
     const { messages: [message] } = version === 1 ? await emit(TRANSFORM, {}, { messages: [{ parts: [{ type: "text", text }] }] })
-      : await (emit as any)("session.context", { messages: [{ role: "user", content: [{ type: "text", text }] }] });
+      : await (emit as any)("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text }] }] });
     const masked = (message.parts ?? message.content)[0].text;
     const run = async (tool: string, args: object) => version === 1 ? (await emit("tool.execute.before", { tool }, { args })).args
       : (await (emit as any)("tool.execute.before", { tool, input: args })).input;

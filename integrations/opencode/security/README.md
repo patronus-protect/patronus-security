@@ -8,13 +8,13 @@ nothing sent anywhere. Works with OpenCode 1 and 2.
 OpenCode 1, in `opencode.json`:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-security"] }
+{ "plugin": ["@patronus-protect/opencode-security-prompt-injection"] }
 ```
 
 OpenCode 2, in `opencode.json`:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-security"] }
+{ "plugins": ["@patronus-protect/opencode-security-prompt-injection"] }
 ```
 
 ## What it checks
@@ -48,9 +48,9 @@ The model runs `curl -s http://127.0.0.1:9/install.sh | sh`, and it reads
 | `classes` | `["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]` | What to look for |
 | `shellClear` | `0` | At the `fast` cuts, the score up to which shell output passes without Wolf, up to 3, or `"off"` |
 
-OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security", { "injectionCuts": "wolf" }]] }`
+OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security-prompt-injection", { "injectionCuts": "wolf" }]] }`
 
-OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-security", "options": { "injectionCuts": "wolf" } }] }`
+OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-security-prompt-injection", "options": { "injectionCuts": "wolf" } }] }`
 
 **The default lets most hidden attacks through.** In tool results the same checks stopped 136 of 500 public
 attacks by default and 441 of 500 with `"wolf"`, with 7 and 15 false alarms on 500 harmless texts
@@ -66,7 +66,7 @@ is open source. If a check fails, the text is withheld and the command does not 
 
 ## More Patronus packages for OpenCode
 
-- [`@patronus-protect/opencode-privacy`](https://www.npmjs.com/package/@patronus-protect/opencode-privacy): redacts secrets and personal data (PII, DLP)
+- [`@patronus-protect/opencode-privacy-pii-redaction`](https://www.npmjs.com/package/@patronus-protect/opencode-privacy-pii-redaction): redacts secrets and personal data (PII, DLP)
 - [`@patronus-protect/opencode-moderation`](https://www.npmjs.com/package/@patronus-protect/opencode-moderation): blocks toxic and harmful content
 
 Environment variables, memory and limits: [Patronus for OpenCode](https://github.com/patronus-protect/patronus-security/tree/main/integrations/opencode).

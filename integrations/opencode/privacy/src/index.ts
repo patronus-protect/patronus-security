@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Patronus Privacy for OpenCode: masks personal data and secrets in every message before the model reads it.
+// Patronus Privacy for OpenCode: masks personal data and secrets in every request before the model reads it.
 import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
 import { plugin, REQUESTS2, type Patronus } from "./shared/opencode.ts";
 
@@ -61,6 +61,11 @@ export default plugin("privacy", (patronus, { client }) => {
     "experimental.chat.messages.transform": async (_input, { messages }) => {
       (await mask(messages.map((m) => m.parts))).forEach((parts, i) => (messages[i].parts = parts as typeof messages[number]["parts"]));
     },
+    // OpenCode's own instructions with the user's AGENTS.md.
+    "experimental.chat.system.transform": async (_input, { system }) => {
+      const [parts] = await mask([system.map((text) => ({ type: "text", text }))]);
+      system.splice(0, system.length, ...parts.map((p) => String(p.text)));
+    },
     "tool.execute.before": async ({ tool }, output) => {
       Object.assign(output.args, restore(tool, output.args));
     },
@@ -69,7 +74,8 @@ export default plugin("privacy", (patronus, { client }) => {
   const { mask, restore } = masker(patronus);
   for (const kind of REQUESTS2) {
     await session.hook(kind, async (event) => {
-      const masked = await mask(event.messages.map((m) => m.content));
+      const [system, ...masked] = await mask([event.system, ...event.messages.map((m) => m.content)]);
+      event.system = system as typeof event.system;
       event.messages = event.messages.map((m, i) => ({ ...m, content: masked[i] }) as unknown as typeof m);
     });
   }

@@ -1,9 +1,9 @@
 {
   "name": "@patronus-protect/opencode-moderation",
   "version": "0.1.0",
-  "description": "Content moderation for OpenCode: withholds toxic and harmful messages and answers. Local and offline, no API key.",
+  "description": "Content moderation with local models: withholds toxic and harmful messages, and keeps toxic answers from the model. Runs on your CPU, no API key. For OpenCode 1 and 2.",
   "license": "MIT",
-  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "coding-agent", "moderation", "content-moderation", "toxicity", "toxic", "harmful-content", "content-safety", "safety", "ai-safety", "guardrails", "offline", "patronus"],
+  "keywords": ["opencode", "opencode-plugin", "opencode-ai", "opencode-v1", "opencode-v2", "coding-agent", "moderation", "content-moderation", "toxicity", "toxic", "harmful-content", "content-safety", "safety", "ai-safety", "guardrails", "offline", "patronus"],
   "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/moderation" },
   "type": "module",
   "exports": { ".": "./src/index.ts", "./server": "./src/index.ts" },
