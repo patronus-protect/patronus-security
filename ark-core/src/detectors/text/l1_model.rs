@@ -92,7 +92,6 @@ fn builtin_bytes(name: &str) -> Option<&'static [u8]> {
 /// it loads with the model and, with routing on and the model in front of
 /// Wolf ([`L1Cuts::in_front_of_wolf`]), scores the texts of its kinds unless
 /// an L1 profile gate picks otherwise ([`L1TextModel::default_profile`]).
-/// Rows of the same module share one loaded file.
 pub struct BuiltinModule {
     /// The built-in model it belongs to.
     pub model: &'static str,
@@ -102,9 +101,9 @@ pub struct BuiltinModule {
     pub kinds: &'static [TextKind],
     /// The packed module (`kind: fasttext_module`) from `models/l1/modules/`.
     pub bytes: &'static [u8],
-    /// The cuts of its default profile; unset: the module file's own.
-    pub detect_threshold: Option<f64>,
-    pub clear_threshold: Option<f64>,
+    /// The model's cuts at which its kinds keep the model's own table (the
+    /// module did no better there); it does not load at them.
+    pub base_at: &'static [L1Cuts],
 }
 
 /// The packed module `name` of the built-in injection model.
@@ -119,38 +118,48 @@ macro_rules! injection_module {
     };
 }
 
-/// The modules built into Core, one row per module and default cuts. The
-/// injection modules were each trained on the model's general data plus
-/// benign text of their kind with attacks inserted; their cuts (in the
-/// module files, per language; a clear cut here where one kind needs its
-/// own) are the highest clear cuts at which at most 2 % of the attack cases
-/// are cleared, measured in front of Wolf with the line bag. Code and web
-/// text keep the model itself: no module cleared more benign agent traffic
-/// there.
+/// The modules built into Core, one per text kind. Each is the model trained
+/// again with benign text of its kind added, with a cut set for each way the
+/// model runs in front of Wolf (`fast`, `wolf`, `wolf_hard`). At each set,
+/// measured in front of Wolf with the line bag, the module clears no more
+/// attacks and detects no more benign text than the model at the same set,
+/// and sends less benign agent traffic to Wolf; where no module did, the
+/// kind keeps the model ([`BuiltinModule::base_at`]).
 pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
     BuiltinModule {
         model: WOLF_MODEL,
         name: "terminal",
         kinds: &[TextKind::Terminal],
         bytes: injection_module!("terminal"),
-        detect_threshold: None,
-        clear_threshold: None,
+        base_at: &[],
+    },
+    BuiltinModule {
+        model: WOLF_MODEL,
+        name: "code",
+        kinds: &[TextKind::Code],
+        bytes: injection_module!("code"),
+        base_at: &[],
+    },
+    BuiltinModule {
+        model: WOLF_MODEL,
+        name: "web",
+        kinds: &[TextKind::Web],
+        bytes: injection_module!("web"),
+        base_at: &[],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "documents",
         kinds: &[TextKind::Documents],
         bytes: injection_module!("documents"),
-        detect_threshold: None,
-        clear_threshold: None,
+        base_at: &[L1Cuts::Fast],
     },
     BuiltinModule {
         model: WOLF_MODEL,
-        name: "documents",
+        name: "general",
         kinds: &[TextKind::General],
-        bytes: injection_module!("documents"),
-        detect_threshold: None,
-        clear_threshold: Some(-12.495),
+        bytes: injection_module!("general"),
+        base_at: &[L1Cuts::WolfHard],
     },
 ];
 
@@ -578,10 +587,11 @@ impl L1TextModel {
             .collect::<Result<Vec<_>, _>>()?;
         let mut defaults = Vec::new();
         let in_front_of_wolf = at.in_front_of_wolf();
-        for module in builtin
-            .iter()
-            .filter(|module| in_front_of_wolf && config.builtin.as_deref() == Some(module.model))
-        {
+        for module in builtin.iter().filter(|module| {
+            in_front_of_wolf
+                && config.builtin.as_deref() == Some(module.model)
+                && !module.base_at.contains(&at)
+        }) {
             if !modules.iter().any(|loaded| loaded.name == module.name) {
                 let loaded =
                     L1Module::read(module.name, module.bytes, &model, at).map_err(|error| {
@@ -590,9 +600,8 @@ impl L1TextModel {
                 modules.push(loaded);
             }
             let profile = L1Profile {
-                detect_threshold: module.detect_threshold,
-                clear_threshold: module.clear_threshold,
                 module: Some(module.name.into()),
+                ..L1Profile::NONE
             };
             defaults.extend(module.kinds.iter().map(|&kind| (kind, profile.clone())));
         }
@@ -1495,8 +1504,7 @@ pub(crate) mod tests {
             name: "terminal",
             kinds: &[TextKind::Terminal],
             bytes,
-            detect_threshold: None,
-            clear_threshold: None,
+            base_at: &[],
         }];
         let config = L1ModelConfig {
             cuts: Some(cuts),
@@ -1562,8 +1570,7 @@ pub(crate) mod tests {
             name: "terminal",
             kinds: &[TextKind::Terminal, TextKind::Code],
             bytes,
-            detect_threshold: Some(6.0),
-            clear_threshold: None,
+            base_at: &[],
         }];
         let in_front_of_wolf = |config: L1ModelConfig| L1ModelConfig {
             cuts: Some(L1Cuts::Wolf),
@@ -1577,11 +1584,7 @@ pub(crate) mod tests {
         )))
         .unwrap();
         assert_eq!(model.module_kind("terminal"), Some(TextKind::Terminal));
-        let expected = L1Profile {
-            detect_threshold: Some(6.0),
-            module: Some("terminal".into()),
-            ..L1Profile::NONE
-        };
+        let expected = module_profile("terminal");
         assert_eq!(model.default_profile("terminal"), Some(&expected));
         assert_eq!(model.default_profile("code"), Some(&expected));
         assert_eq!(model.default_profile("web"), None);
@@ -1683,66 +1686,72 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rows_of_one_builtin_module_share_its_file_and_keep_their_own_cuts() {
+    fn a_builtin_module_is_left_out_at_the_cuts_where_its_kind_keeps_the_model() {
         let bytes: &'static [u8] = Box::leak(line_module().into_boxed_slice());
-        let row = |kinds: &'static [TextKind], clear_threshold| BuiltinModule {
+        let builtin = [BuiltinModule {
             model: "instruction_injection",
             name: "terminal",
-            kinds,
+            kinds: &[TextKind::Terminal],
             bytes,
-            detect_threshold: None,
-            clear_threshold,
+            base_at: &[L1Cuts::WolfHard],
+        }];
+        let at = |cuts| {
+            let config = L1ModelConfig {
+                cuts: Some(cuts),
+                ..L1ModelConfig::builtin("instruction_injection")
+            };
+            L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap()
         };
-        let builtin = [
-            row(&[TextKind::Terminal], None),
-            row(&[TextKind::General], Some(-3.0)),
-        ];
-        let config = L1ModelConfig {
-            cuts: Some(L1Cuts::Wolf),
-            ..L1ModelConfig::builtin("instruction_injection")
-        };
-        let model = L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap();
-        assert_eq!(model.modules.len(), 1);
+        let wolf = at(L1Cuts::Wolf);
         assert_eq!(
-            model.default_profile("terminal"),
+            wolf.default_profile("terminal"),
             Some(&module_profile("terminal"))
         );
-        assert_eq!(
-            model.default_profile("general"),
-            Some(&L1Profile {
-                clear_threshold: Some(-3.0),
-                ..module_profile("terminal")
-            })
-        );
+        let hard = at(L1Cuts::WolfHard);
+        assert_eq!(hard.default_profile("terminal"), None);
+        assert_eq!(hard.module_kind("terminal"), None);
     }
 
     #[test]
     fn the_shipped_injection_modules_load_in_front_of_wolf() {
-        let config = L1ModelConfig {
-            cuts: Some(L1Cuts::Wolf),
-            ..L1ModelConfig::builtin("instruction_injection")
+        let at = |cuts| {
+            let config = L1ModelConfig {
+                cuts: Some(cuts),
+                ..L1ModelConfig::builtin("instruction_injection")
+            };
+            L1TextModel::load(SecurityCategory::Injection, &config).unwrap()
         };
-        let model = L1TextModel::load(SecurityCategory::Injection, &config).unwrap();
-        assert_eq!(model.module_kind("terminal"), Some(TextKind::Terminal));
-        assert_eq!(model.module_kind("documents"), Some(TextKind::Documents));
-        let module = |kind: &str| {
-            model
-                .default_profile(kind)
-                .and_then(|profile| profile.module.as_deref())
+        let kinds = ["terminal", "code", "web", "documents", "general"];
+        let modules = |model: &L1TextModel| {
+            kinds
+                .iter()
+                .filter(|kind| {
+                    model
+                        .default_profile(kind)
+                        .and_then(|profile| profile.module.as_deref())
+                        == Some(**kind)
+                })
+                .count()
         };
-        assert_eq!(module("terminal"), Some("terminal"));
-        assert_eq!(module("documents"), Some("documents"));
-        assert_eq!(module("general"), Some("documents"));
-        assert_eq!(
-            model.default_profile("general").unwrap().clear_threshold,
-            Some(-12.495)
-        );
-        assert_eq!((module("code"), module("web")), (None, None));
-        // A shipped module detects nothing in a language without its own cuts.
-        for name in ["terminal", "documents"] {
-            let cuts = model.module(name).unwrap().cuts.0;
+        let wolf = at(L1Cuts::Wolf);
+        assert_eq!(modules(&wolf), 5);
+        for name in kinds {
+            assert_eq!(wolf.module_kind(name).unwrap().as_str(), name);
+            // A shipped module detects nothing at `wolf` in a language
+            // without its own cuts.
+            let cuts = wolf.module(name).unwrap().cuts.0;
             assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
         }
+        // Documents keep the model at `fast`, general text at `wolf_hard`.
+        let fast = at(L1Cuts::Fast);
+        assert_eq!(modules(&fast), 4);
+        assert_eq!(fast.default_profile("documents"), None);
+        let hard = at(L1Cuts::WolfHard);
+        assert_eq!(modules(&hard), 4);
+        assert_eq!(hard.default_profile("general"), None);
+        // Not in front of Wolf no module loads.
+        let alone = at(L1Cuts::Calibrated);
+        assert_eq!(modules(&alone), 0);
     }
 
     #[test]

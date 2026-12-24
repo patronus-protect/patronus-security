@@ -187,17 +187,21 @@ gate's `"module"` replaces it). A module you configure under the same name repla
 file. The `models` gate `l1_module:injection` off keeps the model on its own table. With routing
 off, or without Wolf behind the model, nothing changes.
 
-| Text kind | Module | Clear cut |
-|---|---|---|
-| `terminal` | `terminal` | the module's own |
-| `documents` | `documents` | the module's own |
-| `general` | `documents` | `-12.495` |
-| `code`, `web` | none: the model's own table | the model's own |
+Each text kind has its own module, and each module has a set of cuts for each of `fast`, `wolf`
+and `wolf_hard`. At each set the module clears no more attacks and detects no more benign text
+than the model at the same set, and it sends less benign agent output to Wolf. Where no module
+managed that, the kind keeps the model's own table:
 
-Each module is the model trained again with benign text of its kind added. Its cuts are set so
-that it clears about as few attacks as the model does, while it sends less benign agent output
-(shell output, documents, chat) to Wolf. For code and web text no module did better than the model,
-so none ships.
+| Text kind | `fast` | `wolf` | `wolf_hard` |
+|---|---|---|---|
+| `terminal` | module | module | module |
+| `code` | module | module | module |
+| `web` | module | module | module |
+| `documents` | the model | module | module |
+| `general` | module | module | the model |
+
+Each module is the model trained again with benign text of its kind added. The modules take
+about 256 KiB of memory each.
 
 ### Sensitive documents from Orca's topics
 

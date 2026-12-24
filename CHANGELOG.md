@@ -39,11 +39,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decides detection. One injected line in long benign output then goes to Wolf instead of being
   cleared. The L1 model's layer shows it in `details.line_bag`. Without a module nothing changes.
 - **Built-in L1 modules per text kind (Ark Core):** in front of Wolf, the built-in injection model
-  loads the modules that ship with Core, and with routing on each scores its text kinds without a
-  gate; your L1 profile gates apply over it and `l1_module:injection` off turns them off. Two ship:
-  `terminal` for terminal text and `documents` for documents and general text. They send less
-  benign shell output, documents and chat to Wolf and clear about as few attacks as the model.
-  Code and web text keep the model's own table. With routing off nothing changes.
+  loads one module per text kind (terminal, code, web, documents, general), and with routing on
+  each scores its kind without a gate; your L1 profile gates apply over it and
+  `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and
+  `wolf_hard`: at each it clears no more attacks than the model and sends less benign agent output
+  to Wolf. Documents keep the model at `fast`, general text at `wolf_hard`. With routing off
+  nothing changes.
 - **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
   Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
   `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,
