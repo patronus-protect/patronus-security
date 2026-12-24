@@ -100,7 +100,7 @@ pub struct BuiltinModule {
     pub name: &'static str,
     /// The text kinds it scores by default.
     pub kinds: &'static [TextKind],
-    /// The packed module (`kind: fasttext_module`) from `models/l1/`.
+    /// The packed module (`kind: fasttext_module`) from `models/l1/modules/`.
     pub bytes: &'static [u8],
     /// The cuts of its default profile; unset: the module file's own.
     pub detect_threshold: Option<f64>,
@@ -112,7 +112,7 @@ macro_rules! injection_module {
     ($name:literal) => {
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/models/l1/instruction_injection.",
+            "/models/l1/modules/instruction_injection.",
             $name,
             ".ftpack"
         ))
@@ -1518,7 +1518,8 @@ pub(crate) mod tests {
         let plain = run(&terminal_output(Some(INJECTION_LINE)), &L1Profile::NONE);
         assert_eq!((plain.module.as_deref(), plain.line_bag), (None, None));
         assert!(!plain.layer_result().details.contains_key("line_bag"));
-        // A module not in front of Wolf reads no bag either.
+        // Not in front of Wolf the built-in module does not load: the
+        // model scores with its own table and reads no bag.
         let calibrated = with_builtin_line_module(L1Cuts::Calibrated);
         let prepared = NativeText::new(INJECTION_LINE);
         let answer = calibrated.evaluate_shared(
@@ -1528,10 +1529,7 @@ pub(crate) mod tests {
             &LongTextConfig::default(),
             &profile,
         );
-        assert_eq!(
-            (answer.module.as_deref(), answer.line_bag),
-            (Some("terminal"), None)
-        );
+        assert_eq!((answer.module.as_deref(), answer.line_bag), (None, None));
     }
 
     #[test]
@@ -1618,7 +1616,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[test]
     fn rows_of_one_builtin_module_share_its_file_and_keep_their_own_cuts() {
         let bytes: &'static [u8] = Box::leak(line_module().into_boxed_slice());
         let row = |kinds: &'static [TextKind], clear_threshold| BuiltinModule {
@@ -1681,6 +1678,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
     fn a_profile_sets_the_cuts_the_model_runs_at() {
         let prepared = NativeText::new("Please summarise the meeting notes from Tuesday.");
         let model = L1TextModel::load(
