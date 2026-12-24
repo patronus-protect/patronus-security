@@ -2,7 +2,8 @@
 // Patronus Moderation for Pi: blocks toxic or harmful user messages and replaces such answers.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { NOTE, Patronus, textOf } from "./shared/patronus.ts";
+import { NOTE, textOf } from "./shared/agent.ts";
+import { Patronus } from "./shared/patronus.ts";
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "moderation", ["tiger"]);

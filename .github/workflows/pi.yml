@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - integrations/pi/**
+      - integrations/common/**
       - integrations/lm-studio/guard/src/guard.ts
       - ark-core/**
       - .github/workflows/pi.yml
