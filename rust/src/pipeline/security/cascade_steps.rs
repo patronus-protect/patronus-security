@@ -206,6 +206,7 @@ impl SecurityGateway {
                 host_ran: &host_ran,
                 tokenizer,
                 token_offsets: &mut offsets,
+                text_kind: None,
             };
             let cascade_l1 = run_cascade_l1(
                 execution,
@@ -955,6 +956,7 @@ mod tests {
                                     host_ran: &[],
                                     tokenizer: None,
                                     token_offsets: &mut offsets,
+                                    text_kind: None,
                                 },
                                 l2: &mut l2_models,
                                 l3: l3_executor,

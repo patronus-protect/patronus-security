@@ -32,13 +32,17 @@ pub use chunks::{
     HeadDecisionState, LongTextAggregate,
 };
 pub use gates::{
-    gate_reads, l3_cancelled, limit_gate_keys, pipeline_allowed, ConditionalPipelineGate,
-    EffectiveL3PipelinePolicy, GateAction, GateExpression, GateResult, L3AggregationStrategy,
-    L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode,
-    L3SchedulerPolicy, LayerExecution, MetadataCondition, ResultCondition, ScanGateMatrix,
-    SecurityLevel,
+    gate_reads, l3_cancelled, limit_gate_keys, pipeline_allowed, text_kind_result,
+    ConditionalPipelineGate, EffectiveL3PipelinePolicy, GateAction, GateExpression, GateResult,
+    L1Profile, L1Route, L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode,
+    L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy, LayerExecution,
+    MetadataCondition, ResultCondition, ScanGateMatrix, SecurityLevel, L1_MODEL_GATE,
+    TEXT_KIND_PIPELINE,
 };
-pub use run::{run_cascade, run_cascade_l1, CascadeHost, CascadeL1, ChunkTokenizer, L1Host};
+pub use run::{
+    l1_route_results, l1_routes, run_cascade, run_cascade_l1, CascadeHost, CascadeL1,
+    ChunkTokenizer, L1Host,
+};
 pub use seams::{
     escalates, ChunkLogits, EscalationSignal, ExternalL1Detector, ExternalL1Input, L3Executor,
     LayerModel, LayerOutput,
@@ -646,10 +650,12 @@ impl Cascade {
     /// and a host's own L1 producers; also when they reported no result: the
     /// module is then clear of evidence), else [`Self::l1_off`]; then the
     /// module's L1 model ([`Self::l1_model`]) on an escalation
-    /// ([`Self::l1_model_stage`]). `scan` holds every native L1 result of the
+    /// ([`Self::l1_model_stage`]) as `route` says: only when it lets the
+    /// model run, at its profile's cuts. `scan` holds every native L1 result of the
     /// scan: the model reads their rule findings, as in training, and `text`
     /// as the scan prepared it. `facts` are shared by the L1 models of every
     /// module of the scan.
+    #[allow(clippy::too_many_arguments)]
     pub fn l1_scan_answer<'a, 't>(
         &self,
         levels: &LayerExecution,
@@ -658,13 +664,23 @@ impl Cascade {
         scan: impl Iterator<Item = &'a crate::NativeResult> + Clone,
         text: &'t crate::threat::NativeText<'_>,
         facts: &SharedFacts<'t>,
+        route: &L1Route,
     ) -> L1Stage {
         if !levels.allows_level(SecurityLevel::L1) {
             return self.l1_off(module);
         }
-        self.l1_answer(module, levels.gates().mode(module), ran, scan, text, facts)
+        self.l1_answer(
+            module,
+            levels.gates().mode(module),
+            ran,
+            scan,
+            text,
+            facts,
+            route,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn l1_answer<'a, 't>(
         &self,
         module: SecurityCategory,
@@ -673,6 +689,7 @@ impl Cascade {
         scan: impl Iterator<Item = &'a crate::NativeResult> + Clone,
         text: &'t crate::threat::NativeText<'_>,
         facts: &SharedFacts<'t>,
+        route: &L1Route,
     ) -> L1Stage {
         let stage = if heuristic {
             self.l1_stage(
@@ -684,7 +701,8 @@ impl Cascade {
         } else {
             self.l1_off(module)
         };
-        self.l1_model_stage(stage, self.l1_model(module), text, facts, || {
+        let model = self.l1_model(module).filter(|_| route.l1_model);
+        self.l1_model_stage(stage, model, text, facts, &route.profile, || {
             scan.flat_map(|result| &result.layers)
                 .flat_map(|layer| crate::detectors::threat::facts_findings(&layer.details))
                 .collect()
@@ -697,19 +715,22 @@ impl Cascade {
     /// `findings` gives the scan's rule findings as the model is trained on
     /// them (the accepted Threat points findings, see
     /// [`crate::detectors::threat::facts_findings`]), read only when the
-    /// model runs; the model reads their facts from `facts`.
+    /// model runs; the model reads their facts from `facts`. The model runs
+    /// at the cuts `profile` sets over its own ([`L1Profile::apply`]).
     pub fn l1_model_stage<'t>(
         &self,
         mut stage: L1Stage,
         model: Option<&L1TextModel>,
         text: &'t crate::threat::NativeText<'_>,
         facts: &SharedFacts<'t>,
+        profile: &L1Profile,
         findings: impl FnOnce() -> Vec<Finding<'static>>,
     ) -> L1Stage {
         let Some(model) = model.filter(|_| stage.outcome == StageOutcome::Escalate) else {
             return stage;
         };
-        let answer = model.evaluate_shared(text, facts, findings(), &self.config.long_text);
+        let answer =
+            model.evaluate_shared(text, facts, findings(), &self.config.long_text, profile);
         stage.layers.push(answer.layer_result());
         stage.outcome = answer.outcome;
         stage.score = answer.score;

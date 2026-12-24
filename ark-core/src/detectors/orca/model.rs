@@ -13,7 +13,7 @@ use super::markers::markers;
 use super::py::{prefix, py_words, sklearn_tokens};
 use super::segments::{cues, split, CUES};
 use super::structure::{struct_features, STRUCT_FEATURES};
-use super::{Routing, RoutingLabels, RoutingProbabilities};
+use super::{Routing, RoutingLabels, RoutingProbabilities, TextKind};
 use crate::detectors::facts_common::block::BlockFile;
 use crate::detectors::facts_common::model::{visit_char_wb_ngrams, Vocabulary};
 use crate::detectors::facts_common::pyjson::py_round;
@@ -530,8 +530,9 @@ impl OrcaBlock {
         }
     }
 
-    /// Labels and rounded probabilities of `text` (`assess`).
-    pub fn assess(&self, text: &str) -> Routing {
+    /// Labels and rounded probabilities of `text` (`assess`), and their
+    /// text kind at `min_confidence` ([`TextKind::of`]); no profiles.
+    pub fn assess(&self, text: &str, min_confidence: f64) -> Routing {
         let p = self.probabilities(text);
         let main = argmax(&p.topics);
         let form = argmax(&p.form);
@@ -542,32 +543,37 @@ impl OrcaBlock {
                 .map(|(name, &value)| (name.clone(), py_round(value, 4)))
                 .collect()
         };
+        let labels = RoutingLabels {
+            topics: self
+                .topics
+                .iter()
+                .zip(&p.topics)
+                .zip(&self.topic_thr)
+                .enumerate()
+                .filter(|&(index, ((_, &value), &threshold))| value >= threshold || index == main)
+                .map(|(_, ((name, _), _))| name.clone())
+                .collect(),
+            form: self.forms[form].clone(),
+            contains_document: p.contains_document >= self.doc_thr,
+            format: self.kinds[argmax(&p.format)].clone(),
+            surface: self.surfaces[argmax(&p.surface)].clone(),
+            markers: markers(text).into_iter().map(String::from).collect(),
+        };
+        let mut p = RoutingProbabilities {
+            topics: named(&self.topics, &p.topics),
+            form: py_round(p.form[form], 4),
+            contains_document: py_round(p.contains_document, 4),
+            format: named(&self.kinds, &p.format),
+            surface: named(&self.surfaces, &p.surface),
+            text_kind: 0.0,
+        };
+        let (text_kind, confidence) = TextKind::of(&labels, &p, min_confidence);
+        p.text_kind = confidence;
         Routing {
-            labels: RoutingLabels {
-                topics: self
-                    .topics
-                    .iter()
-                    .zip(&p.topics)
-                    .zip(&self.topic_thr)
-                    .enumerate()
-                    .filter(|&(index, ((_, &value), &threshold))| {
-                        value >= threshold || index == main
-                    })
-                    .map(|(_, ((name, _), _))| name.clone())
-                    .collect(),
-                form: self.forms[form].clone(),
-                contains_document: p.contains_document >= self.doc_thr,
-                format: self.kinds[argmax(&p.format)].clone(),
-                surface: self.surfaces[argmax(&p.surface)].clone(),
-                markers: markers(text).into_iter().map(String::from).collect(),
-            },
-            p: RoutingProbabilities {
-                topics: named(&self.topics, &p.topics),
-                form: py_round(p.form[form], 4),
-                contains_document: py_round(p.contains_document, 4),
-                format: named(&self.kinds, &p.format),
-                surface: named(&self.surfaces, &p.surface),
-            },
+            labels,
+            p,
+            text_kind,
+            profiles: BTreeMap::new(),
         }
     }
 }

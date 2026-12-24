@@ -230,6 +230,27 @@ def test_levels_type_and_read_in_either_case():
         ]})
 
 
+def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
+    text = "Please summarise the meeting notes from Tuesday."
+    model = {"cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}}}
+    gated = Scanner({**model, "routing": {"enabled": False, "min_confidence": 0.6}, "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+         "action": {"profile": {"detect_threshold": -1000.0}}},
+        {"level": "l1", "pipeline": "injection", "when": {"not": {"text_kind": ["terminal"]}}},
+    ]}).scan(text)
+    plain = Scanner(model).scan(text)
+    assert "routing" not in gated
+    assert gated["decision"] == plain["decision"]
+    # The `models` gate `l1_model:<category>` switches one category's L1 model off.
+    off = Scanner({**model, "models": {"l1_model:injection": False}}).scan(text)
+    injection = next(d for d in off["decision"] if d["module"] == "injection")
+    assert "layers" not in injection
+    with pytest.raises(ValueError):
+        Scanner({"conditional": [{"level": "l1", "when": {"text_kind": ["code"]}, "action": "cancel_l3"}]})
+    with pytest.raises(ValueError):
+        Scanner({"routing": {"min_confidence": 2.0}})
+
+
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 @pytest.mark.parametrize("inline", [False, True])
 def test_shell_verdict_with_user_policies(tmp_path, inline):

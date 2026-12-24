@@ -287,9 +287,9 @@ required; everything else has the library defaults. Commonly used:
 | `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |
 | `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`); unset `intra_threads` is `2` in a worker. See [Tune performance & memory](../how-to/tune-performance.md). |
 | `l1`, `l2`, `l3` | Switch whole levels on or off. |
-| `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`. |
+| `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`; a category's L1 model as `l1_model:<category>`. |
 | `rules` | Switch single L1 rules on or off by id. |
-| `conditional` | Run or skip an L2/L3 level depending on request metadata or an earlier result (example below). |
+| `conditional` | Run or skip a category's L1 model or an L2/L3 level depending on request metadata or an earlier result (example below); an L1 gate can also set the L1 model's cuts ([Conditional gates](configuration.md#conditional-gates)). |
 | `pii_mode`, `dlp_mode`, `<category>_mode` | Output mode per category: `strict` (default), `balanced` or `recall`. |
 | `shell` | Cedar policies and allowlist for `shell_command`. See [Check shell commands](../how-to/check-shell-commands.md). |
 | `tool` | Cedar policies for `tool_call`. See [Check tool calls](../how-to/check-tool-calls.md). |

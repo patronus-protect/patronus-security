@@ -6,9 +6,10 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::{
-    l1_gate_results, Cascade, CascadeStep, GateResult, L1Stage, L3Executor, LayerExecution,
-    LayerModel, ModuleDecision, SecurityLevel, StageOutcome,
+    l1_gate_results, text_kind_result, Cascade, CascadeStep, GateResult, L1Route, L1Stage,
+    L3Executor, LayerExecution, LayerModel, ModuleDecision, SecurityLevel, StageOutcome,
 };
+use crate::detectors::orca::TextKind;
 use crate::detectors::text::SharedFacts;
 use crate::native::NativeEngine;
 use crate::threat::NativeText;
@@ -38,6 +39,9 @@ pub struct L1Host<'a> {
     /// The host's buffer for the token offsets of a text, kept between runs
     /// to reuse its memory.
     pub token_offsets: &'a mut Vec<Range<usize>>,
+    /// The text's kind and the probability of the label it comes from, when
+    /// the host ran Orca (`routing`); `None`: `text_kind` conditions never hold.
+    pub text_kind: Option<(TextKind, f64)>,
 }
 
 /// What a host plugs into a whole cascade run ([`run_cascade`]).
@@ -56,9 +60,9 @@ pub struct CascadeL1 {
     /// Each module's first step ([`Cascade::start`]), in the order of the
     /// modules.
     pub steps: Vec<CascadeStep>,
-    /// The request's gate results so far: the native L1 results and every
-    /// module's L1 model layers; empty without conditional gates. The later
-    /// steps add the L2 and L3 answers.
+    /// The request's gate results so far: the native L1 results, the text
+    /// kind and every module's L1 model layers; empty without conditional
+    /// gates. The later steps add the L2 and L3 answers.
     pub results: Vec<GateResult>,
 }
 
@@ -79,7 +83,7 @@ pub fn run_cascade_l1(
     control: &ScanControl,
 ) -> Result<CascadeL1, ScanError> {
     let cascade = &execution.gates().cascade;
-    let (stages, results) = l1_stages(execution, host, text, modules, native, control)?;
+    let (stages, results) = l1_stages(execution, metadata, host, text, modules, native, control)?;
     let steps = modules
         .iter()
         .zip(stages)
@@ -88,12 +92,45 @@ pub fn run_cascade_l1(
     Ok(CascadeL1 { steps, results })
 }
 
+/// The gate results L1 gates read: the native L1 results
+/// ([`l1_gate_results`]) and the text's kind ([`text_kind_result`]), when
+/// the host ran Orca.
+pub fn l1_route_results(
+    native: &[NativeResult],
+    text_kind: Option<(TextKind, f64)>,
+) -> Vec<GateResult> {
+    let mut results = l1_gate_results(native);
+    results.extend(text_kind.map(|(kind, confidence)| text_kind_result(kind, confidence)));
+    results
+}
+
+/// Each module's L1 route ([`LayerExecution::l1_route`]) for the request's
+/// `metadata` and `results` ([`l1_route_results`]), in the order of
+/// `modules`; `None` when no gate routes L1
+/// ([`crate::cascade::ScanGateMatrix::routes_l1`]): every route is
+/// [`L1Route::DEFAULT`].
+pub fn l1_routes(
+    execution: &LayerExecution,
+    metadata: &Value,
+    modules: &[SecurityCategory],
+    results: &[GateResult],
+) -> Option<Vec<L1Route>> {
+    execution.gates().routes_l1().then(|| {
+        modules
+            .iter()
+            .map(|&module| execution.l1_route(module, metadata, results))
+            .collect()
+    })
+}
+
 /// Each module's L1 answer of [`run_cascade_l1`], in the order of `modules`,
-/// and the request's gate results: the native L1 results and every module's
-/// L1 gate results ([`L1Stage::gate_results`]), empty without conditional
-/// gates.
+/// and the request's gate results: the native L1 results, the text kind and
+/// every module's L1 gate results ([`L1Stage::gate_results`]), empty without
+/// conditional gates. Each module's L1 model runs as its L1 route says
+/// ([`l1_routes`]), which reads the results before any L1 model answered.
 fn l1_stages(
     execution: &LayerExecution,
+    metadata: &Value,
     host: L1Host<'_>,
     text: &NativeText<'_>,
     modules: &[SecurityCategory],
@@ -106,21 +143,33 @@ fn l1_stages(
         host_ran,
         tokenizer,
         token_offsets,
+        text_kind,
     } = host;
-    let chunks = tokenizer.and_then(|tokenizer| {
-        injection_chunks(execution, cascade, engine, host_ran, modules, native)
-            .then(|| tokenizer.token_offsets(text.text(), token_offsets))
-    });
     // Built only when conditional gates read them.
     let gated = !execution.gates().conditional.is_empty();
     let mut results = if gated {
-        l1_gate_results(native)
+        l1_route_results(native, text_kind)
     } else {
         Vec::new()
     };
+    let routes = l1_routes(execution, metadata, modules, &results);
+    let route_of = |index: usize| {
+        routes
+            .as_ref()
+            .map_or(&L1Route::DEFAULT, |routes| &routes[index])
+    };
+    let injection = modules
+        .iter()
+        .position(|&module| module == SecurityCategory::Injection)
+        .map(route_of);
+    let chunks = tokenizer.and_then(|tokenizer| {
+        injection_chunks(execution, cascade, engine, host_ran, injection, native)
+            .then(|| tokenizer.token_offsets(text.text(), token_offsets))
+    });
     let facts = SharedFacts::default();
     let mut stages = Vec::with_capacity(modules.len());
-    for &module in modules {
+    for (index, &module) in modules.iter().enumerate() {
+        let route = route_of(index);
         let ran = engine.runs(module, execution.gates()) || host_ran.contains(&module);
         let stage = match chunks.filter(|_| cascade.reads_chunks(module)) {
             Some(tokenized) => cascade.l1_chunk_answer(
@@ -130,9 +179,12 @@ fn l1_stages(
                 text.text(),
                 tokenized.then_some(&token_offsets[..]),
                 native,
+                &route.profile,
                 control,
             )?,
-            None => cascade.l1_scan_answer(execution, module, ran, native.iter(), text, &facts),
+            None => {
+                cascade.l1_scan_answer(execution, module, ran, native.iter(), text, &facts, route)
+            }
         };
         if gated {
             results.extend(stage.gate_results(module));
@@ -160,7 +212,7 @@ pub fn run_cascade(
     control: &ScanControl,
 ) -> Result<Vec<ModuleDecision>, ScanError> {
     let CascadeHost { l1, l2, mut l3 } = host;
-    let (stages, mut results) = l1_stages(execution, l1, text, modules, native, control)?;
+    let (stages, mut results) = l1_stages(execution, metadata, l1, text, modules, native, control)?;
     let cascade = &execution.gates().cascade;
     let pipelines = modules
         .iter()
@@ -202,7 +254,8 @@ pub fn run_cascade(
 
 /// Whether the injection module's L1 model reads this scan's text in chunks
 /// of Wolf's tokens: it runs at its cuts in front of Wolf, `injection` is
-/// among `modules`, L1 runs, and the rules do not detect the whole text
+/// among the scan's modules (its L1 route `route`) and its route lets the
+/// model run, L1 runs, and the rules do not detect the whole text
 /// already (that only adds recall to the measured pipeline), whether the
 /// engine's producers or the host's (`host_ran`) found them.
 fn injection_chunks(
@@ -210,11 +263,11 @@ fn injection_chunks(
     cascade: &Cascade,
     engine: &NativeEngine,
     host_ran: &[SecurityCategory],
-    modules: &[SecurityCategory],
+    route: Option<&L1Route>,
     native: &[NativeResult],
 ) -> bool {
     let module = SecurityCategory::Injection;
-    if !modules.contains(&module)
+    if !route.is_some_and(|route| route.l1_model)
         || !cascade.reads_chunks(module)
         || !execution.allows_level(SecurityLevel::L1)
     {

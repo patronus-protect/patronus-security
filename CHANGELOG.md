@@ -16,6 +16,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   document type, layout, whether a request carries a pasted document, whether it looks like code,
   terminal output or HTML, and fixed formats such as JSON, CSV, XML, diffs or tool descriptions.
   It runs after the L1 rules and changes no finding. Off, nothing changes and no model is loaded.
+- **L1 profiles per text kind (Ark Core):** with routing on, each text gets one kind (`terminal`,
+  `code`, `web`, `documents` or `general`; `routing.min_confidence` sends unsure ones to
+  `general`), and conditional gates at L1 read it: `{"level": "L1", "pipeline": "injection",
+  "when": {"text_kind": ["terminal"]}, "action": {"profile": {"detect_threshold": 6.0}}}` runs the
+  injection L1 model at other cuts on terminal output, and a plain L1 gate decides whether the
+  model runs at all. The rules always run. The report shows the kind and the changed L1 routes in
+  `routing`. A category's L1 model can also be switched off with the `models` gate
+  `l1_model:<category>`, which an API key can hold for its requests. No profiles ship yet; with
+  routing off everything runs as before.
 
 ### Changed
 

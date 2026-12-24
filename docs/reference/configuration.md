@@ -33,7 +33,7 @@ does not read back.
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
-| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). On, it labels every scanned text after the L1 rules and before the L1 models, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)). Off, its block is neither downloaded nor loaded. | yes | not yet |
+| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels every scanned text after the L1 rules and before the L1 models, L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)). Off, its block is neither downloaded nor loaded. | yes | not yet |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
@@ -77,8 +77,49 @@ and before the L1 models, and it changes no rule result. The report then carries
 
 The default is off: then the block is neither downloaded nor loaded, and reports look as before.
 Its block (`patronus-studio/orca-sonar-commander`) downloads at warmup with `download: missing`,
-or place it with `routing.block_path`. Nothing reads these labels yet; later releases let the L1
-gates pick settings per text kind.
+or place it with `routing.block_path`.
+
+**Text kinds.** The labels give every text one of five kinds:
+
+| Kind | From |
+| --- | --- |
+| `terminal` | `surface` `terminal` |
+| `code` | `surface` `code` |
+| `web` | `surface` `html` |
+| `documents` | `form` one of `contract_policy`, `financial_record`, `cv_resume`, `form`, `report_notes`, `publication`, `message` |
+| `general` | every other text |
+
+The surface counts first. The report shows the kind as `routing.text_kind` and the probability of
+the label it comes from as `routing.p.text_kind`. A kind whose label is less likely than
+`routing.min_confidence` is `general`.
+
+**Profiles per text kind.** [L1 conditional gates](#conditional-gates) read the kind with
+`{"text_kind": [...]}` and decide, per category, whether its L1 model runs and at which cuts. The
+rules always run. For example, run the injection L1 model at other cuts on terminal output and not
+at all on web pages:
+
+```python
+scanner = Scanner({
+    "routing": {"enabled": True, "min_confidence": 0.6},
+    "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+    "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"detect_threshold": 6.0, "clear_threshold": -3.0}}},
+        {"level": "L1", "pipeline": "injection", "when": {"not": {"text_kind": ["web"]}}},
+    ],
+})
+report = scanner.scan(text)
+```
+
+For a text Orca reads as terminal output, `report["routing"]` then holds `"text_kind": "terminal"`
+and `"profiles": {"injection": {"l1_model": true, "profile": {"detect_threshold": 6.0,
+"clear_threshold": -3.0}}}`; for a web page, `"profiles": {"injection": {"l1_model": false}}`.
+
+`routing.profiles` lists the categories whose L1 model the gates switched off (`l1_model: false`)
+or gave a profile; categories the gates left as they are do not appear. Ark Core ships no profiles
+yet: until they are measured, the defaults are the L1 models' own cuts for every kind. With
+routing off no text has a kind, so no `text_kind` condition holds and every L1 model runs as
+before.
 
 ### Core and Ark-only categories
 
@@ -371,6 +412,9 @@ scanner = SecurityGateway({
   Node: an error with `code` `"GatedOff"`).
   Orca Sonar Commander (`routing`) is keyed `{"orca-sonar-commander": false}`: this gate and
   `l1: false` keep it from loading and running, and the report has no `routing`.
+  A category's L1 model (`cascade.modules.<category>.l1_model`) is keyed `l1_model:<category>`:
+  `{"l1_model:injection": false}` keeps it from running; the category's rules still run. Like
+  every `models` entry, an API key that turns it off keeps it off for its requests.
   In Ark, a category's own name switches off that category's model chain: `{"injection": false}`
   turns off the injection L2 package and Wolf Defender's L3 together (as does
   `{"wolf-defender-small": false}`), so injection is decided by L1 alone; the same holds for
@@ -391,7 +435,8 @@ scanner = SecurityGateway({
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID (text rules, Cat
   and Husky core policies) and the shared default state of DLP rules.
-- `conditional` — conditional gates (see [below](#conditional-gates)).
+- `conditional` — conditional gates (see [below](#conditional-gates)), at L1 also by text kind
+  ([Routing by text kind](#routing-by-text-kind)).
 - `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
   scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
   0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
@@ -726,7 +771,7 @@ Runnable examples:
 
 ### Conditional gates
 
-Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
+Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work (or, at L1, a category's L1 model) for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
 `metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
 of pipelines that already ran earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
@@ -788,6 +833,18 @@ With `level` (`L1`, `L2` or `L3`) it reads that level's results only. L1's own d
 category is a result too: class `<category>` (for example `injection`) at level `L1`. Ark Core
 decides a category after the categories its gates read, so a gate sees their L2 and L3 answers
 whatever the order of the categories.
+
+An L1 conditional controls a category's L1 model (`cascade.modules.<category>.l1_model`), never
+its rules. A normal L1 gate lets the model run only while its predicate holds (without
+`pipeline`: every category's model). An L1 gate with a `pipeline` and
+`"action": {"profile": {"detect_threshold": ..., "clear_threshold": ...}}` sets that model's cuts
+(on its decision score, as `l1_model` names them) while its predicate holds; it never stops the
+model. Several matching profiles apply in the gates' order, a later cut over an earlier one; an
+unset cut keeps the cut in effect, and a score above the detect cut is detected even where it is not
+above the clear cut. L1 gates read the request metadata, the L1 rule results and the text kind
+(`{"text_kind": ["terminal", "code"]}`, see [Routing by text kind](#routing-by-text-kind)), not
+the L1 models' answers. An L2 or L3 gate may read the text kind too. L1 gates take neither
+`cancel_l3` nor `l3_policy`.
 
 An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
 for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
