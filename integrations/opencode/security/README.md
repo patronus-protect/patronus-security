@@ -60,8 +60,6 @@ Use `"wolf"` if the agent reads pages or files you do not trust.
 ## Limits
 
 - Cat checks the commands the model runs, not those you type yourself with `!`.
-- In OpenCode 2 a file attached to your message is not checked.
-- In OpenCode 1 the error message of a tool that failed is not checked.
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld and the command does not run.

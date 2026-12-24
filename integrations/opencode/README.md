@@ -6,7 +6,7 @@ Three plugins for OpenCode 1 and 2. They run on your CPU: no API key, nothing se
 |---|---|
 | [Privacy](privacy/README.md) | Masks personal data and secrets before the model reads them |
 | [Security](security/README.md) | Blocks prompt attacks in messages and tool results, and dangerous shell commands |
-| [Moderation](moderation/README.md) | Blocks toxic and harmful messages, and in OpenCode 1 such answers |
+| [Moderation](moderation/README.md) | Blocks toxic and harmful messages, and answers |
 
 ## Step 1: Install
 
@@ -15,13 +15,13 @@ Add the packages you want to `opencode.json`. OpenCode installs them at the next
 OpenCode 1:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-privacy", "@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation"] }
+{ "plugin": ["@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy"] }
 ```
 
 OpenCode 2:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-privacy", "@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation"] }
+{ "plugins": ["@patronus-protect/opencode-security", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy"] }
 ```
 
 Security and Moderation download their models from Hugging Face on first use.
@@ -57,8 +57,11 @@ Each package has its options in its README. These environment variables apply to
 |---|---|---|
 | Cat asks before a command | blocked | OpenCode asks you |
 | Title of a session | with Privacy: your first message, masked | the model writes it from the masked message |
-| Toxic answers | replaced after they streamed | not checked |
-| Files attached to your message | text files are checked | not checked by Security and Moderation; Privacy masks text the model gets |
+| Toxic answers | replaced after they streamed | stay on the screen with a notice below; the model reads the notice instead |
+
+List Security and Moderation before Privacy, as above: they then check your text before it is masked.
+
+Attached text files are checked in both. Images and other files are not read.
 
 ## Speed and memory
 
