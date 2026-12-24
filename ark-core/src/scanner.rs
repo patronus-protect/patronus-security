@@ -1,7 +1,7 @@
 use crate::{
     cascade::{
-        l1_route_results, l1_routes, run_cascade, CascadeHost, L1Host, LayerExecution,
-        ModuleDecision, ScanGateMatrix, SecurityLevel,
+        run_cascade, CascadeHost, L1Host, LayerExecution, ModuleDecision, ScanGateMatrix,
+        SecurityLevel,
     },
     detectors::orca::{OrcaBlock, Routing, RoutingConfig},
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
@@ -759,15 +759,8 @@ impl Scanner {
             native,
             control,
         )?;
-        if let Some(routing) = routing.filter(|_| self.execution.gates().routes_l1()) {
-            let results = l1_route_results(native, text_kind);
-            let routes = l1_routes(&self.execution, metadata, &modules, &results);
-            routing.profiles = modules
-                .iter()
-                .zip(routes.into_iter().flatten())
-                .filter(|(_, route)| !route.is_default())
-                .map(|(module, route)| (module.as_str().to_string(), route))
-                .collect();
+        if let Some(routing) = routing {
+            routing.route(&self.execution, metadata, &modules, native);
         }
         // Wolf is the first model when it runs; its result goes to the report.
         #[cfg(feature = "wolf")]
@@ -2320,14 +2313,12 @@ mod routing_tests {
     /// below a temporary directory named after `tag`.
     fn synthetic_routing(tag: &str) -> (RoutingConfig, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("core-orca-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("block.safetensors");
-        let bytes = crate::detectors::orca::synthetic_block();
-        std::fs::write(&path, &bytes).unwrap();
+        let pin = crate::detectors::orca::write_synthetic_block(&path).unwrap();
         let routing = RoutingConfig {
             enabled: true,
             block_path: Some(path),
-            block_sha256: crate::detectors::facts_common::bundle::sha256_hex(&bytes),
+            block_sha256: pin,
             ..RoutingConfig::default()
         };
         (routing, dir)
