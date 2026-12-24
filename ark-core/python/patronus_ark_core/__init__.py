@@ -17,7 +17,7 @@ from .types import (
     EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
     ScanGates, TigerGuardConfig, L3WindowOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, LongTextConfig,
-    ModuleConfig, L1ModelConfig, L1ModuleFile, LanguageCuts, ModuleDecision,
+    ModuleConfig, L1ModelConfig, LanguageCuts, ModuleDecision,
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
     L3SchedulerPolicy, L3PipelinePolicy, L3AggregationStrategy, L3ClusteringStrategy,
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
@@ -41,7 +41,7 @@ __all__ = [
     "WolfExecutionOptions",  # deprecated alias of L3WindowOptions until 0.3.0
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
-    "ToolVerdict", "CascadeConfig", "LongTextConfig", "ModuleConfig", "L1ModelConfig", "L1ModuleFile",
+    "ToolVerdict", "CascadeConfig", "LongTextConfig", "ModuleConfig", "L1ModelConfig",
     "LanguageCuts", "ModuleDecision", "ConditionalPipelineGate", "GateExpression", "MetadataCondition",
     "ResultCondition", "L3SchedulerPolicy", "L3PipelinePolicy", "L3AggregationStrategy",
     "L3ClusteringStrategy", "L3EarlyExitMode", "L3PipelineEarlyExit", "L3ProgressMode",

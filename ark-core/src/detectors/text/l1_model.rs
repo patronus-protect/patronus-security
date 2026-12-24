@@ -13,12 +13,6 @@
 //! ([`L1Cuts::Wolf`], [`L1Cuts::WolfHard`]) or at its calibrated ones
 //! ([`L1Cuts::Fast`]). Every cut can be overridden, and clearing can be
 //! switched off.
-//!
-//! A fastText-type model can also take modules ([`L1ModelConfig::modules`]):
-//! a second value table of the model for one text kind, over the same
-//! features, with its own cuts, loaded and checked once with the model. An
-//! L1 profile that names a module ([`L1Profile::module`]) scores with its
-//! table instead of the model's: the same hashes, another table.
 
 use std::borrow::{Borrow, Cow};
 use std::cell::OnceCell;
@@ -30,10 +24,9 @@ use serde::{Deserialize, Serialize};
 use super::facts::{carries_class, extract_with, DataRef, Finding, TextFacts};
 use super::model::CategoryModel;
 use crate::cascade::{L1Profile, LongTextConfig, StageOutcome};
-use crate::detectors::facts_common::bundle::{sha256_hex, VerifiedBundle};
+use crate::detectors::facts_common::bundle::VerifiedBundle;
 use crate::detectors::facts_common::fasttext::{text_feature_hashes, TextHashes};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
-use crate::detectors::orca::TextKind;
 use crate::threat::NativeText;
 use crate::{LayerResult, SecurityCategory};
 
@@ -122,23 +115,6 @@ pub struct L1ModelConfig {
     /// such cuts (see [`crate::ScannerConfig`]), else [`L1Cuts::Calibrated`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<L1Cuts>,
-    /// The model's modules by name: packed value tables of the model for
-    /// one text kind each ([`L1ModuleFile`]), which L1 profile gates pick
-    /// ([`L1Profile::module`]). Each costs one value per bucket in memory
-    /// (256 KiB for a built-in model). Default: none.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub modules: BTreeMap<String, L1ModuleFile>,
-}
-
-/// Where one module of an L1 model is: a packed module file
-/// (`kind: fasttext_module`, see [`crate::detectors::facts_common::fasttext`])
-/// pinned by its sha256.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct L1ModuleFile {
-    pub path: PathBuf,
-    /// sha256 of the file; a changed file is refused at load.
-    pub sha256: String,
 }
 
 /// The own cuts an L1 model runs at, before any configured cut.
@@ -236,7 +212,6 @@ impl L1ModelConfig {
             clear_enabled: true,
             languages: BTreeMap::new(),
             cuts: None,
-            modules: BTreeMap::new(),
         }
     }
 
@@ -251,7 +226,6 @@ impl L1ModelConfig {
             clear_enabled: true,
             languages: BTreeMap::new(),
             cuts: None,
-            modules: BTreeMap::new(),
         }
     }
 
@@ -346,67 +320,6 @@ pub struct L1TextModel {
     /// never in long-text windows, and a score above these detect cuts is
     /// detected where no later layer answers ([`L1ModelOutcome::detected_alone`]).
     alone: Option<CutSet>,
-    /// The model's modules ([`L1ModelConfig::modules`]), in name order.
-    modules: Vec<L1Module>,
-}
-
-/// One loaded module of an L1 model: its value table and its own cuts.
-struct L1Module {
-    name: String,
-    text_kind: TextKind,
-    model: CategoryModel,
-    cuts: CutSet,
-}
-
-impl L1Module {
-    /// Module `name` of `base` from the file `file`, read once and checked
-    /// against its pin, its model and its features; `category` names the
-    /// module in errors.
-    fn load(
-        category: SecurityCategory,
-        name: &str,
-        file: &L1ModuleFile,
-        base: &CategoryModel,
-    ) -> Result<Self, String> {
-        let what = format!("{} L1 module {name}", category.as_str());
-        if name.trim().is_empty() {
-            return Err(format!(
-                "{} L1 module names must not be empty",
-                category.as_str()
-            ));
-        }
-        let bytes = std::fs::read(&file.path)
-            .map_err(|error| format!("{what}: failed to read {}: {error}", file.path.display()))?;
-        let actual = sha256_hex(&bytes);
-        if !actual.eq_ignore_ascii_case(&file.sha256) {
-            return Err(format!(
-                "{what}: {} sha256 {actual} is not the pinned {}",
-                file.path.display(),
-                file.sha256
-            ));
-        }
-        Self::read(name, &bytes, base).map_err(|error| format!("{what}: {error}"))
-    }
-
-    /// Module `name` of `base` from its packed `bytes`
-    /// ([`CategoryModel::read_module`]), at the module's own cuts.
-    fn read(name: &str, bytes: &[u8], base: &CategoryModel) -> Result<Self, String> {
-        let (model, text_kind) = base.read_module(bytes)?;
-        let cuts = (model.thresholds(), model.language_thresholds().to_vec());
-        let ordered = |cuts: &L1Thresholds| {
-            cuts.clear_threshold
-                .is_none_or(|clear| clear <= cuts.detect_threshold)
-        };
-        if !ordered(&cuts.0) || !cuts.1.iter().all(|(_, cuts)| ordered(cuts)) {
-            return Err("the clear threshold must not exceed the detect threshold".to_string());
-        }
-        Ok(Self {
-            name: name.to_string(),
-            text_kind,
-            model,
-            cuts,
-        })
-    }
 }
 
 /// The cuts in effect: module-wide (for a text in a language without its own
@@ -477,18 +390,8 @@ fn cut_set(
 impl L1TextModel {
     /// Load the built-in model or verify and load the bundle of `config`
     /// for `category`'s module.
-    /// Its modules ([`L1ModelConfig::modules`]) load with it.
     pub fn load(category: SecurityCategory, config: &L1ModelConfig) -> Result<Self, String> {
-        let model = config.model(category)?;
-        let modules = config
-            .modules
-            .iter()
-            .map(|(name, file)| L1Module::load(category, name, file, &model))
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            modules,
-            ..Self::with_cuts(category, model, config)?
-        })
+        Self::with_cuts(category, config.model(category)?, config)
     }
 
     /// `model` for `category`'s module at the cuts of `config`.
@@ -518,17 +421,7 @@ impl L1TextModel {
             model,
             cuts,
             alone,
-            modules: Vec::new(),
         })
-    }
-
-    /// The text kind of the module `name`, if the model has it.
-    pub fn module_kind(&self, name: &str) -> Option<TextKind> {
-        self.module(name).map(|module| module.text_kind)
-    }
-
-    fn module(&self, name: &str) -> Option<&L1Module> {
-        self.modules.iter().find(|module| module.name == name)
     }
 
     /// Whether the model reads a text in token chunks in front of Wolf (its
@@ -576,10 +469,7 @@ impl L1TextModel {
     /// longer than one L3 window is also scored in windows (`long_text`, see
     /// [`LongTextConfig`]) unless the model reads chunks ([`Self::reads_chunks`]).
     /// The cuts are those `profile` sets over the model's
-    /// ([`L1Profile::apply`]), for the whole text and its windows. A profile
-    /// that names one of the model's modules scores with the module's table
-    /// at the module's cuts; one the model does not have (a model the
-    /// request replaced) scores with the model's own.
+    /// ([`L1Profile::apply`]), for the whole text and its windows.
     pub fn evaluate_shared<'t>(
         &self,
         text: &'t NativeText<'_>,
@@ -616,18 +506,11 @@ impl L1TextModel {
     ) -> L1ModelOutcome {
         let started = std::time::Instant::now();
         let read = text.model_text();
-        // A module swaps the table and the cuts; the features stay the same.
-        let module = profile.module.as_deref().and_then(|name| self.module(name));
-        let (model, cuts) = module.map_or((&self.model, &self.cuts), |module| {
-            (&module.model, &module.cuts)
-        });
-        let module_name = || module.map(|module| module.name.clone());
         if !carries_class(self.category, &read) {
-            let thresholds = profile.apply(cuts.0);
+            let thresholds = profile.apply(self.thresholds());
             return L1ModelOutcome {
                 category: self.category,
-                model: model.name().to_string(),
-                module: module_name(),
+                model: self.model.name().to_string(),
                 score: f64::MIN,
                 thresholds,
                 outcome: thresholds.outcome(f64::MIN),
@@ -638,14 +521,16 @@ impl L1TextModel {
         }
         let facts = facts();
         let facts = facts.borrow();
-        let score = model.logit_hashed(&read, facts, |char_ngrams| hashes(&read, char_ngrams));
-        let thresholds = profile.apply(cuts_for(cuts, facts.language));
+        let score = self
+            .model
+            .logit_hashed(&read, facts, |char_ngrams| hashes(&read, char_ngrams));
+        let thresholds = profile.apply(self.thresholds_for(facts.language));
         let (mut score, mut outcome) = (score, thresholds.outcome(score));
         let long_text = long_text
             .filter(|_| !self.reads_chunks() && outcome != StageOutcome::Detected)
             .and_then(|config| {
                 let (window, stride, l3) = config.windows(read.len())?;
-                let scored = model.window_logits(
+                let scored = self.model.window_logits(
                     facts,
                     |char_ngrams| hashes(&read, char_ngrams),
                     window,
@@ -674,16 +559,13 @@ impl L1TextModel {
             outcome = StageOutcome::Escalate;
             score = score.max(top);
         }
-        // A module runs at its own cuts, never at cuts in front of Wolf.
         let detected_alone = outcome == StageOutcome::Escalate
-            && module.is_none()
             && self.alone.as_ref().is_some_and(|alone| {
                 cuts_for(alone, facts.language).outcome(score) == StageOutcome::Detected
             });
         L1ModelOutcome {
             category: self.category,
-            model: model.name().to_string(),
-            module: module_name(),
+            model: self.model.name().to_string(),
             score,
             thresholds,
             outcome,
@@ -831,11 +713,8 @@ impl<'t> SharedFacts<'t> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct L1ModelOutcome {
     pub category: SecurityCategory,
-    /// Name recorded in the file of the table that scored: the model's, or
-    /// its module's.
+    /// Model name recorded in `model.json`.
     pub model: String,
-    /// The module that scored ([`L1ModelConfig::modules`]), if one did.
-    pub module: Option<String>,
     /// Decision score (logit).
     pub score: f64,
     pub thresholds: L1Thresholds,
@@ -890,11 +769,6 @@ impl L1ModelOutcome {
                     ),
                 ]
                 .into_iter()
-                .chain(
-                    self.module
-                        .as_ref()
-                        .map(|module| ("module".to_string(), module.clone().into())),
-                )
                 .chain(self.long_text.as_ref().map(|long_text| {
                     let span = |range: &std::ops::Range<usize>| [range.start, range.end];
                     (
@@ -916,7 +790,7 @@ impl L1ModelOutcome {
 #[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub mod test_model {
-    use super::{L1ModelConfig, L1ModuleFile};
+    use super::L1ModelConfig;
 
     pub(crate) const SYNTHETIC: &[u8] = include_bytes!("testdata/synthetic_model.json");
     /// A text the synthetic model scores.
@@ -932,34 +806,6 @@ pub mod test_model {
             ],
         );
         L1ModelConfig::new(dir, pin)
-    }
-
-    /// A packed module of the built-in `instruction_injection` model for
-    /// `text_kind` that scores every text `score` (every value 0, bias
-    /// `score`) at its own cuts detect 5.0 and clear 0.0, written under a
-    /// fresh directory named after `tag` (remove its parent when done).
-    pub fn injection_module(tag: &str, text_kind: &str, score: f64) -> L1ModuleFile {
-        let header = serde_json::json!({
-            "kind": "fasttext_module", "format_version": 1,
-            "name": format!("synthetic-instruction_injection-{text_kind}"),
-            "base": "ark-l1-instruction_injection-fasttext", "text_kind": text_kind,
-            "analyzer_func": "tf1", "hash": "fnv1a_32", "buckets": 32768,
-            "char_ngram_range": [3, 5], "bias": score,
-            "thresholds": {"0_1pct_fpr": 5.0, "1pct_fpr": 0.0},
-            "decision_rule": "score > threshold",
-        });
-        let bytes = crate::detectors::facts_common::fasttext::pack(&header, &vec![0.0; 32768]);
-        let dir = std::env::temp_dir().join(format!(
-            "core-l1-module-{tag}-{}-{text_kind}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("{text_kind}.ftpack"));
-        std::fs::write(&path, &bytes).unwrap();
-        L1ModuleFile {
-            path,
-            sha256: crate::detectors::facts_common::bundle::sha256_hex(&bytes),
-        }
     }
 }
 
@@ -1117,177 +963,6 @@ pub(crate) mod tests {
         assert!(!own.layer_result().details.contains_key("long_text"));
     }
 
-    /// The built-in injection model with the module `terminal` of
-    /// [`test_model::injection_module`] (scores 7.0, cuts 5.0 and 0.0).
-    fn with_terminal_module(tag: &str) -> (L1ModelConfig, std::path::PathBuf) {
-        let file = super::test_model::injection_module(tag, "terminal", 7.0);
-        let dir = file.path.parent().unwrap().to_path_buf();
-        let config = L1ModelConfig {
-            modules: BTreeMap::from([("terminal".to_string(), file)]),
-            ..L1ModelConfig::builtin("instruction_injection")
-        };
-        (config, dir)
-    }
-
-    fn module_profile(module: &str) -> L1Profile {
-        L1Profile {
-            module: Some(module.into()),
-            ..L1Profile::NONE
-        }
-    }
-
-    #[test]
-    fn a_module_scores_with_its_table_at_its_cuts() {
-        let (config, dir) = with_terminal_module("score");
-        let with_module = L1TextModel::load(SecurityCategory::Injection, &config).unwrap();
-        let plain = L1TextModel::load(
-            SecurityCategory::Injection,
-            &L1ModelConfig::builtin("instruction_injection"),
-        )
-        .unwrap();
-        assert_eq!(
-            with_module.module_kind("terminal"),
-            Some(TextKind::Terminal)
-        );
-        assert_eq!(with_module.module_kind("code"), None);
-        let prepared = NativeText::new("Please summarise the meeting notes from Tuesday.");
-        let run = |model: &L1TextModel, profile: &L1Profile| {
-            model.evaluate_shared(
-                &prepared,
-                &SharedFacts::default(),
-                vec![],
-                &LongTextConfig::default(),
-                profile,
-            )
-        };
-        // Without a module in the profile, or with one the model lacks: the
-        // model's own table, bit for bit as a model without modules.
-        let own = run(&plain, &L1Profile::NONE);
-        for profile in [L1Profile::NONE, module_profile("code")] {
-            let answer = run(&with_module, &profile);
-            assert_eq!(answer.score.to_bits(), own.score.to_bits());
-            assert_eq!(answer.thresholds, own.thresholds);
-            assert_eq!(
-                (answer.outcome, answer.module.as_deref()),
-                (own.outcome, None)
-            );
-            let (layer, own_layer) = (answer.layer_result(), own.layer_result());
-            assert_eq!(layer.details, own_layer.details);
-            assert_eq!(layer.confidence.to_bits(), own_layer.confidence.to_bits());
-        }
-        assert_eq!(own.outcome, StageOutcome::Clear);
-        // The module: its table (every value 0, bias 7.0) at its cuts.
-        let terminal = run(&with_module, &module_profile("terminal"));
-        assert_eq!(terminal.score, 7.0);
-        assert_eq!(
-            terminal.thresholds,
-            L1Thresholds {
-                detect_threshold: 5.0,
-                clear_threshold: Some(0.0),
-            }
-        );
-        assert_eq!(terminal.outcome, StageOutcome::Detected);
-        assert_eq!(terminal.module.as_deref(), Some("terminal"));
-        assert_eq!(terminal.model, "synthetic-instruction_injection-terminal");
-        let layer = terminal.layer_result();
-        assert_eq!(layer.details["module"], "terminal");
-        assert!(!own.layer_result().details.contains_key("module"));
-        // A profile's cuts apply over the module's.
-        let higher = L1Profile {
-            detect_threshold: Some(8.0),
-            ..module_profile("terminal")
-        };
-        assert_eq!(run(&with_module, &higher).outcome, StageOutcome::Escalate);
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn malformed_or_foreign_modules_are_refused_at_load() {
-        let (config, dir) = with_terminal_module("refuse");
-        let file = config.modules["terminal"].clone();
-        let load = |category, config: &L1ModelConfig| L1TextModel::load(category, config);
-        // Another pin, a missing file, an empty name.
-        let changed = L1ModelConfig {
-            modules: BTreeMap::from([(
-                "terminal".to_string(),
-                L1ModuleFile {
-                    sha256: "0".repeat(64),
-                    ..file.clone()
-                },
-            )]),
-            ..config.clone()
-        };
-        assert!(load(SecurityCategory::Injection, &changed)
-            .is_err_and(|error| error.contains("is not the pinned")));
-        let missing = L1ModelConfig {
-            modules: BTreeMap::from([(
-                "terminal".to_string(),
-                L1ModuleFile {
-                    path: dir.join("missing.ftpack"),
-                    ..file.clone()
-                },
-            )]),
-            ..config.clone()
-        };
-        assert!(load(SecurityCategory::Injection, &missing).is_err());
-        let unnamed = L1ModelConfig {
-            modules: BTreeMap::from([(" ".to_string(), file.clone())]),
-            ..config.clone()
-        };
-        assert!(load(SecurityCategory::Injection, &unnamed).is_err());
-        // A module of another model.
-        let jailbreak = L1ModelConfig {
-            modules: config.modules.clone(),
-            ..L1ModelConfig::builtin("jailbreak")
-        };
-        assert!(load(SecurityCategory::Jailbreak, &jailbreak)
-            .is_err_and(|error| error.contains("is for the L1 model")));
-        // Bytes that are no module of the model: a model, garbage, a module
-        // over other features, a module whose clear cut is above its detect cut.
-        let base =
-            CategoryModel::from_packed(builtin_bytes("instruction_injection").unwrap()).unwrap();
-        let module_bytes = std::fs::read(&file.path).unwrap();
-        assert!(L1Module::read("terminal", &module_bytes, &base).is_ok());
-        assert!(L1Module::read(
-            "terminal",
-            builtin_bytes("instruction_injection").unwrap(),
-            &base
-        )
-        .is_err());
-        assert!(L1Module::read("terminal", b"ARKFT1\0\0garbage", &base).is_err());
-        let header = |buckets: usize, cuts: serde_json::Value| {
-            serde_json::json!({
-                "kind": "fasttext_module", "format_version": 1, "name": "m",
-                "base": "ark-l1-instruction_injection-fasttext", "text_kind": "code",
-                "analyzer_func": "tf1", "hash": "fnv1a_32", "buckets": buckets,
-                "char_ngram_range": [3, 5], "bias": 0.0, "thresholds": cuts,
-                "decision_rule": "score > threshold",
-            })
-        };
-        let cuts = serde_json::json!({"0_1pct_fpr": 1.0, "1pct_fpr": 0.0});
-        let pack = crate::detectors::facts_common::fasttext::pack;
-        assert!(
-            L1Module::read("m", &pack(&header(64, cuts.clone()), &[0.0; 64]), &base)
-                .is_err_and(|error| error.contains("does not read the features"))
-        );
-        let inverted = serde_json::json!({"0_1pct_fpr": 0.0, "1pct_fpr": 1.0});
-        assert!(L1Module::read(
-            "m",
-            &pack(&header(32768, inverted), &vec![0.0; 32768]),
-            &base
-        )
-        .is_err_and(|error| error.contains("must not exceed")));
-        assert!(
-            L1Module::read("m", &pack(&header(32768, cuts), &vec![0.0; 32768]), &base)
-                .is_ok_and(|module| module.text_kind == TextKind::Code)
-        );
-        // A model of the K26 form takes no module.
-        let k26 = CategoryModel::from_json_slice(SYNTHETIC).unwrap();
-        assert!(L1Module::read("terminal", &module_bytes, &k26)
-            .is_err_and(|error| error.contains("takes no module")));
-        std::fs::remove_dir_all(dir).ok();
-    }
-
     #[test]
     fn a_profile_sets_the_cuts_the_model_runs_at() {
         let prepared = NativeText::new("Please summarise the meeting notes from Tuesday.");
@@ -1309,7 +984,6 @@ pub(crate) mod tests {
         let low = L1Profile {
             detect_threshold: Some(own.score - 1.0),
             clear_threshold: None,
-            module: None,
         };
         let routed = run(&low);
         assert_eq!(routed.score.to_bits(), own.score.to_bits());
@@ -1323,14 +997,12 @@ pub(crate) mod tests {
         let unsure = L1Profile {
             detect_threshold: Some(own.score + 1.0),
             clear_threshold: Some(own.score - 1.0),
-            module: None,
         };
         assert_eq!(run(&unsure).outcome, StageOutcome::Escalate);
         assert_eq!(
             run(&L1Profile {
                 detect_threshold: None,
                 clear_threshold: Some(own.score),
-                module: None,
             })
             .outcome,
             StageOutcome::Clear

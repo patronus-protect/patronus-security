@@ -22,13 +22,6 @@
 //! header (`kind: fasttext_packed`, the folded `bias` and the cuts) and
 //! `buckets` little-endian `f64` values — 8 bytes per bucket instead of the
 //! JSON embeddings, and the same scores bit for bit.
-//!
-//! A module ([`FastTextModel::module_from_packed`]) is a second packed table
-//! of one model for one text kind, in the same layout: header `kind:
-//! fasttext_module` with the model's `name` in `base` and the text kind in
-//! `text_kind`, its own `bias` and cuts, and one value per bucket over the
-//! model's own features (same `buckets`, `char_ngram_range` and analyzer), so
-//! the model's hashes of a text score with either table.
 
 use std::collections::BTreeMap;
 
@@ -40,11 +33,9 @@ use crate::detectors::facts_common::model::{
 };
 use crate::detectors::facts_common::pyjson::py_round;
 use crate::detectors::facts_common::thresholds::L1Thresholds;
-use crate::detectors::orca::TextKind;
 
 const KIND: &str = "fasttext";
 const PACKED_KIND: &str = "fasttext_packed";
-const MODULE_KIND: &str = "fasttext_module";
 const PACKED_MAGIC: &[u8; 8] = b"ARKFT1\0\0";
 const FNV1A_32_OFFSET: u32 = 0x811c_9dc5;
 
@@ -83,21 +74,6 @@ struct PackedHeader {
     #[serde(default)]
     language_thresholds: BTreeMap<String, BTreeMap<String, f64>>,
     decision_rule: String,
-    /// A module's model: the `name` of the packed model it belongs to.
-    #[serde(default)]
-    base: Option<String>,
-    /// A module's text kind.
-    #[serde(default)]
-    text_kind: Option<TextKind>,
-}
-
-/// What a packed module ([`FastTextModel::module_from_packed`]) belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleOf {
-    /// The name of the model whose features the module reads.
-    pub base: String,
-    /// The text kind the module is for.
-    pub text_kind: TextKind,
 }
 
 /// A loaded fastText-type model with the output layer folded into one value
@@ -167,32 +143,8 @@ impl FastTextModel {
 
     /// Parse and validate a packed fastText-type model of the given form
     /// (see the module docs); it scores exactly as the `model.json` it was
-    /// packed from. A module is refused.
+    /// packed from.
     pub fn from_packed(bytes: &[u8], form: ModelForm) -> Result<Self, String> {
-        match Self::read_packed(bytes, form)? {
-            (model, None) => Ok(model),
-            (_, Some(_)) => Err(format!(
-                "packed {} fastText model is a module, not a model",
-                form.label
-            )),
-        }
-    }
-
-    /// Parse and validate a packed module of the given form (see the module
-    /// docs) and what it belongs to. A model is refused.
-    pub fn module_from_packed(bytes: &[u8], form: ModelForm) -> Result<(Self, ModuleOf), String> {
-        match Self::read_packed(bytes, form)? {
-            (module, Some(of)) => Ok((module, of)),
-            (_, None) => Err(format!(
-                "packed {} fastText module is a model, not a module",
-                form.label
-            )),
-        }
-    }
-
-    /// A packed model (`kind: fasttext_packed`) or module (`kind:
-    /// fasttext_module`, with its [`ModuleOf`]).
-    fn read_packed(bytes: &[u8], form: ModelForm) -> Result<(Self, Option<ModuleOf>), String> {
         let label = form.label;
         let invalid = || format!("invalid packed {label} fastText model");
         let rest = bytes.strip_prefix(PACKED_MAGIC).ok_or_else(invalid)?;
@@ -204,19 +156,12 @@ impl FastTextModel {
         let (header, values) = rest.split_at(length);
         let header: PackedHeader = serde_json::from_slice(header)
             .map_err(|error| format!("invalid packed {label} fastText model header: {error}"))?;
-        let module = match (header.kind.as_str(), header.base, header.text_kind) {
-            (PACKED_KIND, None, None) if header.format_version == 1 => None,
-            (MODULE_KIND, Some(base), Some(text_kind)) if header.format_version == 1 => {
-                Some(ModuleOf { base, text_kind })
-            }
-            _ => {
-                return Err(format!(
-                    "unsupported {label} fastText model kind {} format_version {} \
-                     (a module needs base and text_kind, a model neither)",
-                    header.kind, header.format_version
-                ))
-            }
-        };
+        if header.kind != PACKED_KIND || header.format_version != 1 {
+            return Err(format!(
+                "unsupported {label} fastText model kind {} format_version {}",
+                header.kind, header.format_version
+            ));
+        }
         check_form(
             form,
             (&header.analyzer_func, &header.hash, &header.decision_rule),
@@ -228,17 +173,6 @@ impl FastTextModel {
                 "packed {label} fastText model does not hold one value per bucket"
             ));
         }
-        let values: Vec<f64> = values
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|value| f64::from_le_bytes(*value))
-            .collect();
-        if !header.bias.is_finite() || values.iter().any(|value| !value.is_finite()) {
-            return Err(format!(
-                "packed {label} fastText model holds a value that is not finite"
-            ));
-        }
         let what = format!("{label} fastText model");
         let language_thresholds = header
             .language_thresholds
@@ -247,15 +181,19 @@ impl FastTextModel {
                 L1Thresholds::from_model(cuts, form, &what).map(|cuts| (language.clone(), cuts))
             })
             .collect::<Result<_, _>>()?;
-        let model = Self {
+        Ok(Self {
             thresholds: L1Thresholds::from_model(&header.thresholds, form, &what)?,
             language_thresholds,
             name: header.name,
             char_ngrams: (header.char_ngram_range[0], header.char_ngram_range[1]),
-            values,
+            values: values
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|value| f64::from_le_bytes(*value))
+                .collect(),
             bias: header.bias,
-        };
-        Ok((model, module))
+        })
     }
 
     /// Model name recorded in `model.json`.
@@ -437,21 +375,6 @@ impl FastTextModel {
         });
         counts
     }
-}
-
-/// The packed bytes of `header` (a [`PackedHeader`] as JSON) and `values`,
-/// for test fixtures of packed models and modules.
-#[cfg(any(test, feature = "test-util"))]
-#[doc(hidden)]
-pub fn pack(header: &serde_json::Value, values: &[f64]) -> Vec<u8> {
-    let header = header.to_string();
-    let mut bytes = PACKED_MAGIC.to_vec();
-    bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(header.as_bytes());
-    values
-        .iter()
-        .for_each(|value| bytes.extend_from_slice(&value.to_le_bytes()));
-    bytes
 }
 
 /// Refuse a model whose analyzer, hash, decision rule, n-gram range or
@@ -782,97 +705,5 @@ mod tests {
         assert!(FastTextModel::from_json_slice(shape.to_string().as_bytes(), FORM).is_err());
         assert!(is_fasttext(&bad));
         assert!(!is_fasttext(&serde_json::json!({"format_version": 2})));
-    }
-
-    /// A packed header of `kind` over two buckets, with `extra` keys.
-    fn packed_header(kind: &str, extra: serde_json::Value) -> serde_json::Value {
-        let mut header = serde_json::json!({
-            "kind": kind, "format_version": 1, "name": "toy-terminal", "analyzer_func": "tf1",
-            "hash": "fnv1a_32", "buckets": 2, "char_ngram_range": [3, 4], "bias": 0.5,
-            "thresholds": {"ask": 0.0, "block": 1.0}, "decision_rule": "score > threshold",
-        });
-        header
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        header
-    }
-
-    #[test]
-    fn a_module_is_a_packed_table_of_its_model_for_one_text_kind() {
-        let of = serde_json::json!({"base": "toy", "text_kind": "terminal"});
-        let bytes = pack(&packed_header(MODULE_KIND, of.clone()), &[3.0, -1.0]);
-        let (module, read) = FastTextModel::module_from_packed(&bytes, FORM).unwrap();
-        assert_eq!(
-            read,
-            ModuleOf {
-                base: "toy".into(),
-                text_kind: TextKind::Terminal,
-            }
-        );
-        assert_eq!((module.name(), module.buckets()), ("toy-terminal", 2));
-        // The module scores the same hashes with its own table.
-        let base = model(2);
-        let hashes = [0u32, 2, 1];
-        let base_logit = base.logit_hashed(&hashes, |_| {});
-        let module_logit = module.logit_hashed(&hashes, |_| {});
-        assert_eq!(module_logit, (3.0 + 3.0 - 1.0) / 3.0 + 0.5);
-        assert_ne!(module_logit, base_logit);
-        // A module is no model and a model no module.
-        assert!(FastTextModel::from_packed(&bytes, FORM)
-            .is_err_and(|error| error.contains("is a module")));
-        let plain = pack(
-            &packed_header(PACKED_KIND, serde_json::json!({})),
-            &[3.0, -1.0],
-        );
-        assert!(FastTextModel::from_packed(&plain, FORM).is_ok());
-        assert!(FastTextModel::module_from_packed(&plain, FORM)
-            .is_err_and(|error| error.contains("is a model")));
-    }
-
-    #[test]
-    fn malformed_packs_are_refused_at_load() {
-        let of = serde_json::json!({"base": "toy", "text_kind": "terminal"});
-        let refused = |header: serde_json::Value, values: &[f64]| {
-            FastTextModel::module_from_packed(&pack(&header, values), FORM).is_err()
-                && FastTextModel::from_packed(&pack(&header, values), FORM).is_err()
-        };
-        // A module without its model or text kind, a model with them, an
-        // unknown text kind or version.
-        assert!(refused(
-            packed_header(MODULE_KIND, serde_json::json!({"base": "toy"})),
-            &[0.0, 0.0]
-        ));
-        assert!(refused(packed_header(PACKED_KIND, of.clone()), &[0.0, 0.0]));
-        assert!(refused(
-            packed_header(
-                MODULE_KIND,
-                serde_json::json!({"base": "toy", "text_kind": "shell"})
-            ),
-            &[0.0, 0.0]
-        ));
-        assert!(refused(
-            packed_header(
-                MODULE_KIND,
-                serde_json::json!({"base": "toy", "text_kind": "code", "format_version": 2})
-            ),
-            &[0.0, 0.0]
-        ));
-        // Too few or too many values, and values that are not finite.
-        assert!(refused(packed_header(MODULE_KIND, of.clone()), &[0.0]));
-        assert!(refused(packed_header(MODULE_KIND, of.clone()), &[0.0; 3]));
-        assert!(refused(
-            packed_header(MODULE_KIND, of.clone()),
-            &[f64::NAN, 0.0]
-        ));
-        assert!(refused(
-            packed_header(MODULE_KIND, of.clone()),
-            &[f64::INFINITY, 0.0]
-        ));
-        // A header longer than the bytes, and no magic.
-        let mut short = pack(&packed_header(MODULE_KIND, of), &[0.0, 0.0]);
-        short[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(FastTextModel::module_from_packed(&short, FORM).is_err());
-        assert!(FastTextModel::module_from_packed(b"ARKFT2\0\0", FORM).is_err());
     }
 }

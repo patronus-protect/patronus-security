@@ -6,7 +6,6 @@
 //! here mean "use the host default".
 use std::collections::HashMap;
 use std::num::NonZeroU64;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -311,7 +310,7 @@ pub struct ConditionalPipelineGate {
     pub l3_policy: Option<L3PipelinePolicy>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// What a conditional gate does when its `when` holds.
 pub enum GateAction {
@@ -343,31 +342,24 @@ impl GateAction {
 /// `cascade.modules.<category>.l1_model` names them. An unset cut keeps the
 /// cut in effect for the text (the model's own, the configured one, or the
 /// text language's). A score above the detect cut is detected even where it
-/// is not above the clear cut. `module` names one of the model's modules
-/// (`l1_model.modules`, for the text kind the gate's `when` requires): the
-/// model then scores with the module's table at the module's cuts, and the
-/// profile's cuts apply over those.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// is not above the clear cut.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct L1Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detect_threshold: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_threshold: Option<f64>,
-    /// The module the model scores with; shared, so a route copies no text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub module: Option<Arc<str>>,
 }
 
 impl L1Profile {
-    /// The profile that sets no cut and no module.
+    /// The profile that sets no cut.
     pub const NONE: Self = Self {
         detect_threshold: None,
         clear_threshold: None,
-        module: None,
     };
 
-    /// Whether the profile sets no cut and no module.
+    /// Whether the profile sets no cut.
     pub fn is_none(&self) -> bool {
         *self == Self::NONE
     }
@@ -380,27 +372,17 @@ impl L1Profile {
         }
     }
 
-    /// This profile with the cuts and the module `later` sets over it.
+    /// This profile with the cuts `later` sets over it.
     fn merge(&mut self, later: &Self) {
         self.detect_threshold = later.detect_threshold.or(self.detect_threshold);
         self.clear_threshold = later.clear_threshold.or(self.clear_threshold);
-        if later.module.is_some() {
-            self.module.clone_from(&later.module);
-        }
     }
 
-    /// Refuse a profile that sets no cut and no module, an empty module
-    /// name, a cut that is not finite and a clear cut above the detect cut.
+    /// Refuse a profile that sets no cut, a cut that is not finite and a
+    /// clear cut above the detect cut.
     fn validate(&self) -> Result<(), String> {
         if self.is_none() {
-            return Err("conditional profile sets no cut and no module".to_string());
-        }
-        if self
-            .module
-            .as_deref()
-            .is_some_and(|name| name.trim().is_empty())
-        {
-            return Err("conditional profile module must not be empty".to_string());
+            return Err("conditional profile sets no cut".to_string());
         }
         if [self.detect_threshold, self.clear_threshold]
             .into_iter()
@@ -422,14 +404,13 @@ impl L1Profile {
 }
 
 /// How one category's L1 model runs in one scan ([`LayerExecution::l1_route`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct L1Route {
     /// Whether the L1 model runs: not when the `models` gate
     /// `l1_model:<category>` is off or a normal L1 gate's `when` fails.
     pub l1_model: bool,
-    /// The cuts and the module of the matching L1 profile gates, the later
-    /// ones over the earlier ones; no module where the `models` gate
-    /// `l1_module:<category>` is off.
+    /// The cuts of the matching L1 profile gates, the later ones over the
+    /// earlier ones.
     #[serde(default, skip_serializing_if = "L1Profile::is_none")]
     pub profile: L1Profile,
 }
@@ -456,10 +437,6 @@ impl Default for L1Route {
 /// The `models` gate key prefix of a category's L1 model:
 /// `l1_model:<category>` (for example `l1_model:injection`).
 pub const L1_MODEL_GATE: &str = "l1_model:";
-
-/// The `models` gate key prefix of a category's L1 modules:
-/// `l1_module:<category>` off keeps the category's L1 model on its own table.
-pub const L1_MODULE_GATE: &str = "l1_module:";
 
 /// The pipeline of the scan's text kind in the gate results
 /// ([`text_kind_result`]), which `text_kind` conditions read.
@@ -689,7 +666,6 @@ impl ScanGateMatrix {
         for gate in &gates {
             gate.validate()?;
         }
-        check_l1_modules(&gates, &self.cascade)?;
         self.conditional = gates;
         Ok(())
     }
@@ -712,15 +688,6 @@ impl ScanGateMatrix {
             .models
             .iter()
             .any(|(id, &on)| !on && id.strip_prefix(L1_MODEL_GATE) == Some(module.as_str()))
-    }
-
-    /// Whether the `models` gate lets `module`'s L1 model score with a
-    /// module: no `l1_module:<module>` entry turns them off.
-    pub fn allows_l1_module(&self, module: SecurityCategory) -> bool {
-        !self
-            .models
-            .iter()
-            .any(|(id, &on)| !on && id.strip_prefix(L1_MODULE_GATE) == Some(module.as_str()))
     }
 
     /// Whether any gate can route an L1 model away from
@@ -879,10 +846,7 @@ const DEGRADED_FACTOR_REMOVED: &str = "l3_policy.degraded_factor was removed: wh
 impl<'de> Deserialize<'de> for ScanGateMatrix {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let keys = serde_json::Map::<String, Value>::deserialize(deserializer)?;
-        let gates =
-            ScanGateMatrix::deserialize(Value::Object(keys)).map_err(serde::de::Error::custom)?;
-        check_l1_modules(&gates.conditional, &gates.cascade).map_err(serde::de::Error::custom)?;
-        Ok(gates)
+        ScanGateMatrix::deserialize(Value::Object(keys)).map_err(serde::de::Error::custom)
     }
 }
 
@@ -891,42 +855,6 @@ impl Serialize for ScanGateMatrix {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ScanGateMatrix::serialize(self, serializer)
     }
-}
-
-/// Refuse an L1 profile gate of `conditional` whose module its category's L1
-/// model in `cascade` does not have, or whose `when` can hold for a text of
-/// another kind than the module's ([`GateExpression::only_for_text_kind`]).
-fn check_l1_modules(
-    conditional: &[ConditionalPipelineGate],
-    cascade: &super::Cascade,
-) -> Result<(), String> {
-    for gate in conditional {
-        let GateAction::Profile(L1Profile {
-            module: Some(name), ..
-        }) = &gate.action
-        else {
-            continue;
-        };
-        let pipeline = gate.pipeline.as_deref().unwrap_or_default();
-        let kind = pipeline
-            .parse::<SecurityCategory>()
-            .ok()
-            .and_then(|category| cascade.l1_model(category))
-            .and_then(|model| model.module_kind(name))
-            .ok_or_else(|| {
-                format!(
-                    "conditional profile module {name}: the {pipeline} L1 model has no such module"
-                )
-            })?;
-        if !gate.when.only_for_text_kind(kind) {
-            return Err(format!(
-                "conditional profile module {name} is for {kind} text: its gate's when needs \
-                 {{\"text_kind\": [\"{kind}\"]}}",
-                kind = kind.as_str()
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn conditional_gates<'de, D: serde::Deserializer<'de>>(
@@ -1194,16 +1122,6 @@ impl GateExpression {
         }
     }
 
-    /// Whether the expression holds only for a text of `kind`: a
-    /// `text_kind` condition of that kind alone, or an `all` with one.
-    fn only_for_text_kind(&self, kind: TextKind) -> bool {
-        match self {
-            Self::TextKind(kinds) => kinds.iter().all(|&own| own == kind),
-            Self::All(items) => items.iter().any(|item| item.only_for_text_kind(kind)),
-            Self::Any(_) | Self::Not(_) | Self::Metadata(_) | Self::Result(_) => false,
-        }
-    }
-
     /// Whether the expression reads results of `pipeline` anywhere.
     fn reads_results_of(&self, pipeline: &str) -> bool {
         match self {
@@ -1382,9 +1300,8 @@ impl LayerExecution {
     /// L1 model answer): it runs while the `models` gate `l1_model:<module>`
     /// is not off ([`ScanGateMatrix::allows_l1_model`]) and every normal L1
     /// gate of the module holds; the profiles of the module's L1 profile
-    /// gates that hold set its cuts and module, in the gates' order, each
-    /// later one over an earlier one; the `models` gate `l1_module:<module>`
-    /// off drops the module. The rules run regardless. Without a text kind in
+    /// gates that hold set its cuts, in the gates' order, each later cut
+    /// over an earlier one. The rules run regardless. Without a text kind in
     /// `results` (routing off) an L1 gate that reads the text kind does
     /// nothing, so routing off runs every L1 model as without such gates.
     pub fn l1_route(
@@ -1418,9 +1335,6 @@ impl LayerExecution {
             if let GateAction::Profile(profile) = &gate.action {
                 route.profile.merge(profile);
             }
-        }
-        if !gates.allows_l1_module(module) {
-            route.profile.module = None;
         }
         route
     }
