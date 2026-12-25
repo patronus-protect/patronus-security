@@ -15,10 +15,10 @@ export interface Settings {
    */
   injectionCuts: InjectionCuts;
   /**
-   * At the `fast` cuts, the score up to which the injection model clears shell output without Wolf
-   * Edge; unset: as for any other text. Above `SHELL_CLEAR_MAX` Ark Core refuses it.
+   * In front of Wolf Edge, Orca Sonar Commander tells the kind of each text (terminal output, code, web
+   * page, ...), and the injection model reads it with its module for that kind (Ark Core's `routing`).
    */
-  shellClear?: number;
+  routing: boolean;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -53,8 +53,6 @@ export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
 export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard"] as const;
-/** Just below the lowest detect cut of the injection model (German, 3.42). */
-export const SHELL_CLEAR_MAX = 3;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
@@ -65,7 +63,7 @@ type Check = (typeof CHECKS)[number];
 export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
-  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
+  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", routing: false, tigerGuard: true,
   modelDir: "", download: true, cwd: "",
   privacyCategories: [...PRIVACY_CATEGORIES],
   // Exfiltration is off by default, as in Ark Core's presets: its model reports ordinary messages with an address too often.
@@ -164,8 +162,8 @@ export class Guard {
   }
 
   /** The scanner of one check; built on first use (loading its models), then shared. */
-  private scanner(name: Check, shellOutput = false): Scanner {
-    const config = this.config(name, shellOutput);
+  private scanner(name: Check): Scanner {
+    const config = this.config(name);
     const key = JSON.stringify(config);
     let scanner = scanners.get(key);
     if (!scanner) {
@@ -178,7 +176,6 @@ export class Guard {
   /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
   load(): void {
     for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
-    if (this.on("security") && this.settings.shellClear !== undefined) this.scanner("security", true);
     if (this.settings.shell) this.scanner("shell");
   }
 
@@ -189,28 +186,25 @@ export class Guard {
     return this.settings[name] && classes.length > 0;
   }
 
-  /**
-   * The Core configuration of one check: its classes and models, with `scannerConfig` laid over it.
-   * `shellOutput`: security for the output of a shell command, with `shellClear`.
-   */
-  config(name: Check, shellOutput = false): Config {
-    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, shellClear } = this.settings;
+  /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
+  config(name: Check): Config {
+    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, routing } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
     // Ark Core refuses `cuts` without Wolf, so a `scannerConfig` that switches Wolf off drops them.
     const laid = mergeConfig({ max_level: "l3", wolf: {} }, this.overrides.security);
     const inFront = wolf && (laid.max_level ?? "l3") === "l3" && "wolf" in laid && laid.l3 !== false;
     // In front of Wolf Edge, the injection model uses `injectionCuts`; without Wolf, its own cuts.
-    const injection = { cuts, ...(shellOutput && cuts === "fast" && shellClear !== undefined ? { clear_threshold: shellClear } : {}) };
     const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
-      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && inFront ? injection : {}) } }]));
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && inFront ? { cuts } : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":
         config = { categories: this.settings.privacyCategories };
         break;
       case "security":
-        // Wolf Defender checks injections only.
+        // Wolf Defender checks injections only. Without it the injection model has no modules to route to.
         config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
+          ...(routing && inFront ? { routing: { enabled: true } } : {}),
           ...(wolf
             ? { max_level: "l3", wolf: { model: "edge", ...this.windows() }, download_categories: ["injection"] } : {}) };
         break;
@@ -226,9 +220,9 @@ export class Guard {
     return mergeConfig(config, this.overrides[name]);
   }
 
-  private detected(name: "security" | "moderation", text: string, shellOutput: boolean): string[] {
+  private detected(name: "security" | "moderation", text: string): string[] {
     // A line break at the end alone can turn a short harmless text into a finding.
-    const report: Report = this.scanner(name, shellOutput).scan(text.trim());
+    const report: Report = this.scanner(name).scan(text.trim());
     return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
   }
 
@@ -241,10 +235,10 @@ export class Guard {
   }
 
   /** Withhold the text if a check finds something, else mask its personal data and secrets. */
-  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean, shellOutput = false): Checked {
+  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const found = this.detected(name, text, shellOutput);
+      const found = this.detected(name, text);
       if (found.length) return { text, found, blocked: true };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
@@ -276,8 +270,8 @@ export class Guard {
   }
 
   /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
-  toolResult(text: string, shellOutput = false): Checked {
-    return this.check(text, ["security"], true, shellOutput);
+  toolResult(text: string): Checked {
+    return this.check(text, ["security"], true);
   }
 
   /** The model's answer, before the user reads it. */

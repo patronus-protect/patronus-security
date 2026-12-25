@@ -2,8 +2,8 @@
 // What the three Patronus Pi packages share beyond ../../common/agent.ts: flags, session start and messages.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { Checker, LIST, NOTE, SHELL_CLEAR, type Check, type Host } from "./agent.ts";
-import { DEFAULTS, Guard, INJECTION_CUTS, SHELL_CLEAR_MAX } from "./guard.ts";
+import { Checker, LIST, NOTE, type Check, type Host } from "./agent.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS } from "./guard.ts";
 
 /** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
 const LOAD_AFTER_MS = 1000;
@@ -20,8 +20,8 @@ export class Patronus {
     this.pi = pi;
     this.checker = new Checker(check, () => ({ classes: pi.getFlag(`patronus-${check}`),
       wolf: pi.getFlag("patronus-no-wolf") !== true, tigerGuard: pi.getFlag("patronus-no-tiger") !== true,
-      injectionCuts: pi.getFlag("patronus-cuts"), shellClear: pi.getFlag("patronus-shell-clear") }),
-    (settings) => new Guard(settings), { injectionCuts: "--patronus-cuts", shellClear: "--patronus-shell-clear" });
+      injectionCuts: pi.getFlag("patronus-cuts") }),
+    (settings) => new Guard(settings), "--patronus-cuts");
     pi.registerFlag(`patronus-${check}`, { type: "string",
       description: `Classes Patronus ${this.checker.name} checks, comma-separated (default ${DEFAULTS[LIST[check]].join(",")})` });
     for (const flag of flags) {
@@ -31,8 +31,6 @@ export class Patronus {
     if (flags.includes("wolf")) {
       pi.registerFlag("patronus-cuts", { type: "string",
         description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")} (default ${DEFAULTS.injectionCuts})` });
-      pi.registerFlag("patronus-shell-clear", { type: "string",
-        description: `At the fast cuts, the score up to which shell output passes without Wolf, up to ${SHELL_CLEAR_MAX}, or off (default ${SHELL_CLEAR})` });
     }
     pi.on("session_start", (_event, ctx) => {
       this.checker.reset();

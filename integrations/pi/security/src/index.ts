@@ -7,9 +7,6 @@ import { CommandLog, NOTE, textOf } from "./shared/agent.ts";
 import type { Guard } from "./shared/guard.ts";
 import { Patronus } from "./shared/patronus.ts";
 
-// The tools whose output is that of a shell command.
-const SHELLS = ["bash", "powershell"];
-
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "security", ["wolf"]);
   let log = new CommandLog();
@@ -18,7 +15,7 @@ export default function (pi: ExtensionAPI) {
 
   const withheld = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
   pi.on("tool_result", (event, ctx) => patronus.run(ctx, (guard) => {
-    const checked = guard.toolResult(textOf(event.content), SHELLS.includes(event.toolName));
+    const checked = guard.toolResult(textOf(event.content));
     return checked.blocked ? withheld(NOTE.tool(checked.found)) : undefined;
   }, withheld));
 
