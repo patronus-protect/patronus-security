@@ -6,8 +6,7 @@ use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
-    native::NATIVE_CATEGORIES,
-    parse_each, ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory,
+    parse_each, ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
 use std::{
@@ -135,7 +134,7 @@ impl Scanner {
             .lock()?
             .scan_with_control(
                 &text,
-                categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
                 options.metadata.as_ref(),
                 &control,
             )
