@@ -56,7 +56,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   It costs nothing beyond Orca's one pass and needs `routing.enabled`; without it the config is
   refused.
 - **Routing in Ark:** `routing: {"enabled": true}` now works in Ark too. Orca loads at warmup and
-  reads each text on L1 before the L1 models, the L1 gates route by its text kind, scan reports
+  reads a text on L1 before the L1 models when a scanned category reads its labels (as in Ark
+  Core), the L1 gates route by its text kind, scan reports
   carry `routing`, and `sensitive_document` comes from Orca's topics as in Ark Core. With routing
   off nothing changes.
 - **Routing in the HTTP API:** with `routing` on in the pipeline, `/v1/scan/sync` jobs of
