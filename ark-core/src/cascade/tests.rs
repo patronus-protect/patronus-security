@@ -1568,6 +1568,62 @@ fn run_modules(
 }
 
 #[test]
+fn with_routing_alone_a_text_scores_with_the_builtin_module_of_its_kind() {
+    use crate::detectors::orca::TextKind;
+    use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
+    let module = SecurityCategory::Injection;
+    // No gate of any kind: only the text kind picks the module.
+    let mut gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({})).unwrap();
+    gates.cascade.l1_models.insert(
+        module,
+        std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast)),
+    );
+    assert!(!gates.routes_l1());
+    let levels = LayerExecution::with_gates(SecurityLevel::L3, gates);
+    let engine = crate::native::NativeEngine::new(&[module]);
+    let text = "total 8\ndrwxr-xr-x 2 dev dev 4096 Dec 24 10:00 src\n";
+    let prepared = crate::threat::NativeText::new(text);
+    let control = ScanControl::default();
+    let native = engine
+        .scan_module(module, &prepared, levels.gates(), &control)
+        .unwrap();
+    let scored_with = |text_kind: Option<(TextKind, f64)>| {
+        let mut l3 = Modules {
+            attacks: Vec::new(),
+            passes: Vec::new(),
+        };
+        let decisions = run_cascade(
+            &levels,
+            &serde_json::Value::Null,
+            CascadeHost {
+                l1: L1Host {
+                    engine: &engine,
+                    host_ran: &[],
+                    tokenizer: None,
+                    token_offsets: &mut Vec::new(),
+                    text_kind,
+                },
+                l2: &mut [],
+                l3: Some(&mut l3),
+            },
+            &prepared,
+            &[module],
+            &native,
+            &control,
+        )
+        .unwrap();
+        decisions[0].layers[0].details.get("module").cloned()
+    };
+    assert_eq!(
+        scored_with(Some((TextKind::Terminal, 0.9))),
+        Some(serde_json::json!("terminal"))
+    );
+    // Routing off, or a kind without a module: the model's own table.
+    assert_eq!(scored_with(None), None);
+    assert_eq!(scored_with(Some((TextKind::Code, 0.9))), None);
+}
+
+#[test]
 fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
     let modules = [SecurityCategory::Injection, SecurityCategory::Jailbreak];
     // Every module escalates: no rule finding and no clear cut.

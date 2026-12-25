@@ -127,10 +127,11 @@ pub struct Routing {
 }
 
 impl Routing {
-    /// Set [`Self::profiles`]: the L1 route of each of `modules` that the
-    /// L1 gates of `execution` change for `metadata`, the L1 results
-    /// `native` and this text kind ([`crate::cascade::l1_routes`]); none
-    /// when no gate routes L1. Core's scanner and Ark's gateway report it.
+    /// Set [`Self::profiles`]: the L1 route of each of `modules` that this
+    /// text kind (its built-in module) and the L1 gates of `execution`
+    /// change for `metadata` and the L1 results `native`
+    /// ([`crate::cascade::l1_routes`]). Core's scanner and Ark's gateway
+    /// report it.
     pub fn route(
         &mut self,
         execution: &crate::cascade::LayerExecution,
@@ -138,9 +139,6 @@ impl Routing {
         modules: &[crate::SecurityCategory],
         native: &[crate::NativeResult],
     ) {
-        if !execution.gates().routes_l1() {
-            return;
-        }
         let results =
             crate::cascade::l1_route_results(native, Some((self.text_kind, self.p.text_kind)));
         self.profiles = modules
