@@ -164,6 +164,9 @@ on 24 large `git status` outputs (250 changed or 400 new files in 12 public repo
 | One model for all texts | 17.0 % | 58.2 % | 1 | 19 of 24 |
 | A model per kind of text (default) | 4.4 % | 63.9 % | 0 | 1 of 24 |
 
+The check of those `git status` outputs took 0.1 s on average and 0.8 s at most, on one thread. Long recursive
+listings (`ls -laR`, 300 lines) go to Wolf more often: 0.8 s on average, 3.7 s at most.
+
 Many hidden attacks still pass: do not rely on this check alone. `--patronus-no-wolf` switches Orca off too.
 
 By default Ark Core runs each model on one ONNX thread and reads Wolf's windows of a long text one after
@@ -178,19 +181,20 @@ An unusable value gives a warning and Ark Core's default.
 
 ### Memory
 
-Only what is switched on is loaded. The next release of Ark Core, not on npm yet, needs less memory. Memory of
-the checks on top of Node's own 82 MB, after loading and after 32 texts, one of them 16,000 characters long:
+Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.2, on top of Node's own 86 MB, after
+loading and after 32 texts, one of them 16,000 characters long:
 
-| Packages and flags | Ark Core 0.2.1: loaded | after 32 texts | Next release: loaded | after 32 texts |
-|---|---:|---:|---:|---:|
-| Privacy | 100 MB | 145 MB | 101 MB | 145 MB |
-| Security | 281 MB | 343 MB | 197 MB | 248 MB |
-| Security with `--patronus-no-wolf` | 179 MB | 220 MB | 83 MB | 126 MB |
-| Moderation | 237 MB | 291 MB | 112 MB | 136 MB |
-| Moderation with `--patronus-no-tiger` | 145 MB | 199 MB | 21 MB | 41 MB |
-| All three | 491 MB | 671 MB | 296 MB | 417 MB |
-| All three with `--patronus-no-wolf --patronus-no-tiger` | 338 MB | 496 MB | 150 MB | 243 MB |
-| All three with `--patronus-cuts wolf` | 485 MB | 1,016 MB | 291 MB | 762 MB |
+| Packages and flags | Loaded | After 32 texts |
+|---|---:|---:|
+| Privacy | 99 MB | 149 MB |
+| Security | 209 MB | 293 MB |
+| Security with `--patronus-no-wolf` | 82 MB | 126 MB |
+| Security with `--patronus-cuts wolf` | 209 MB | 618 MB |
+| Moderation | 110 MB | 134 MB |
+| Moderation with `--patronus-no-tiger` | 19 MB | 42 MB |
+| All three | 309 MB | 465 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 149 MB | 246 MB |
+| All three with `--patronus-cuts wolf` | 309 MB | 790 MB |
 
 Measured with the packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself.
 

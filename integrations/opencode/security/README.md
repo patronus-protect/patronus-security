@@ -51,7 +51,7 @@ OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security-prompt-injection
 
 OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-security-prompt-injection", "options": { "injectionCuts": "wolf" } }] }`
 
-**The default lets most hidden attacks through.** In the output of commands it stopped 136 of 500 public
+**The default lets most hidden attacks through.** In the output of commands it stopped 146 of 500 public
 attacks by default and 440 of 500 with `"wolf"`, with 7 and 15 false alarms on 500 harmless texts
 ([measured](https://github.com/patronus-protect/patronus-security/blob/main/integrations/opencode/COMPARISON.md)).
 Use `"wolf"` if the agent reads pages or files you do not trust.

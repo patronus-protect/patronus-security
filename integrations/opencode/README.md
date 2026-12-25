@@ -70,7 +70,7 @@ and 500 public prompt attacks in tool results; harmless commands stopped, of 30:
 
 | Plugin | Secrets | Personal data | Dangerous commands | Harmless commands | Prompt attacks |
 |---|---:|---:|---:|---:|---:|
-| **Patronus**, default | **100** | **94** | **30** | 7 | 132–151 |
+| **Patronus**, default | **100** | **94** | **30** | 7 | 135–151 |
 | **Patronus**, `injectionCuts: "wolf"` | **100** | **94** | **30** | 7 | **439–443** |
 | opencode-v2-guard | 61 | 28 | 10 | 2 | 18 |
 | cc-safety-net | – | – | 24 | **1** | – |
