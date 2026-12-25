@@ -115,11 +115,10 @@ macro_rules! injection_module {
     };
 }
 
-/// The modules built into Core, one per text kind. Each is the model trained
-/// again with benign text of its kind added, with a cut set for each way the
-/// model runs in front of Wolf (`fast`, `wolf`, `wolf_hard`). At each set,
-/// measured in front of Wolf with the line bag, the module scores its kind at
-/// every set.
+/// The modules built into Core, one each for terminal output, code and web
+/// pages; documents and general text keep the model. Each is the model
+/// trained again with benign text of its kind added, with a cut set for each
+/// way the model runs in front of Wolf (`fast`, `wolf`, `wolf_hard`).
 pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
     BuiltinModule {
         model: WOLF_MODEL,
@@ -138,18 +137,6 @@ pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
         name: "web",
         kinds: &[TextKind::Web],
         bytes: injection_module!("web"),
-    },
-    BuiltinModule {
-        model: WOLF_MODEL,
-        name: "documents",
-        kinds: &[TextKind::Documents],
-        bytes: injection_module!("documents"),
-    },
-    BuiltinModule {
-        model: WOLF_MODEL,
-        name: "general",
-        kinds: &[TextKind::General],
-        bytes: injection_module!("general"),
     },
 ];
 
@@ -1687,7 +1674,7 @@ pub(crate) mod tests {
             };
             L1TextModel::load(SecurityCategory::Injection, &config).unwrap()
         };
-        let kinds = ["terminal", "code", "web", "documents", "general"];
+        let kinds = ["terminal", "code", "web"];
         let modules = |model: &L1TextModel| {
             kinds
                 .iter()
@@ -1697,7 +1684,7 @@ pub(crate) mod tests {
         // In front of Wolf every kind scores with its module, at every set.
         for cuts in [L1Cuts::Fast, L1Cuts::Wolf, L1Cuts::WolfHard] {
             let model = at(cuts);
-            assert_eq!(modules(&model), 5, "{cuts:?}");
+            assert_eq!(modules(&model), 3, "{cuts:?}");
             for name in kinds {
                 assert_eq!(model.module_kind(name).unwrap().as_str(), name);
             }

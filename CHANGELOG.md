@@ -39,7 +39,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decides detection. One injected line in long benign output then goes to Wolf instead of being
   cleared. The L1 model's layer shows it in `details.line_bag`. Without a module nothing changes.
 - **Built-in L1 modules per text kind (Ark Core):** in front of Wolf, the built-in injection model
-  loads one module per text kind (terminal, code, web, documents, general), each with a default
+  loads one module each for terminal output, code and web pages, each with a default
   L1 profile gate for its kind, so with routing on each scores its kind; your L1 profile gates
   apply over the default gates and
   `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and

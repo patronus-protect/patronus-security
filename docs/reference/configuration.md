@@ -195,9 +195,9 @@ configure under the same name replaces the shipped file. The `models` gate `l1_m
 off keeps the model on its own table. With routing off, or without Wolf behind the model, nothing
 changes.
 
-Each text kind (`terminal`, `code`, `web`, `documents`, `general`) has its own module, and each
-module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`, so in front of Wolf every
-text is scored by the module of its kind.
+Terminal output, code and web pages each have their own module (`terminal`, `code`, `web`), and
+each module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`. Documents and general
+text keep the model's own table.
 
 Each module is the model trained again with benign text of its kind added. The modules take
 about 256 KiB of memory each.
