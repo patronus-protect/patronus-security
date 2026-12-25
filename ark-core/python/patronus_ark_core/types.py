@@ -94,7 +94,8 @@ class ModuleDecision(TypedDict):
 class RoutingLabels(TypedDict):
     """What kind of text it is, from Orca Sonar Commander."""
     topics: list[str]
-    """One to three topics in class order, at least the most likely one."""
+    """The topics in class order: the most likely one and every other one at or above its own
+    threshold (one to three on almost every text, no fixed upper count)."""
     form: str
     contains_document: bool
     format: str

@@ -67,7 +67,7 @@ and before the L1 models, and it changes no rule result. The report then carries
 ```python
 {
     "labels": {
-        "topics": ["finance"],          # one to three topics, at least the most likely one
+        "topics": ["finance"],          # the most likely topic and every other one over its threshold
         "form": "message",              # the document type
         "contains_document": False,     # whether a request carries a pasted document
         "format": "email",              # the layout

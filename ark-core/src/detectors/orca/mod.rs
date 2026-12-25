@@ -227,7 +227,10 @@ impl TextKind {
 /// What kind of text it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutingLabels {
-    /// One to three topics in class order, at least the most likely one.
+    /// The topics in class order: the most likely one and every other one at
+    /// or above its own threshold, as the published reference (`block.py`)
+    /// picks them; the topic heads are independent, so there is no fixed
+    /// upper count (one to three on almost every text).
     pub topics: Vec<String>,
     /// The document type (`user_request`, `message`, `contract_policy`, ...).
     pub form: String,
