@@ -230,7 +230,9 @@ pub fn request_gates(
     }
     keys.insert("cascade".into(), cascade);
     let conditional = keys.contains_key("conditional");
-    let mut gates = ScanGateMatrix::deserialize(serde_json::Value::Object(keys))?;
+    // The trait's deserializer, not the inherent one `remote` generates: it
+    // checks the gates against the cascade's L1 modules.
+    let mut gates = <ScanGateMatrix as Deserialize>::deserialize(serde_json::Value::Object(keys))?;
     default_unless_set(conditional, &mut gates);
     Ok(gates)
 }
@@ -763,6 +765,27 @@ mod tests {
         assert!(keys(serde_json::json!({"conditional": []})).is_empty());
         let explicit = GatewayConfig::default().with_gates(ScanGateMatrix::default());
         assert!(explicit.core.gates.conditional.is_empty());
+    }
+
+    /// A request's gates are checked against the cascade's L1 modules, as a
+    /// config's are: a module picked for another text kind is refused.
+    #[test]
+    fn request_gates_check_the_l1_modules() {
+        let configured: ScanGateMatrix = serde_json::from_value(serde_json::json!({
+            "cascade": {"modules": {"injection": {"l1_model": {
+                "builtin": "instruction_injection", "cuts": "fast",
+            }}}},
+        }))
+        .unwrap();
+        let gate = |kind: &str| {
+            serde_json::json!({"conditional": [{
+                "level": "l1", "pipeline": "injection", "when": {"text_kind": [kind]},
+                "action": {"profile": {"module": "terminal"}},
+            }]})
+        };
+        let keys = |json: serde_json::Value| json.as_object().unwrap().clone();
+        assert!(request_gates(&configured, keys(gate("terminal"))).is_ok());
+        assert!(request_gates(&configured, keys(gate("code"))).is_err());
     }
 
     /// The default gates cancel the pipelines Ark runs an L3 for but GLiNER.
