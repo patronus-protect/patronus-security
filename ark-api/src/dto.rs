@@ -39,6 +39,7 @@ impl SyncJobDto {
             native,
             wolf,
             decision,
+            ..
         } = report;
         Self {
             results: native
@@ -135,6 +136,7 @@ mod tests {
             native: vec![result],
             wolf: Some(wolf),
             decision: vec![decision],
+            routing: None,
         };
         let job = serde_json::to_value(SyncJobDto::new(
             "rq-1".to_string(),

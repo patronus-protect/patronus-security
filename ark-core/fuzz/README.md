@@ -10,6 +10,9 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   panic and survive their JSON document.
 - `tool_facts_json`: text facts, tool calls and tool facts from any JSON are parsed or refused, never
   a panic; parsed facts survive their canonical document.
+- `orca_text`: Orca Sonar Commander's structural features, text parts, cues and markers (its JSON,
+  CSV, XML and diff checks included) never panic on any text; features are finite and parts are slices
+  of the text.
 
 The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
