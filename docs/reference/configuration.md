@@ -187,19 +187,9 @@ gate's `"module"` replaces it). A module you configure under the same name repla
 file. The `models` gate `l1_module:injection` off keeps the model on its own table. With routing
 off, or without Wolf behind the model, nothing changes.
 
-Each text kind has its own module, and each module has a set of cuts for each of `fast`, `wolf`
-and `wolf_hard`. At each set the module lets at most two attacks (or 0.1 %, whichever is more)
-pass that the model at the same set stops, detects no more benign text, and sends less benign
-agent output to Wolf, also on agent sessions it never saw. Where no module managed that, the kind
-keeps the model's own table:
-
-| Text kind | `fast` | `wolf` | `wolf_hard` |
-|---|---|---|---|
-| `terminal` | the model | module | module |
-| `code` | module | module | module |
-| `web` | the model | module | module |
-| `documents` | the model | module | the model |
-| `general` | the model | module | the model |
+Each text kind (`terminal`, `code`, `web`, `documents`, `general`) has its own module, and each
+module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`, so in front of Wolf every
+text is scored by the module of its kind.
 
 Each module is the model trained again with benign text of its kind added. The modules take
 about 256 KiB of memory each.

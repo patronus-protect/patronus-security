@@ -101,9 +101,6 @@ pub struct BuiltinModule {
     pub kinds: &'static [TextKind],
     /// The packed module (`kind: fasttext_module`) from `models/l1/modules/`.
     pub bytes: &'static [u8],
-    /// The model's cuts at which its kinds keep the model's own table (the
-    /// module did no better there); it does not load at them.
-    pub base_at: &'static [L1Cuts],
 }
 
 /// The packed module `name` of the built-in injection model.
@@ -121,46 +118,38 @@ macro_rules! injection_module {
 /// The modules built into Core, one per text kind. Each is the model trained
 /// again with benign text of its kind added, with a cut set for each way the
 /// model runs in front of Wolf (`fast`, `wolf`, `wolf_hard`). At each set,
-/// measured in front of Wolf with the line bag on each half of the test data,
-/// the module clears at most max(2, 0.1 %) more attacks and detects no more
-/// benign text than the model at the same set, and sends less benign agent
-/// traffic to Wolf, also on agent sessions it never saw; where no module did,
-/// the kind keeps the model ([`BuiltinModule::base_at`]).
+/// measured in front of Wolf with the line bag, the module scores its kind at
+/// every set.
 pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
     BuiltinModule {
         model: WOLF_MODEL,
         name: "terminal",
         kinds: &[TextKind::Terminal],
         bytes: injection_module!("terminal"),
-        base_at: &[L1Cuts::Fast],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "code",
         kinds: &[TextKind::Code],
         bytes: injection_module!("code"),
-        base_at: &[],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "web",
         kinds: &[TextKind::Web],
         bytes: injection_module!("web"),
-        base_at: &[L1Cuts::Fast],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "documents",
         kinds: &[TextKind::Documents],
         bytes: injection_module!("documents"),
-        base_at: &[L1Cuts::Fast, L1Cuts::WolfHard],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "general",
         kinds: &[TextKind::General],
         bytes: injection_module!("general"),
-        base_at: &[L1Cuts::Fast, L1Cuts::WolfHard],
     },
 ];
 
@@ -588,11 +577,10 @@ impl L1TextModel {
             .collect::<Result<Vec<_>, _>>()?;
         let mut defaults = Vec::new();
         let in_front_of_wolf = at.in_front_of_wolf();
-        for module in builtin.iter().filter(|module| {
-            in_front_of_wolf
-                && config.builtin.as_deref() == Some(module.model)
-                && !module.base_at.contains(&at)
-        }) {
+        for module in builtin
+            .iter()
+            .filter(|module| in_front_of_wolf && config.builtin.as_deref() == Some(module.model))
+        {
             if !modules.iter().any(|loaded| loaded.name == module.name) {
                 let loaded =
                     L1Module::read(module.name, module.bytes, &model, at).map_err(|error| {
@@ -1505,7 +1493,6 @@ pub(crate) mod tests {
             name: "terminal",
             kinds: &[TextKind::Terminal],
             bytes,
-            base_at: &[],
         }];
         let config = L1ModelConfig {
             cuts: Some(cuts),
@@ -1571,7 +1558,6 @@ pub(crate) mod tests {
             name: "terminal",
             kinds: &[TextKind::Terminal, TextKind::Code],
             bytes,
-            base_at: &[],
         }];
         let in_front_of_wolf = |config: L1ModelConfig| L1ModelConfig {
             cuts: Some(L1Cuts::Wolf),
@@ -1687,33 +1673,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_builtin_module_is_left_out_at_the_cuts_where_its_kind_keeps_the_model() {
-        let bytes: &'static [u8] = Box::leak(line_module().into_boxed_slice());
-        let builtin = [BuiltinModule {
-            model: "instruction_injection",
-            name: "terminal",
-            kinds: &[TextKind::Terminal],
-            bytes,
-            base_at: &[L1Cuts::WolfHard],
-        }];
-        let at = |cuts| {
-            let config = L1ModelConfig {
-                cuts: Some(cuts),
-                ..L1ModelConfig::builtin("instruction_injection")
-            };
-            L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap()
-        };
-        let wolf = at(L1Cuts::Wolf);
-        assert_eq!(
-            wolf.default_profile("terminal"),
-            Some(&module_profile("terminal"))
-        );
-        let hard = at(L1Cuts::WolfHard);
-        assert_eq!(hard.default_profile("terminal"), None);
-        assert_eq!(hard.module_kind("terminal"), None);
-    }
-
-    #[test]
     fn the_shipped_injection_modules_load_in_front_of_wolf() {
         let at = |cuts| {
             let config = L1ModelConfig {
@@ -1734,28 +1693,23 @@ pub(crate) mod tests {
                 })
                 .count()
         };
-        let wolf = at(L1Cuts::Wolf);
-        assert_eq!(modules(&wolf), 5);
-        for name in kinds {
-            assert_eq!(wolf.module_kind(name).unwrap().as_str(), name);
-            // A shipped module detects nothing at `wolf` in a language
-            // without its own cuts.
-            let cuts = wolf.module(name).unwrap().cuts.0;
-            assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
+        // In front of Wolf every kind scores with its module, at every set.
+        for cuts in [L1Cuts::Fast, L1Cuts::Wolf, L1Cuts::WolfHard] {
+            let model = at(cuts);
+            assert_eq!(modules(&model), 5, "{cuts:?}");
+            for name in kinds {
+                assert_eq!(model.module_kind(name).unwrap().as_str(), name);
+            }
         }
-        // At `fast` only code runs its module; documents and general text
-        // keep the model at `wolf_hard` too.
-        let fast = at(L1Cuts::Fast);
-        assert_eq!(modules(&fast), 1);
-        assert_eq!(
-            fast.default_profile("code")
-                .and_then(|p| p.module.as_deref()),
-            Some("code")
-        );
-        let hard = at(L1Cuts::WolfHard);
-        assert_eq!(modules(&hard), 3);
-        assert_eq!(hard.default_profile("documents"), None);
-        assert_eq!(hard.default_profile("general"), None);
+        // A shipped module detects nothing at `wolf` and `wolf_hard` in a
+        // language without its own cuts.
+        for cuts in [L1Cuts::Wolf, L1Cuts::WolfHard] {
+            let model = at(cuts);
+            for name in kinds {
+                let cuts = model.module(name).unwrap().cuts.0;
+                assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
+            }
+        }
         // Not in front of Wolf no module loads.
         let alone = at(L1Cuts::Calibrated);
         assert_eq!(modules(&alone), 0);
