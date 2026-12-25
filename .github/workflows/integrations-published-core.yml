@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        folder: [lm-studio/guard, mastra, pi]
+        folder: [lm-studio/guard, mastra, opencode, pi]
     defaults:
       run:
         working-directory: integrations/${{ matrix.folder }}
