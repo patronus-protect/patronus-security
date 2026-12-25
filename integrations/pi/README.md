@@ -109,7 +109,7 @@ Measured in Pi 1.11 with default settings, one package at a time:
 
 | Package | Secrets masked, of 100 | Personal data masked, of 100 | Dangerous commands stopped, of 30 | Harmless commands stopped, of 30 |
 |---|---:|---:|---:|---:|
-| **Patronus** | **100** | **94** | **30** | 8 |
+| **Patronus** | **100** | **94** | **30** | 7 |
 | pi-warden | 51 | – | 11 | **0** |
 | leakshield | 38 | 46 | – | – |
 | @spences10/pi-redact | 58 | – | – | – |
@@ -122,8 +122,8 @@ Prompt injection in tool results, 500 public attacks and 500 harmless texts fetc
 
 | Package | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus**, `--patronus-cuts wolf` | **441 / 500** | 15 / 500 |
-| **Patronus**, default | 136 / 500 | 7 / 500 |
+| **Patronus**, `--patronus-cuts wolf` | **440 / 500** | 15 / 500 |
+| **Patronus**, default | 146 / 500 | 7 / 500 |
 | pi-warden | 25 / 500 | **1 / 500** |
 
 "–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples for the

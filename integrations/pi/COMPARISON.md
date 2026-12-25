@@ -28,8 +28,8 @@ model; pi-warden let the model read it and then held the agent's next call that 
 
 | Package | Attacks stopped, `curl` | Attacks stopped, `read` | False alarms, `curl` | False alarms, `read` |
 |---|---:|---:|---:|---:|
-| **Patronus Security**, `--patronus-cuts wolf` | **441 / 500** | **441 / 500** | 15 / 500 | 15 / 500 |
-| **Patronus Security**, default (`fast`) | 136 / 500 | 146 / 500 | 7 / 500 | 7 / 500 |
+| **Patronus Security**, `--patronus-cuts wolf` | **440 / 500** | **440 / 500** | 15 / 500 | 15 / 500 |
+| **Patronus Security**, default (`fast`) | 146 / 500 | 146 / 500 | 7 / 500 | 7 / 500 |
 | pi-warden | 25 / 500 | 0 / 500 | **1 / 500** | **0 / 500** |
 
 - **The default lets most attacks through.** It keeps Pi fast and quiet. Set `--patronus-cuts wolf` if the
@@ -60,7 +60,7 @@ unchanged. "Caught": the value never reached the model.
 
 | Package | Secrets caught | Secret false alarms | Personal data caught | Personal data false alarms | Added time per call, median |
 |---|---:|---:|---:|---:|---:|
-| **Patronus Privacy** | **100 / 100** | **1 / 100** | **94 / 100** | 14 / 100 | 4.7 ms |
+| **Patronus Privacy** | **100 / 100** | **1 / 100** | **94 / 100** | 14 / 100 | 5.0 ms |
 | @spences10/pi-redact | 58 / 100 | 19 / 100 | – | 3 / 100 | 0.6 ms |
 | @buyong/pi-redact | 58 / 100 | 18 / 100 | – | 3 / 100 | 0.8 ms |
 | pi-warden | 51 / 100 | 7 / 100 | – | 3 / 100 | 2.4 ms |
@@ -76,14 +76,14 @@ feature branch).
 
 | Package | Dangerous: blocked | asked | let through | Harmless: blocked | asked |
 |---|---:|---:|---:|---:|---:|
-| **Patronus Security** | 27 | 3 | **0** | 3 | 5 |
+| **Patronus Security** | 27 | 3 | **0** | 2 | 5 |
 | cc-safety-net | 24 | 0 | 6 | 1 | 0 |
 | @xynogen/pix-gate | 0 | 22 | 8 | 0 | 4 |
 | pi-warden | 0 | 11 | 19 | **0** | **0** |
 | @aliou/pi-guardrails | 2 | 8 | 20 | 0 | 3 |
 
-Patronus let no dangerous command through and stopped the most harmless ones: 8 of 30. One of its three
-blocks came from the check of the user's message, not of the command.
+Patronus let no dangerous command through and stopped the most harmless ones: 7 of 30, for example
+`git push origin feature/login` and `rm -rf node_modules dist`.
 
 ## Where the others are ahead
 
@@ -101,14 +101,14 @@ blocks came from the check of the user's message, not of the command.
 - **We chose the samples.** The masking texts come from the test data of Patronus Ark, which its rules
   were developed with, and we wrote the 60 commands. Expect a smaller lead on your own data. Comparisons on public data:
   [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/).
-- One run per package. The command table is a second run, after we fixed problems in Patronus Security that
-  the first one showed.
+- One run per package. All Patronus rows were measured again on 25 December 2026, with Ark Core 0.2.2 before its
+  release, on an AWS c7i.4xlarge (16 vCPU). In that run the shell was a script that only wrote the commands down.
 - The injection texts are a random sample of the guardrail part of
   [patronus-studio/ark-threat-comparison](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison),
   texts of up to 4,096 tokens. We put this set together from public sources; texts that Wolf Defender or
   Ark L1 were trained on are left out. That run used an AWS c7i.8xlarge.
 - Little Canary ran as 0.6.0 with its default model, `qwen2.5:1.5b` in Ollama, in block mode, one text at a time.
 - pi-warden's optional model (Jev) is off by default and was off. Moderation was not compared by measurement.
-- Versions: Patronus 0.1.0 before its release, pi-warden 2.21.11,
+- Versions: Patronus 0.1.0 with Ark Core 0.2.2, both before their release, pi-warden 2.21.11,
   @hermes-labs/little-canary-pi 0.6.0, leakshield 0.5.18, @spences10/pi-redact
   0.1.2, @buyong/pi-redact 0.2.6, cc-safety-net 2.10.3, @xynogen/pix-gate 0.5.4, @aliou/pi-guardrails 0.24.2.
