@@ -131,7 +131,7 @@ only `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=False`, step 1 is enough.
 1. Install the package in the Open WebUI environment:
 
    ```bash
-   pip install "patronus-ark-core>=0.2.0"
+   pip install "patronus-ark-core>=0.2.2"
    ```
 
 2. Download the model once on a machine with internet access and the same processor type as

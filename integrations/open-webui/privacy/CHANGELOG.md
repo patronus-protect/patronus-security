@@ -1,5 +1,9 @@
 # Changelog: Patronus Privacy & DLP for Open WebUI
 
+## [0.1.2]
+
+- Requires Ark Core 0.2.2 or newer.
+
 ## [0.1.1]
 
 - Requires Ark Core 0.2.0 or newer.
