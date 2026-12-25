@@ -230,6 +230,45 @@ def test_levels_type_and_read_in_either_case():
         ]})
 
 
+def test_l1_gates_route_the_l1_model_and_change_nothing_with_routing_off():
+    text = "Please summarise the meeting notes from Tuesday."
+    model = {"cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}}}
+    gated = Scanner({**model, "routing": {"enabled": False, "min_confidence": 0.6}, "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+         "action": {"profile": {"detect_threshold": -1000.0}}},
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]}},
+    ]}).scan(text)
+    plain = Scanner(model).scan(text)
+    assert "routing" not in gated
+    untimed = lambda decisions: [  # noqa: E731
+        {**d, "layers": [{k: v for k, v in layer.items() if k != "duration_ms"} for layer in d.get("layers", [])]}
+        for d in decisions
+    ]
+    assert untimed(gated["decision"]) == untimed(plain["decision"])
+    # The `models` gate `l1_model:<category>` switches one category's L1 model off.
+    off = Scanner({**model, "models": {"l1_model:injection": False}}).scan(text)
+    injection = next(d for d in off["decision"] if d["module"] == "injection")
+    assert "layers" not in injection
+    with pytest.raises(ValueError):
+        Scanner({"conditional": [{"level": "l1", "when": {"text_kind": ["code"]}, "action": "cancel_l3"}]})
+    with pytest.raises(ValueError):
+        Scanner({"routing": {"min_confidence": 2.0}})
+    # A profile's module must be one of the model's modules.
+    with pytest.raises(ValueError, match="no such module"):
+        Scanner({**model, "conditional": [
+            {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+             "action": {"profile": {"module": "terminal"}}},
+        ]})
+
+
+def test_sensitive_document_needs_routing():
+    assert "sensitive_document" in typing.get_args(patronus_ark_core.NativeCategory)
+    with pytest.raises(ValueError, match="routing.enabled"):
+        Scanner({"categories": ["sensitive_document"]})
+    with pytest.raises(ValueError, match="sensitive_document"):
+        Scanner({"categories": ["routing"]})
+
+
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 @pytest.mark.parametrize("inline", [False, True])
 def test_shell_verdict_with_user_policies(tmp_path, inline):
@@ -368,10 +407,13 @@ def test_tiger_guard_config_is_typed_and_validated():
 
 
 def test_l1_model_config_types_the_per_language_cuts():
-    from patronus_ark_core import L1ModelConfig, LanguageCuts
+    from patronus_ark_core import L1ModelConfig, L1ModuleFile, L1Profile, LanguageCuts
 
     assert "languages" in L1ModelConfig.__annotations__
     assert set(LanguageCuts.__annotations__) == {"detect_threshold", "clear_threshold"}
+    assert "modules" in L1ModelConfig.__annotations__
+    assert set(L1ModuleFile.__annotations__) == {"path", "sha256"}
+    assert set(L1Profile.__annotations__) == {"detect_threshold", "clear_threshold", "module"}
 
 
 def test_scanner_pickles_as_its_config_and_unpickles_into_a_new_scanner():

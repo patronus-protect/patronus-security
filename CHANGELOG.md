@@ -9,6 +9,91 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-25
+
+This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less
+benign agent traffic to Wolf. In short:
+
+- **Routing by text kind (off by default).** With `routing: {"enabled": true}`, Orca Sonar
+  Commander labels each text (terminal output, code, web page, document or general text) when a
+  scanned category reads the label. It reads at most the first 7,000 characters and adds about
+  0.4 to 1.8 ms per text; scans that read no label do not run it.
+- **Injection modules for terminal output, code and web pages.** With routing on, the built-in
+  injection L1 model scores each of these kinds with its own module and cuts, line by line, in
+  front of Wolf. On held-out shell and tool output at `fast`, about 4 % of benign texts go to
+  Wolf instead of 17 %, and more hidden attacks are caught. Without routing nothing changes.
+- **`sensitive_document` from Orca** in Ark Core and Ark; the old transformer classifier is
+  deprecated.
+- **Less memory and faster L1**, and scans no longer fail on wide whitespace.
+
+### Added
+
+- **Routing by text kind (Ark Core, off by default):** with `routing: {"enabled": true}` Ark Core
+  runs Orca Sonar Commander on each scanned text whose categories read it (an L1 gate, the
+  built-in modules' default gates included, a gate on the text kind at any level, or
+  `sensitive_document`) and reports what
+  kind of text it is: topics,
+  document type, layout, whether a request carries a pasted document, whether it looks like code,
+  terminal output or HTML, and fixed formats such as JSON, CSV, XML, diffs or tool descriptions.
+  It runs after the L1 rules and changes no finding. Off, nothing changes and no model is loaded.
+- **L1 profiles per text kind (Ark Core):** with routing on, each text gets one kind (`terminal`,
+  `code`, `web`, `documents` or `general`; `routing.min_confidence` sends unsure ones to
+  `general`), and conditional gates at L1 read it: `{"level": "L1", "pipeline": "injection",
+  "when": {"text_kind": ["terminal"]}, "action": {"profile": {"detect_threshold": 6.0}}}` runs the
+  injection L1 model at other cuts on terminal output, and a plain L1 gate decides whether the
+  model runs at all. The rules always run. The report shows the kind and the changed L1 routes in
+  `routing`. A category's L1 model can also be switched off with the `models` gate
+  `l1_model:<category>`, which an API key can hold for its requests. No profiles ship yet; with
+  routing off everything runs as before.
+- **L1 modules per text kind (Ark Core):** an L1 model can take modules, each a second table of
+  the same model for one text kind with its own cuts, listed under
+  `cascade.modules.<category>.l1_model.modules` (a pinned packed file each, 256 KiB of memory).
+  An L1 profile with `"module": "<name>"` makes the model score that kind of text with the module:
+  the text is still read once, only the table changes. The report shows the module in the L1
+  model's layer and in `routing.profiles`. An unknown module, or a gate that can match another
+  kind than the module's, is refused with the config; the `models` gate `l1_module:<category>`
+  keeps a model on its own table. Without a module nothing changes.
+- **Line-by-line clearing for L1 modules in front of Wolf (Ark Core):** when the injection L1
+  model reads Wolf's chunks with a module, a chunk is clear only when each of its lines is clear
+  on its own (a chunk of more than 64 lines in 64 blocks of lines); the whole chunk's score still
+  decides detection. One injected line in long benign output then goes to Wolf instead of being
+  cleared. The L1 model's layer shows it in `details.line_bag`. Without a module nothing changes.
+- **Built-in L1 modules per text kind (Ark Core):** in front of Wolf, the built-in injection model
+  loads one module each for terminal output, code and web pages, each with a default
+  L1 profile gate for its kind, so with routing on each scores its kind; your L1 profile gates
+  apply over the default gates and
+  `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and
+  `wolf_hard`, one pair per set for every language. On benign shell and tool output at `fast`, far less goes to Wolf than with the
+  model alone, and more hidden attacks are caught. With routing off
+  nothing changes.
+- **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
+  Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
+  `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,
+  `public_sector`, `education`, `marketing`, `other`), with every topic in `label_scores` and a
+  decision envelope, in the same result shape as Ark's. Conditional gates read it like any result.
+  It costs nothing beyond Orca's one pass and needs `routing.enabled`; without it the config is
+  refused.
+- **Routing in Ark:** `routing: {"enabled": true}` now works in Ark too. Orca loads at warmup and
+  reads a text on L1 before the L1 models when a scanned category reads its labels (as in Ark
+  Core), the L1 gates route by its text kind, scan reports
+  carry `routing`, and `sensitive_document` comes from Orca's topics as in Ark Core. With routing
+  off nothing changes.
+- **Routing in the HTTP API:** with `routing` on in the pipeline, `/v1/scan/sync` jobs of
+  `ark-api`, the gateway and the coordinator, and the jobs of `GET /v1/scan/{job_id}`, carry the
+  text's `routing` (its kind, labels, probabilities and the L1 profiles the gates chose). The
+  coordinator gives a text split into chunks the routing of its first chunk. Off, answers are
+  unchanged.
+
+### Deprecated
+
+- **The old `sensitive_document` classifier:** the transformer `orca-sonar-document-classifier`
+  and its NTDB package `sensitive_document_current` are deprecated and are removed in 0.3.0. Ark
+  warns once when it loads them, the Python gateway when `sensitive_document` is configured without
+  routing. Turn on `routing`: Orca Sonar Commander's topics then answer `sensitive_document`. Their
+  classes are Orca's topics (`tech_ops` and `business_internal` instead of `internal_and_tech`;
+  `personal` and `public_sector` are new), so gates and `conditional_labels` that name
+  `internal_and_tech` need the new names.
+
 ### Changed
 
 - **Less memory and faster L1:** all of L1 takes about a third of the memory after loading, and its

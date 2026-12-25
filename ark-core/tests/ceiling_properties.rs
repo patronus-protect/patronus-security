@@ -2,14 +2,19 @@
 //! Property tests for the ceilings a service puts on a request: what an API
 //! key's gate keys turn off stays off ([`limit_gate_keys`]), the categories
 //! whose L3 may run only shrink ([`L3Categories::limit`]), the deepest layer
-//! is the minimum of every cap ([`ScanCeiling::max_level`]), and a category
-//! alias gates the same as its canonical name. Each property also runs
+//! is the minimum of every cap ([`ScanCeiling::max_level`]), a category
+//! alias gates the same as its canonical name, and an L1 model, its modules
+//! or Orca the key turns off stay off whatever L1 gates the request brings
+//! ([`LayerExecution::l1_route`]). Each property also runs
 //! against a deliberately broken variant of the code under test and must
 //! fail there, so a property that stops checking anything is caught.
 
 use std::collections::BTreeSet;
 
-use patronus_ark_core::cascade::{limit_gate_keys, LayerExecution, SecurityLevel};
+use patronus_ark_core::cascade::{
+    limit_gate_keys, text_kind_result, LayerExecution, ScanGateMatrix, SecurityLevel,
+};
+use patronus_ark_core::detectors::orca::TextKind;
 use patronus_ark_core::{L3Categories, ScanCeiling, SecurityCategory};
 use proptest::prelude::*;
 use proptest::sample::subsequence;
@@ -23,7 +28,14 @@ const RULES: [&str; 4] = [
     "cat.core.remote_to_exec",
     "inj_x",
 ];
-const MODELS: [&str; 3] = ["native:pii", "native:jailbreak", "wolf"];
+const MODELS: [&str; 6] = [
+    "native:pii",
+    "native:jailbreak",
+    "wolf",
+    "l1_model:injection",
+    "l1_module:injection",
+    "orca-sonar-commander",
+];
 
 const CATEGORIES: [SecurityCategory; 18] = [
     SecurityCategory::Injection,
@@ -279,6 +291,123 @@ fn a_request_that_turns_more_off_never_ends_with_more_on() {
         (gate_keys(), gate_keys(), subsequence(switches, 0..=size)),
         |case| more_off_never_ends_more_on(limit_gate_keys, case),
         |case| more_off_never_ends_more_on(limit_trusting_request_rules, case),
+    );
+}
+
+// --- L1 routes --------------------------------------------------------------
+
+/// L1 conditional gates a request may bring: on the text kind, on metadata,
+/// and a profile.
+fn l1_gates() -> impl Strategy<Value = Vec<Value>> + Clone {
+    let gates = vec![
+        serde_json::json!({"level": "l1", "pipeline": "injection",
+                           "when": {"text_kind": ["terminal", "code"]}}),
+        serde_json::json!({"level": "l1", "when": {"not": {"text_kind": ["web"]}}}),
+        serde_json::json!({"level": "l1", "pipeline": "injection",
+                           "when": {"metadata": {"path": "tier", "equals": "free"}}}),
+        serde_json::json!({"level": "l1", "pipeline": "injection",
+                           "when": {"any": [{"text_kind": ["general"]}, {"text_kind": ["documents"]}]},
+                           "action": {"profile": {"detect_threshold": -5.0}}}),
+    ];
+    let size = gates.len();
+    subsequence(gates, 0..=size)
+}
+
+fn text_kind() -> impl Strategy<Value = Option<TextKind>> + Clone {
+    proptest::option::of(proptest::sample::select(vec![
+        TextKind::General,
+        TextKind::Terminal,
+        TextKind::Code,
+        TextKind::Web,
+        TextKind::Documents,
+    ]))
+}
+
+/// Request gate keys, the request's L1 gates, the key's gate keys, the
+/// text kind (`None`: Orca did not run) and whether the tier is `free`.
+type L1Case = (
+    Map<String, Value>,
+    Vec<Value>,
+    Map<String, Value>,
+    Option<TextKind>,
+    bool,
+);
+
+/// A request's gates with its L1 `conditional` gates, under the key's
+/// `ceiling`, for a text of `kind` from tier `tier`: injection's L1 model
+/// never runs where the key turns it off (`l1_model:injection`) or turns
+/// Orca off and the request routes on the text kind, it never scores with a
+/// module where the key turns them off (`l1_module:injection`), and the
+/// request's L1 gates only ever narrow what the flat switches let run. The
+/// request's module gate joins after the gates are read: whether its module
+/// exists is checked against the loaded model there, not part of this
+/// property.
+fn key_offs_bound_the_l1_route(
+    limit: LimitGateKeys,
+    (request, conditional, ceiling, kind, free): L1Case,
+) -> Result<(), TestCaseError> {
+    let mut keys = request;
+    keys.insert("conditional".into(), Value::Array(conditional));
+    let limited = limited(limit, &keys, &ceiling);
+    let mut gates: ScanGateMatrix = serde_json::from_value(Value::Object(limited))
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    gates.conditional.push(
+        serde_json::from_value(serde_json::json!({
+            "level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+            "action": {"profile": {"module": "terminal"}},
+        }))
+        .map_err(|error| TestCaseError::fail(error.to_string()))?,
+    );
+    let orca = gates.allows_model("orca-sonar-commander");
+    let flat = gates.allows_l1_model(patronus_ark_core::SecurityCategory::Injection);
+    let execution = LayerExecution::with_gates(SecurityLevel::L3, gates);
+    // Orca runs only while its gate is on: else the scan has no text kind.
+    let results: Vec<_> = kind
+        .filter(|_| orca)
+        .map(|kind| text_kind_result(kind, 0.9))
+        .into_iter()
+        .collect();
+    let metadata = serde_json::json!({"tier": if free { "free" } else { "paid" }});
+    let route = execution.l1_route(
+        patronus_ark_core::SecurityCategory::Injection,
+        &metadata,
+        &results,
+    );
+    let key_off = |id: &str| {
+        matches!(ceiling.get("models"), Some(Value::Object(models))
+            if models.get(id) == Some(&Value::Bool(false)))
+    };
+    if key_off("l1_model:injection") {
+        prop_assert!(!route.l1_model, "the key's l1_model:injection back on");
+    }
+    if key_off("l1_module:injection") {
+        prop_assert!(
+            route.profile.module.is_none(),
+            "the key's l1_module back on"
+        );
+    }
+    if key_off("orca-sonar-commander") {
+        prop_assert!(results.is_empty(), "the key's Orca back on");
+    }
+    prop_assert!(
+        !route.l1_model || flat,
+        "an L1 gate widened the flat switch"
+    );
+    Ok(())
+}
+
+#[test]
+fn what_the_key_turns_off_stays_off_under_the_requests_l1_gates() {
+    holds_and_catches(
+        (
+            gate_keys(),
+            l1_gates(),
+            gate_keys(),
+            text_kind(),
+            any::<bool>(),
+        ),
+        |case| key_offs_bound_the_l1_route(limit_gate_keys, case),
+        |case| key_offs_bound_the_l1_route(limit_without_models, case),
     );
 }
 

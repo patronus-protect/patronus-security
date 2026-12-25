@@ -650,8 +650,9 @@ async fn forward_verdict(
 /// coordinator job merged over its chunks: each merged category result
 /// becomes a `results` entry under the job's id (`job_id`, also under the
 /// worker's name `request_id`), the cascade's `module_decision`s move into the
-/// `decision` list (one per module), and `wolf` is the Wolf answer found in the
-/// results' layers, as the worker's report takes it.
+/// `decision` list (one per module), `wolf` is the Wolf answer found in the
+/// results' layers, as the worker's report takes it, and `routing` is the
+/// job's, when routing is on.
 fn sync_job(job: Value, input_bytes: usize) -> Value {
     let id = job["job_id"].clone();
     let mut decisions = Vec::<Value>::new();
@@ -685,7 +686,7 @@ fn sync_job(job: Value, input_bytes: usize) -> Value {
         .find_map(|layer| layer.pointer("/details/wolf"))
         .cloned()
         .unwrap_or(Value::Null);
-    json!({
+    let mut sync = json!({
         "job_id": id,
         "request_id": id,
         "source": job["source"],
@@ -694,7 +695,11 @@ fn sync_job(job: Value, input_bytes: usize) -> Value {
         "wolf": wolf,
         "decision": decisions,
         "completion": job["completion"],
-    })
+    });
+    if let Some(routing) = job.get("routing").filter(|routing| !routing.is_null()) {
+        sync["routing"] = routing.clone();
+    }
+    sync
 }
 
 fn reserve_parent_permits(
@@ -1786,5 +1791,11 @@ mod tests {
         assert_eq!(enveloped["results"][0]["decision"], envelope);
         let plain = sync_job(json!({"job_id": "job_2", "categories": {}}), 0);
         assert_eq!(plain["decision"], json!([]));
+        assert!(plain.get("routing").is_none());
+        let routed = sync_job(
+            json!({"job_id": "job_4", "categories": {}, "routing": {"text_kind": "code"}}),
+            0,
+        );
+        assert_eq!(routed["routing"]["text_kind"], "code");
     }
 }

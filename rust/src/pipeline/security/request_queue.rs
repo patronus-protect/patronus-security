@@ -1581,6 +1581,7 @@ impl SecurityGateway {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         }
     }
 }
@@ -1758,7 +1759,9 @@ fn text_inputs(categories: Vec<SecurityCategory>, text: impl Into<String>) -> Ve
 /// [`patronus_ark_core::ScanReport`]: `native` holds the [`final_results`]; each
 /// module's [`ModuleDecision`] moves from its results to the report's
 /// `decision` list (one entry per module); `wolf`
-/// is the Wolf result the dedicated injection L3 recorded in its layer.
+/// is the Wolf result the dedicated injection L3 recorded in its layer;
+/// `routing` is Orca's routing that the first L1 result carries (with
+/// `routing` on).
 /// Shared by the synchronous `scan_*` reports and the Ark API's
 /// `/v1/scan/sync` answer.
 pub fn scan_report(
@@ -1777,6 +1780,11 @@ pub fn scan_report(
             decisions.push(decision);
         }
     }
+    let mut routing = None;
+    for result in &mut native {
+        let found = result.routing.take();
+        routing = routing.or(found);
+    }
     native.retain(|result| result.model != super::cascade_steps::DECISION_MODEL);
     let native = final_results(native);
     let wolf = native
@@ -1789,6 +1797,7 @@ pub fn scan_report(
         native,
         wolf,
         decision: decisions,
+        routing: routing.map(|routing| *routing),
     }
 }
 
@@ -2410,6 +2419,7 @@ mod tests {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         };
         let candidate = crate::DecisionCandidate {
             source: "l1".to_string(),
@@ -3045,6 +3055,7 @@ mod tests {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         };
 
         let candidates = l3_candidates(&result);
@@ -3348,6 +3359,7 @@ mod tests {
             },
             internal_l2_chunk_outputs: l2_chunk_outputs,
             module_decision: None,
+            routing: None,
         }
     }
 

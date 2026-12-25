@@ -161,10 +161,16 @@ impl SecurityGateway {
     /// [`run_cascade_l1`] per text the inputs share, in input order; Core's
     /// gate results join `gate_results`, the token streams the cut kept join `tokens`. `None`
     /// when an L1 model failed.
+    ///
+    /// With `routing` on, Orca reads each text first, as in Core's scanner:
+    /// its text kind routes the L1 models, its topics are the
+    /// `sensitive_document` result (a new L1 result; the module then has no
+    /// step), and its labels go out with the text's first L1 result
+    /// ([`attach_routing`]).
     fn l1_steps(
         &self,
         inputs: &[ExternalL1Input],
-        l1_results: &mut [SecurityScanResult],
+        l1_results: &mut Vec<SecurityScanResult>,
         execution: &ScanExecution,
         metadata: &serde_json::Value,
         gate_results: &mut Vec<GateResult>,
@@ -176,10 +182,13 @@ impl SecurityGateway {
             .iter()
             .filter_map(|result| result.category.parse::<SecurityCategory>().ok())
             .collect::<Vec<_>>();
-        let natives = l1_results
+        let mut natives = l1_results
             .iter_mut()
             .map(|result| std::mem::take(&mut result.native))
             .collect::<Vec<_>>();
+        let orca = self.orca_for(execution);
+        // Per text read by Orca: its routing and the native result it goes out with.
+        let mut routings = Vec::new();
         let mut offsets = Vec::new();
         let cut = self.chunk_tokenizer.get().map(|tokenizer| L1Cut {
             tokenizer,
@@ -194,11 +203,25 @@ impl SecurityGateway {
             }
         }
         for text in texts {
-            let modules = inputs
+            let mut modules = inputs
                 .iter()
                 .filter(|input| input.text == *text)
                 .map(|input| input.category)
                 .collect::<Vec<_>>();
+            // Orca runs only when its labels are read: by a gate of a
+            // scanned category or for `sensitive_document`.
+            let read = modules.contains(&SecurityCategory::SensitiveDocument)
+                || execution.gates().reads_text_kind(&modules);
+            let mut routing = orca.filter(|_| read).map(|orca| {
+                let started = std::time::Instant::now();
+                let (routing, p) = orca.assess(text, execution.routing().min_confidence);
+                if modules.contains(&SecurityCategory::SensitiveDocument) {
+                    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    natives.push(orca.sensitive_document(&p, duration_ms));
+                    modules.retain(|&module| module != SecurityCategory::SensitiveDocument);
+                }
+                routing
+            });
             let prepared = patronus_ark_core::threat::NativeText::new(text);
             let tokenizer = cut.as_ref().map(|cut| cut as &dyn ChunkTokenizer);
             let host = L1Host {
@@ -206,6 +229,9 @@ impl SecurityGateway {
                 host_ran: &host_ran,
                 tokenizer,
                 token_offsets: &mut offsets,
+                text_kind: routing
+                    .as_ref()
+                    .map(|routing| (routing.text_kind, routing.p.text_kind)),
             };
             let cascade_l1 = run_cascade_l1(
                 execution,
@@ -228,6 +254,10 @@ impl SecurityGateway {
                             gate_results.push(result);
                         }
                     }
+                    if let Some(mut routing) = routing.take() {
+                        routing.route(execution, metadata, &modules, &natives);
+                        routings.push((text, routing));
+                    }
                     steps.as_mut()?.extend(modules.into_iter().zip(started));
                     if let Some(kept) = kept {
                         tokens.push((std::sync::Arc::clone(text), kept));
@@ -239,8 +269,13 @@ impl SecurityGateway {
                 }
             }
         }
-        for (result, native) in l1_results.iter_mut().zip(natives) {
+        let mut natives = natives.into_iter();
+        for (result, native) in l1_results.iter_mut().zip(natives.by_ref()) {
             result.native = native;
+        }
+        l1_results.extend(natives.map(SecurityScanResult::from));
+        for (text, routing) in routings {
+            attach_routing(l1_results, inputs, text, routing);
         }
         steps
     }
@@ -538,6 +573,38 @@ pub(super) fn publish_decision(
         None => {
             let mut carrier = decision_result(module, &decision.layers, decision.score);
             carrier.module_decision = Some(decision);
+            results.push(carrier);
+        }
+    }
+}
+
+/// Put Orca's `routing` of `text` on the first of `results` of a category
+/// `inputs` scan `text` for, or, when there is none, on a [`DECISION_MODEL`]
+/// result of the text's first category, which the synchronous reports leave
+/// out ([`super::scan_report`]).
+fn attach_routing(
+    results: &mut Vec<SecurityScanResult>,
+    inputs: &[ExternalL1Input],
+    text: &std::sync::Arc<str>,
+    routing: patronus_ark_core::detectors::orca::Routing,
+) {
+    let categories = inputs
+        .iter()
+        .filter(|input| input.text == *text)
+        .map(|input| input.category.as_str())
+        .collect::<Vec<_>>();
+    let routing = Some(Box::new(routing));
+    match results
+        .iter_mut()
+        .find(|result| categories.contains(&result.category.as_str()))
+    {
+        Some(result) => result.routing = routing,
+        None => {
+            let Some(first) = inputs.iter().find(|input| input.text == *text) else {
+                return;
+            };
+            let mut carrier = decision_result(first.category, &[], 0.0);
+            carrier.routing = routing;
             results.push(carrier);
         }
     }
@@ -955,6 +1022,7 @@ mod tests {
                                     host_ran: &[],
                                     tokenizer: None,
                                     token_offsets: &mut offsets,
+                                    text_kind: None,
                                 },
                                 l2: &mut l2_models,
                                 l3: l3_executor,
@@ -1038,6 +1106,134 @@ mod tests {
         );
         assert_ne!(result.class_name, "safe");
         assert_publishes(result);
+    }
+
+    /// The built-in injection modules in Ark: with the model in front of
+    /// Wolf, Ark's gates carry Core's default L1 gate of each module, and a
+    /// text of a module's kind is scored with that module, as Core's cascade
+    /// scores it; `l1_module:injection` off keeps the model's own table.
+    #[test]
+    fn the_default_gate_scores_a_text_with_the_builtin_module_of_its_kind() {
+        use patronus_ark_core::detectors::orca::TextKind;
+        let gates = |extra: serde_json::Value| -> crate::ScanGateMatrix {
+            let mut keys = serde_json::json!({"cascade": {"modules": {"injection": {"l1_model":
+                {"builtin": "instruction_injection", "cuts": "fast"}}}}});
+            for (key, value) in extra.as_object().unwrap() {
+                keys[key] = value.clone();
+            }
+            serde_json::from_value(keys).unwrap()
+        };
+        let on = gates(serde_json::json!({}));
+        let core = Cascade::new(on.cascade.config().clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(on.cascade.default_l1_gates()).unwrap(),
+            serde_json::to_value(core.default_l1_gates()).unwrap()
+        );
+        let picked = on
+            .cascade
+            .default_l1_gates()
+            .iter()
+            .map(|gate| serde_json::to_value(gate).unwrap())
+            .map(|gate| (gate["when"]["text_kind"].clone(), gate["action"].clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            picked,
+            ["terminal", "code", "web"]
+                .map(|kind| (
+                    serde_json::json!([kind]),
+                    serde_json::json!({"profile": {"module": kind}})
+                ))
+                .to_vec()
+        );
+        let text = "total 8\ndrwxr-xr-x 2 dev dev 4096 Dec 24 10:00 src\n";
+        // Ark's L1 step and Core's cascade on the same text, gates and kind:
+        // the module that scored it and the decision.
+        let decide = |gates: &crate::ScanGateMatrix, kind: Option<TextKind>| {
+            let gateway = SecurityGateway::new(
+                crate::GatewayConfig::new(vec![MODULE], SecurityLevel::L1)
+                    .with_gates(gates.clone()),
+            )
+            .unwrap();
+            let execution = gateway.scan_execution();
+            let inputs = [ExternalL1Input::new(MODULE, text)];
+            let (l1, _) = super::super::request_queue::split_results(
+                gateway.scan_distributed_l1(&inputs, &execution),
+            );
+            let natives = l1
+                .iter()
+                .map(|result| result.native.clone())
+                .collect::<Vec<_>>();
+            let prepared = patronus_ark_core::threat::NativeText::new(text);
+            let text_kind = kind.map(|kind| (kind, 0.9));
+            let ark = run_cascade_l1(
+                &execution,
+                &serde_json::Value::Null,
+                L1Host {
+                    engine: &gateway.native_engine,
+                    host_ran: &[],
+                    tokenizer: None,
+                    token_offsets: &mut Vec::new(),
+                    text_kind,
+                },
+                &prepared,
+                &[MODULE],
+                &natives,
+                &ScanControl::default(),
+            )
+            .unwrap();
+            let Some(CascadeStep::Done(Some(ark))) = ark.steps.into_iter().next() else {
+                panic!("the L1 step decides at L1");
+            };
+            let levels = crate::ScanExecution::with_gates(SecurityLevel::L1, gates.clone());
+            let engine = NativeEngine::new(&[MODULE]);
+            let native = engine
+                .scan_module(MODULE, &prepared, levels.gates(), &ScanControl::default())
+                .unwrap();
+            let core = run_cascade(
+                &levels,
+                &serde_json::Value::Null,
+                CascadeHost {
+                    l1: L1Host {
+                        engine: &engine,
+                        host_ran: &[],
+                        tokenizer: None,
+                        token_offsets: &mut Vec::new(),
+                        text_kind,
+                    },
+                    l2: &mut [],
+                    l3: None,
+                },
+                &prepared,
+                &[MODULE],
+                &native,
+                &ScanControl::default(),
+            )
+            .unwrap()
+            .remove(0);
+            let summary = |decision: &ModuleDecision| {
+                (
+                    decision.outcome,
+                    decision.decided_by,
+                    decision.layers[0].details.get("module").cloned(),
+                )
+            };
+            assert_eq!(summary(&ark), summary(&core), "{kind:?}");
+            ark.layers[0].details.get("module").cloned()
+        };
+        for kind in [TextKind::Terminal, TextKind::Code, TextKind::Web] {
+            assert_eq!(
+                decide(&on, Some(kind)),
+                Some(serde_json::json!(kind.as_str())),
+                "{kind:?}"
+            );
+        }
+        // Routing off, or a kind without a built-in module: the model's own table.
+        assert_eq!(decide(&on, None), None);
+        assert_eq!(decide(&on, Some(TextKind::General)), None);
+        assert_eq!(decide(&on, Some(TextKind::Documents)), None);
+        // `l1_module:injection` off: the model's own table for every kind.
+        let off = gates(serde_json::json!({"models": {"l1_module:injection": false}}));
+        assert_eq!(decide(&off, Some(TextKind::Terminal)), None);
     }
 
     /// The L1 model's answer joins the request's gate results, so a

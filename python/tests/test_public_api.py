@@ -1136,7 +1136,7 @@ class PublicApiTests(unittest.TestCase):
         ]:
             with self.subTest(typed=typed.__name__):
                 self.assertEqual(set(typed.__annotations__), set(value))
-        self.assertEqual(set(GateExpression.__annotations__), {"all", "any", "not", "metadata", "result"})
+        self.assertEqual(set(GateExpression.__annotations__), {"all", "any", "not", "metadata", "result", "text_kind"})
 
         # The Rust gate schema refuses unknown keys, so every typed key is one it accepts.
         execution_gates: ScanGates = {"conditional": [conditional], "l3_policy": l3_policy}
@@ -1401,6 +1401,16 @@ class PublicApiTests(unittest.TestCase):
             )
         with self.assertWarns(DeprecationWarning):
             self.assertEqual(configured.onnx_batch_mode, "tensor_batch")
+
+    def test_the_old_sensitive_document_classifier_is_deprecated(self):
+        with self.assertWarnsRegex(DeprecationWarning, "sensitive_document_current"):
+            SecurityGateway({"categories": ["sensitive-document"], "max_level": "l1", "download": "never"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+            # With routing on, Orca's topics answer it instead.
+            SecurityGateway({"categories": ["sensitive_document"], "max_level": "l1", "download": "never",
+                             "routing": {"enabled": True}})
 
     def test_dynamic_pii_config_is_read_back_and_set(self):
         gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})

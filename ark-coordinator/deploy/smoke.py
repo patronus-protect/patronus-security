@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:8090")
     parser.add_argument("--key-file")
     parser.add_argument("--refused-category", help="a category outside the key's ceiling, which must get 422")
+    parser.add_argument("--routing", help="the text kind the job's routing has (Cubes with routing on)")
     args = parser.parse_args()
     for path in ("/healthz", "/readyz"):
         status, _ = request(args.url, path)
@@ -76,6 +77,8 @@ def main():
             if result.get("status") in {"completed", "failed"}:
                 if result.get("status") != "completed" or result.get("completion", {}).get("state") != "complete":
                     raise SystemExit("scan did not complete successfully")
+                if args.routing and result.get("routing", {}).get("text_kind") != args.routing:
+                    raise SystemExit(f"the job lacks the routing text kind {args.routing}")
                 report["scan"] = "completed"
                 break
             time.sleep(0.05)

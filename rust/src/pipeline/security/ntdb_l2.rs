@@ -65,8 +65,12 @@ pub(super) fn classifier_model_configs_for_category(
                 Vec::new()
             }
         }
+        // With routing on, Orca Sonar Commander's topics answer
+        // `sensitive_document` on L1, as in Ark Core: the old classifier
+        // (deprecated, [`OLD_SENSITIVE_DOCUMENT`]) does not run.
         SecurityCategory::SensitiveDocument => {
-            if execution.gates().allows_model("sensitive_document")
+            if !execution.routing().enabled
+                && execution.gates().allows_model("sensitive_document")
                 && execution
                     .gates()
                     .allows_model("orca-sonar-document-classifier")
@@ -119,6 +123,15 @@ pub(super) fn classifier_model_configs_for_category(
         | SecurityCategory::ToxicLanguage => Vec::new(),
     }
 }
+
+/// The old `sensitive_document` classifier: deprecated, removed in 0.3.0.
+pub(super) const OLD_SENSITIVE_DOCUMENT: &str =
+    "the sensitive_document classifier orca-sonar-document-classifier and its NTDB package \
+     sensitive_document_current";
+
+/// Its replacement: Orca Sonar Commander's topics on L1, as in Ark Core.
+pub(super) const SENSITIVE_DOCUMENT_REPLACEMENT: &str =
+    "routing: {\"enabled\": true}, which takes sensitive_document from Orca Sonar Commander's topics";
 
 fn model_config(
     execution: &ScanExecution,
@@ -614,6 +627,43 @@ mod tests {
         assert!(layered_package(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(layered_package(&dir).is_err());
+    }
+
+    /// With routing on, Orca's topics answer `sensitive_document`: the old
+    /// classifier (L2 package and L3 model) has no config, and the other
+    /// classifiers keep theirs.
+    #[test]
+    fn routing_turns_the_old_sensitive_document_classifier_off() {
+        let execution = |enabled: bool| {
+            ScanExecution::from_core(std::sync::Arc::new(patronus_ark_core::ScannerConfig {
+                max_level: SecurityLevel::L3,
+                routing: patronus_ark_core::detectors::orca::RoutingConfig {
+                    enabled,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+        };
+        let models = |execution: &ScanExecution, category| {
+            classifier_model_configs_for_category(execution, category)
+                .into_iter()
+                .map(|config| config.public_model)
+                .collect::<Vec<_>>()
+        };
+        let (off, on) = (execution(false), execution(true));
+        assert_eq!(
+            models(&off, SecurityCategory::SensitiveDocument),
+            ["orca-sonar-document-classifier"]
+        );
+        assert!(models(&on, SecurityCategory::SensitiveDocument).is_empty());
+        assert!(
+            ntdb_l2_model_configs_for_category(&on, SecurityCategory::SensitiveDocument).is_empty()
+        );
+        for category in [SecurityCategory::Injection, SecurityCategory::UnsafeAction] {
+            assert_eq!(models(&on, category), models(&off, category));
+        }
+        assert!(OLD_SENSITIVE_DOCUMENT.contains("sensitive_document_current"));
+        assert!(SENSITIVE_DOCUMENT_REPLACEMENT.contains("routing"));
     }
 
     #[test]

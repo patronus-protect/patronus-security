@@ -61,7 +61,7 @@ print(gateway.runtime_readiness())
 Output:
 
 ```text
-patronus-ark 0.2.0
+patronus-ark 0.2.2
 {'l1': {'state': 'ready', 'failures': []}, 'l2': {'state': 'not_configured', 'failures': []}, 'l3': {'state': 'not_configured', 'failures': []}}
 ```
 
@@ -84,7 +84,7 @@ print(report["native"][0]["class_name"])
 Output:
 
 ```text
-patronus-ark-core 0.2.0
+patronus-ark-core 0.2.2
 instruction_override
 ```
 
@@ -156,7 +156,7 @@ L2 and L3 models run on ONNX Runtime, on the CPU by default. The Rust crate has 
 hardware backends; enable the one that matches your target:
 
 ```toml
-patronus-ark = { version = "0.2.0", features = ["onnx-coreml"] }   # macOS
+patronus-ark = { version = "0.2.2", features = ["onnx-coreml"] }   # macOS
 # other options: onnx-cuda, onnx-directml, onnx-tensorrt
 ```
 
@@ -205,7 +205,7 @@ some targets, such as Intel Macs (`x86_64-apple-darwin`). Turn the download off 
 `ORT_LIB_LOCATION` at your own build, or load the library at runtime:
 
 ```toml
-patronus-ark = { version = "0.2.0", default-features = false }
+patronus-ark = { version = "0.2.2", default-features = false }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
 # at runtime: ORT_DYLIB_PATH=/path/to/libonnxruntime.dylib
 ```

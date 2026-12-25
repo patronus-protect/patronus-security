@@ -692,6 +692,9 @@ pub struct SecurityGatewayCore {
     shell_command_pipeline: Option<ShellRiskPipeline>,
     /// Tool-call assessor (Husky), loaded from local assets during warmup.
     tool_call_assessor: Option<ToolAssessor>,
+    /// Orca Sonar Commander, the routing L1 model, loaded during warmup
+    /// while `routing` is on ([`Self::routing_configured`]).
+    orca: Option<Arc<patronus_ark_core::detectors::orca::OrcaBlock>>,
 
     request_counter: AtomicU64,
     requests: Arc<RequestRegistry>,
@@ -735,6 +738,7 @@ fn scan_result(
         },
         internal_l2_chunk_outputs: Vec::new(),
         module_decision: None,
+        routing: None,
     }
 }
 
@@ -1042,6 +1046,7 @@ impl SecurityGateway {
             gates_at_own_cuts: OnceLock::new(),
             shell_command_pipeline: None,
             tool_call_assessor: None,
+            orca: None,
             request_counter: AtomicU64::new(1),
             requests,
             l3_worker,
@@ -1118,6 +1123,10 @@ impl SecurityGateway {
                 tool_call_configured && self.tool_call_assessor.is_none(),
                 patronus_ark_core::warmup::TOOL_MODEL,
             ),
+            (
+                self.routing_configured(&execution) && self.orca.is_none(),
+                patronus_ark_core::warmup::ORCA_MODEL,
+            ),
         ]
         .into_iter()
         .filter(|(unloaded, _)| *unloaded)
@@ -1131,7 +1140,10 @@ impl SecurityGateway {
         })
         .collect::<Vec<_>>();
         let l1 = if !execution.allows_level(SecurityLevel::L1)
-            || !(has_l1_category || shell_command_configured || tool_call_configured)
+            || !(has_l1_category
+                || shell_command_configured
+                || tool_call_configured
+                || self.routing_configured(&execution))
         {
             SecurityLevelReadiness::NotConfigured
         } else if !unloaded.is_empty() {
@@ -1543,6 +1555,39 @@ impl SecurityGateway {
             && execution
                 .gates()
                 .allows_model(patronus_ark_core::warmup::SHELL_MODEL)
+    }
+
+    /// Whether Orca runs under `execution`, as in Core's scanner: `routing`
+    /// on, L1 and Orca's `models` gate on.
+    fn routing_configured(&self, execution: &ScanExecution) -> bool {
+        execution.routing().enabled
+            && execution.allows_level(SecurityLevel::L1)
+            && execution
+                .gates()
+                .allows_model(patronus_ark_core::warmup::ORCA_MODEL)
+    }
+
+    /// Orca for a request under `execution`: loaded, and its gates let it run.
+    pub(super) fn orca_for(
+        &self,
+        execution: &ScanExecution,
+    ) -> Option<&patronus_ark_core::detectors::orca::OrcaBlock> {
+        self.orca
+            .as_deref()
+            .filter(|_| self.routing_configured(execution))
+    }
+
+    /// Orca's block in Core's layout below `base_dir`, pinned to the config's sha256.
+    fn routing_config(
+        &self,
+        execution: &ScanExecution,
+        base_dir: &std::path::Path,
+    ) -> Result<patronus_ark_core::detectors::orca::RoutingConfig, String> {
+        let routing = execution.routing();
+        Ok(patronus_ark_core::detectors::orca::RoutingConfig {
+            block_path: Some(routing.path(Some(base_dir))?),
+            ..routing.clone()
+        })
     }
 
     fn level_enabled(&self, execution: &ScanExecution, level: SecurityLevel) -> bool {
