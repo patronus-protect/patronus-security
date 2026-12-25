@@ -235,6 +235,13 @@ class SecurityGateway:
             raise ValueError("config must be a dict")
         if "onnx_batch_mode" in config:
             warn_deprecated("onnx_batch_mode", "execution_backend")
+        categories = {str(category).lower().replace("-", "_") for category in config.get("categories") or ()}
+        if "sensitive_document" in categories and not (config.get("routing") or {}).get("enabled"):
+            warn_deprecated(
+                "the sensitive_document classifier orca-sonar-document-classifier and its NTDB package "
+                "sensitive_document_current",
+                'routing: {"enabled": True}, which takes sensitive_document from Orca Sonar Commander\'s topics',
+            )
         self._config = deepcopy(config)
         self.rust_gateway = RustSecurityGateway(json.dumps(config))
 

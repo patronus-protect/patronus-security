@@ -22,7 +22,7 @@ models (Wolf Defender, Tiger Guard); L2 and the other L3 models are Ark only.
 | `dlp` | Does this contain credentials, secrets, or sensitive business identifiers/content? | Native rules | — | — |
 | `pii` | Does this contain checksum-validated or field-bound identifiers (personal, payment, document and business ids)? | Native rules | — | — |
 | `dynamic-pii` | Which named entities (GLiNER labels) appear, with exact spans? | — | — | GLiNER small v2.5 (edge) |
-| `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar, or Lion Warden (`multi`) |
+| `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar, or Lion Warden (`multi`); with `routing` on, Orca Sonar Commander's topics on L1 |
 | `routing` | What is the operational intent of the request? | — | ✅ | Panther Read, or Lion Warden (`multi`) |
 | `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | Cat model + Cedar policies | — | — |
 | `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | Husky model + Cedar policies | — | — |
@@ -131,6 +131,8 @@ plus learned generalization for novel phrasings.
 `sensitive_document` and `routing` are
 learned classifiers with an NTDB L2 package and a dedicated L3 transformer. They have no native
 L1 stage; if their assets are not cached they simply do not produce a model verdict.
+With `routing` on, `sensitive_document` instead comes from Orca Sonar Commander's topics on L1,
+and the old classifier, which is deprecated and removed in 0.3.0, does not run.
 
 ### Transformer-only (L3)
 

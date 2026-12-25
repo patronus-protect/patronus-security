@@ -63,6 +63,7 @@ mod l3_results {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         }
     }
 

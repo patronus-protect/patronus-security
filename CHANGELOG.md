@@ -39,7 +39,21 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `public_sector`, `education`, `marketing`, `other`), with every topic in `label_scores` and a
   decision envelope, in the same result shape as Ark's. Conditional gates read it like any result.
   It costs nothing beyond Orca's one pass and needs `routing.enabled`; without it the config is
-  refused. Ark keeps its own `sensitive_document` classifier for now.
+  refused.
+- **Routing in Ark:** `routing: {"enabled": true}` now works in Ark too. Orca loads at warmup and
+  reads each text on L1 before the L1 models, the L1 gates route by its text kind, scan reports
+  carry `routing`, and `sensitive_document` comes from Orca's topics as in Ark Core. With routing
+  off nothing changes.
+
+### Deprecated
+
+- **The old `sensitive_document` classifier:** the transformer `orca-sonar-document-classifier`
+  and its NTDB package `sensitive_document_current` are deprecated and are removed in 0.3.0. Ark
+  warns once when it loads them, the Python gateway when `sensitive_document` is configured without
+  routing. Turn on `routing`: Orca Sonar Commander's topics then answer `sensitive_document`. Their
+  classes are Orca's topics (`tech_ops` and `business_internal` instead of `internal_and_tech`;
+  `personal` and `public_sector` are new), so gates and `conditional_labels` that name
+  `internal_and_tech` need the new names.
 
 ### Changed
 

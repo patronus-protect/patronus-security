@@ -838,6 +838,7 @@ fn run_document_job<'slot, Run>(
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         };
         let mut layer = l3_metadata_layer(class, &job.model, confidence, preview.duration_ms);
         layer.matched = matched;
@@ -2363,6 +2364,7 @@ mod tests {
                 },
                 internal_l2_chunk_outputs: Vec::new(),
                 module_decision: None,
+                routing: None,
             },
             priority: 0,
             ttl_ms: 10_000,
