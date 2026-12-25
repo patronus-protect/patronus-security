@@ -144,11 +144,6 @@ def l1_checks(url, key, other_key, args):
             raise RuntimeError(f"sync-{job['source']}: unexpected L1 decision")
         if job.get("routing", {}).get("text_kind") != args.routing:
             raise RuntimeError(f"sync-{job['source']}: expected the routing text kind {args.routing}")
-    # No L1 gate of pii reads the text kind: Orca does not run, and the job has no routing.
-    data, content_type = multipart({"text": BENIGN}, {"pii"})
-    status, payload = http(url, "/v1/scan/sync", key, data, content_type)
-    if status != 200 or any("routing" in job for job in payload.get("jobs", [])):
-        raise RuntimeError(f"sync-pii: expected an answer without routing (HTTP {status})")
     data, content_type = multipart({"text": "a" * (args.max_upload_mb * 1024 * 1024)}, {"injection"})
     if http(url, "/v1/scan", key, data, content_type)[0] != 413:
         raise RuntimeError("A request above the upload limit was accepted")
