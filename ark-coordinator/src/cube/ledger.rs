@@ -110,11 +110,11 @@ impl TextLedger {
             "completion":completion,"decision":decision,
             "timings":{"queue_wait_ms":queue_wait_ms,"worker_submit_ms":worker_submit_ms,"worker_ms":worker_ms,"total_ms":elapsed_ms,"l2_ms":l2_ms,"l2_cache_hit":null}});
         // With routing on, Orca labels each chunk on its own; the text's
-        // routing is its first chunk's, the start of the text.
+        // routing is its first chunk's (index 0), the start of the text, and
+        // none when that chunk has no result.
         if let Some(routing) = self
             .chunks
-            .values()
-            .next()
+            .get(&0)
             .and_then(|(_, chunk_job)| chunk_job.get("routing"))
             .filter(|routing| !routing.is_null())
         {
@@ -294,6 +294,14 @@ mod tests {
         ledger.insert(chunks[0].clone(), routed("general")).unwrap();
         let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
         assert_eq!(result["routing"]["text_kind"], "general");
+        // Without the first chunk's result (its batch failed) the text has
+        // no routing, not a later chunk's.
+        let mut partial = TextLedger::default();
+        partial.insert(chunks[1].clone(), routed("code")).unwrap();
+        assert!(partial
+            .finish("p", "text", 2, 1.0, vec![], None)
+            .get("routing")
+            .is_none());
         let mut plain = TextLedger::default();
         plain.insert(chunks[0].clone(), benign()).unwrap();
         assert!(plain

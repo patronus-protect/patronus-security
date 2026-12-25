@@ -466,7 +466,8 @@ two bounds each text across all its chunks. The coordinator sends each batch to 
 A `/v1/scan/sync` job of the coordinator has the worker's fields; its `request_id` and `job_id`
 are the coordinator's `job_…` id of the text. With `routing` on in the cubes' workers, its
 `routing` (also on the `GET /v1/scan/{job_id}` job) is that of the text's first chunk: Orca
-labels each chunk on its own. Its `results` hold one merged
+labels each chunk on its own. When the first chunk has no result (its batch failed or timed out),
+the job has no `routing`. Its `results` hold one merged
 result per category over all chunks, decided as Ark Core decides the text read at once:
 
 - The chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their
