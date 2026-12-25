@@ -109,6 +109,6 @@ Patronus let no dangerous command through and stopped the most harmless ones: 7 
   Ark L1 were trained on are left out. That run used an AWS c7i.8xlarge.
 - Little Canary ran as 0.6.0 with its default model, `qwen2.5:1.5b` in Ollama, in block mode, one text at a time.
 - pi-warden's optional model (Jev) is off by default and was off. Moderation was not compared by measurement.
-- Versions: Patronus 0.1.0 with Ark Core 0.2.2, both before their release, pi-warden 2.21.11,
+- Versions: Patronus 0.1.1 with Ark Core 0.2.2, both before their release, pi-warden 2.21.11,
   @hermes-labs/little-canary-pi 0.6.0, leakshield 0.5.18, @spences10/pi-redact
   0.1.2, @buyong/pi-redact 0.2.6, cc-safety-net 2.10.3, @xynogen/pix-gate 0.5.4, @aliou/pi-guardrails 0.24.2.

@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/pi-privacy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "PII redaction and DLP for Pi: masks secrets and personal data (emails, phone numbers, cards, IBANs, API keys, passwords, private keys) before the model reads them. Local and offline, no API key.",
   "license": "MIT",
   "keywords": ["pi-package", "pi-extension", "pi", "pi-coding-agent", "pii", "secrets", "api-key", "credentials", "sensitive-data", "redact", "redaction", "mask", "masking", "anonymize", "dlp", "privacy", "security", "guardrails", "offline", "patronus"],
@@ -14,6 +14,6 @@
     "prepack": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts"
   },
-  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.2" },
   "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
 }
