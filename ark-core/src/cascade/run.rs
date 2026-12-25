@@ -8,7 +8,6 @@ use serde_json::Value;
 use super::{
     l1_gate_results, text_kind_result, Cascade, CascadeStep, GateResult, L1Route, L1Stage,
     L3Executor, LayerExecution, LayerModel, ModuleDecision, SecurityLevel, StageOutcome,
-    TEXT_KIND_PIPELINE,
 };
 use crate::detectors::orca::TextKind;
 use crate::detectors::text::SharedFacts;
@@ -109,8 +108,7 @@ pub fn l1_route_results(
 /// Each module's L1 route ([`LayerExecution::l1_route`]) for the request's
 /// `metadata` and `results` ([`l1_route_results`]), in the order of
 /// `modules`; `None` when no gate routes L1
-/// ([`crate::cascade::ScanGateMatrix::routes_l1`]) and `results` carry no
-/// text kind (routing off), so no built-in module applies: every route is
+/// ([`crate::cascade::ScanGateMatrix::routes_l1`]): every route is
 /// [`L1Route::DEFAULT`].
 pub fn l1_routes(
     execution: &LayerExecution,
@@ -118,10 +116,7 @@ pub fn l1_routes(
     modules: &[SecurityCategory],
     results: &[GateResult],
 ) -> Option<Vec<L1Route>> {
-    let kind_known = results
-        .iter()
-        .any(|result| result.pipeline == TEXT_KIND_PIPELINE);
-    (execution.gates().routes_l1() || kind_known).then(|| {
+    execution.gates().routes_l1().then(|| {
         modules
             .iter()
             .map(|&module| execution.l1_route(module, metadata, results))
@@ -151,10 +146,9 @@ fn l1_stages(
         token_offsets,
         text_kind,
     } = host;
-    // Built when conditional gates read them, or when the text has a kind:
-    // the kind picks the built-in module of its L1 models ([`l1_routes`]).
-    let gated = !execution.gates().conditional.is_empty();
-    let mut results = if gated || text_kind.is_some() {
+    // Built only when conditional or default L1 gates read them.
+    let gated = !execution.gates().conditional.is_empty() || !cascade.default_l1_gates().is_empty();
+    let mut results = if gated {
         l1_route_results(native, text_kind)
     } else {
         Vec::new()

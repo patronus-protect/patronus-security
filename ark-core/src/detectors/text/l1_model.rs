@@ -90,8 +90,8 @@ fn builtin_bytes(name: &str) -> Option<&'static [u8]> {
 
 /// A module built into Core for a built-in model ([`BUILTIN_L1_MODELS`]):
 /// it loads with the model and, with routing on and the model in front of
-/// Wolf ([`L1Cuts::in_front_of_wolf`]), scores the texts of its kinds unless
-/// an L1 profile gate picks otherwise ([`L1TextModel::default_profile`]).
+/// Wolf ([`L1Cuts::in_front_of_wolf`]), scores the texts of its kinds through
+/// a default L1 profile gate ([`crate::cascade::Cascade::default_l1_gates`]).
 pub struct BuiltinModule {
     /// The built-in model it belongs to.
     pub model: &'static str,
@@ -415,8 +415,8 @@ pub struct L1TextModel {
     /// in name order, then the built-in ones ([`BUILTIN_L1_MODULES`]) of
     /// other names.
     modules: Vec<L1Module>,
-    /// The profile of each text kind a built-in module scores by default.
-    defaults: Vec<(TextKind, L1Profile)>,
+    /// The built-in module of each text kind it scores by default.
+    builtin: Vec<(TextKind, String)>,
 }
 
 /// One loaded module of an L1 model: its value table and its own cuts.
@@ -588,27 +588,25 @@ impl L1TextModel {
                     })?;
                 modules.push(loaded);
             }
-            let profile = L1Profile {
-                module: Some(module.name.into()),
-                ..L1Profile::NONE
-            };
-            defaults.extend(module.kinds.iter().map(|&kind| (kind, profile.clone())));
+            defaults.extend(
+                module
+                    .kinds
+                    .iter()
+                    .map(|&kind| (kind, module.name.to_string())),
+            );
         }
         Ok(Self {
             modules,
-            defaults,
+            builtin: defaults,
             ..Self::with_cuts(category, model, config)?
         })
     }
 
-    /// The profile the model runs at for a text of `kind` (Orca's text
-    /// kind, with routing on) before any L1 profile gate: the built-in
-    /// module of that kind with its cuts, if one ships.
-    pub fn default_profile(&self, kind: &str) -> Option<&L1Profile> {
-        self.defaults
-            .iter()
-            .find(|(own, _)| own.as_str() == kind)
-            .map(|(_, profile)| profile)
+    /// The built-in module of each text kind this model loaded, in the
+    /// order of [`BUILTIN_L1_MODULES`]: its category's default L1 gates
+    /// ([`crate::cascade::Cascade::default_l1_gates`]).
+    pub fn builtin_modules(&self) -> &[(TextKind, String)] {
+        &self.builtin
     }
 
     /// `model` for `category`'s module at the cuts of `config`.
@@ -639,7 +637,7 @@ impl L1TextModel {
             cuts,
             alone,
             modules: Vec::new(),
-            defaults: Vec::new(),
+            builtin: Vec::new(),
         })
     }
 
@@ -1274,6 +1272,15 @@ pub(crate) mod tests {
         (config, dir)
     }
 
+    /// The built-in module `model` scores a text of `kind` with by default.
+    fn default_module<'a>(model: &'a L1TextModel, kind: &str) -> Option<&'a str> {
+        model
+            .builtin_modules()
+            .iter()
+            .find(|(own, _)| own.as_str() == kind)
+            .map(|(_, name)| name.as_str())
+    }
+
     fn module_profile(module: &str) -> L1Profile {
         L1Profile {
             module: Some(module.into()),
@@ -1505,7 +1512,7 @@ pub(crate) mod tests {
     fn an_injection_line_in_long_benign_output_is_not_cleared_in_front_of_wolf() {
         let model = with_builtin_line_module(L1Cuts::Fast);
         assert!(model.reads_chunks());
-        let profile = model.default_profile("terminal").unwrap().clone();
+        let profile = module_profile("terminal");
         let run = |text: &str, profile: &L1Profile| {
             let prepared = NativeText::new(text);
             model.evaluate_shared(
@@ -1551,7 +1558,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn builtin_modules_load_with_their_model_and_give_the_default_profile_of_their_kinds() {
+    fn builtin_modules_load_with_their_model_and_name_the_default_module_of_their_kinds() {
         let bytes: &'static [u8] = Box::leak(line_module().into_boxed_slice());
         let builtin = [BuiltinModule {
             model: "instruction_injection",
@@ -1571,13 +1578,12 @@ pub(crate) mod tests {
         )))
         .unwrap();
         assert_eq!(model.module_kind("terminal"), Some(TextKind::Terminal));
-        let expected = module_profile("terminal");
-        assert_eq!(model.default_profile("terminal"), Some(&expected));
-        assert_eq!(model.default_profile("code"), Some(&expected));
-        assert_eq!(model.default_profile("web"), None);
+        assert_eq!(default_module(&model, "terminal"), Some("terminal"));
+        assert_eq!(default_module(&model, "code"), Some("terminal"));
+        assert_eq!(default_module(&model, "web"), None);
         // Not in front of Wolf, where they were measured, they are no default.
         let alone = load(&L1ModelConfig::builtin("instruction_injection")).unwrap();
-        assert_eq!(alone.default_profile("terminal"), None);
+        assert_eq!(default_module(&alone, "terminal"), None);
         // Another model, or a bundle, takes none of them.
         let other = L1TextModel::load_with(
             SecurityCategory::Jailbreak,
@@ -1588,7 +1594,7 @@ pub(crate) mod tests {
         assert_eq!(
             (
                 other.module_kind("terminal"),
-                other.default_profile("terminal")
+                default_module(&other, "terminal")
             ),
             (None, None)
         );
@@ -1596,14 +1602,14 @@ pub(crate) mod tests {
         let (config, dir) = with_terminal_module("builtin");
         let replaced = load(&in_front_of_wolf(config)).unwrap();
         assert_eq!(replaced.modules.len(), 1);
-        assert_eq!(replaced.default_profile("terminal"), Some(&expected));
+        assert_eq!(default_module(&replaced, "terminal"), Some("terminal"));
         let prepared = NativeText::new(INJECTION_LINE);
         let answer = replaced.evaluate_shared(
             &prepared,
             &SharedFacts::default(),
             vec![],
             &LongTextConfig::default(),
-            &expected,
+            &module_profile("terminal"),
         );
         assert_eq!(answer.score, 7.0);
         std::fs::remove_dir_all(dir).ok();
@@ -1685,12 +1691,7 @@ pub(crate) mod tests {
         let modules = |model: &L1TextModel| {
             kinds
                 .iter()
-                .filter(|kind| {
-                    model
-                        .default_profile(kind)
-                        .and_then(|profile| profile.module.as_deref())
-                        == Some(**kind)
-                })
+                .filter(|kind| default_module(model, kind) == Some(**kind))
                 .count()
         };
         // In front of Wolf every kind scores with its module, at every set.

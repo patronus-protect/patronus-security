@@ -180,12 +180,20 @@ it. The layer of the L1 model shows the line bag in `details.line_bag`. The mode
 (no module, routing off) reads whole chunks as before.
 
 **Built-in modules.** In front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), the built-in
-`instruction_injection` model also loads the modules that ship with Core. With `routing.enabled`,
-each scores the texts of its kinds at its own cuts, without a gate: this is the start profile of
-that kind, and the profile gates you configure apply over it (a gate's cuts over the module's; a
-gate's `"module"` replaces it). A module you configure under the same name replaces the shipped
-file. The `models` gate `l1_module:injection` off keeps the model on its own table. With routing
-off, or without Wolf behind the model, nothing changes.
+`instruction_injection` model also loads the modules that ship with Core, and each module comes
+with a default L1 profile gate for its text kind. For the terminal module it is:
+
+```json
+{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+ "action": {"profile": {"module": "terminal"}}}
+```
+
+With `routing.enabled`, these gates make each module score the texts of its kind at its own cuts.
+The default gates apply before the `conditional` gates you configure, so your profile gates apply
+over them (a gate's cuts over the module's; a gate's `"module"` replaces it). A module you
+configure under the same name replaces the shipped file. The `models` gate `l1_module:injection`
+off keeps the model on its own table. With routing off, or without Wolf behind the model, nothing
+changes.
 
 Each text kind (`terminal`, `code`, `web`, `documents`, `general`) has its own module, and each
 module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`, so in front of Wolf every

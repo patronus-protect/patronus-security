@@ -1568,17 +1568,24 @@ fn run_modules(
 }
 
 #[test]
-fn with_routing_alone_a_text_scores_with_the_builtin_module_of_its_kind() {
+fn without_configured_gates_the_default_gate_scores_a_text_with_the_module_of_its_kind() {
     use crate::detectors::orca::TextKind;
     use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
     let module = SecurityCategory::Injection;
-    // No gate of any kind: only the text kind picks the module.
+    // No configured gate: the built-in module's default gate is the only one.
     let mut gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({})).unwrap();
-    gates.cascade.l1_models.insert(
+    gates.cascade.set_l1_model(
         module,
         std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast)),
     );
-    assert!(!gates.routes_l1());
+    assert!(gates.conditional.is_empty());
+    assert_eq!(
+        serde_json::to_value(gates.cascade.default_l1_gates()).unwrap(),
+        serde_json::json!([{"level": "L1", "pipeline": "injection",
+                            "when": {"text_kind": ["terminal"]},
+                            "action": {"profile": {"module": "terminal"}},
+                            "l3_policy": null}])
+    );
     let levels = LayerExecution::with_gates(SecurityLevel::L3, gates);
     let engine = crate::native::NativeEngine::new(&[module]);
     let text = "total 8\ndrwxr-xr-x 2 dev dev 4096 Dec 24 10:00 src\n";

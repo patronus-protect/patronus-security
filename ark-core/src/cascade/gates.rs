@@ -724,12 +724,14 @@ impl ScanGateMatrix {
     }
 
     /// Whether any gate can route an L1 model away from
-    /// [`L1Route::DEFAULT`]: an L1 conditional gate or an `l1_model:` entry
-    /// of the `models` gate.
+    /// [`L1Route::DEFAULT`]: an L1 conditional gate, a default L1 gate
+    /// ([`super::Cascade::default_l1_gates`]) or an `l1_model:` entry of the
+    /// `models` gate.
     pub fn routes_l1(&self) -> bool {
         self.conditional
             .iter()
             .any(|gate| gate.level == SecurityLevel::L1)
+            || !self.cascade.default_l1_gates().is_empty()
             || self.models.keys().any(|id| id.starts_with(L1_MODEL_GATE))
     }
 
@@ -1383,13 +1385,12 @@ impl LayerExecution {
     /// is not off ([`ScanGateMatrix::allows_l1_model`]) and every normal L1
     /// gate of the module holds; the profiles of the module's L1 profile
     /// gates that hold set its cuts and module, in the gates' order, each
-    /// later one over an earlier one; the `models` gate `l1_module:<module>`
-    /// off drops the module. The profile gates apply over the model's default
-    /// profile for the text kind ([`crate::detectors::text::L1TextModel::default_profile`]: its
-    /// built-in module). The rules run regardless. Without a text kind in
-    /// `results` (routing off) there is no default profile and an L1 gate
-    /// that reads the text kind does nothing, so routing off runs every L1
-    /// model as without such gates.
+    /// later one over an earlier one, the default L1 gates
+    /// ([`super::Cascade::default_l1_gates`]: the built-in module of each text
+    /// kind) first; the `models` gate `l1_module:<module>` off drops the
+    /// module. The rules run regardless. Without a text kind in `results`
+    /// (routing off) an L1 gate that reads the text kind does nothing, so
+    /// routing off runs every L1 model as without such gates.
     pub fn l1_route(
         &self,
         module: SecurityCategory,
@@ -1411,17 +1412,20 @@ impl LayerExecution {
                 && normal_gates(&gates.conditional, SecurityLevel::L1, pipeline)
                     .filter(applies)
                     .all(|gate| gate.when.matches(metadata, results)),
-            profile: kind
-                .and_then(|kind| gates.cascade.l1_model(module)?.default_profile(kind))
-                .cloned()
-                .unwrap_or(L1Profile::NONE),
+            profile: L1Profile::NONE,
         };
-        let profiles = gates.conditional.iter().filter(applies).filter(|gate| {
-            gate.level == SecurityLevel::L1
-                && matches!(gate.action, GateAction::Profile(_))
-                && gate.targets(pipeline)
-                && gate.when.matches(metadata, results)
-        });
+        let profiles = gates
+            .cascade
+            .default_l1_gates()
+            .iter()
+            .chain(&gates.conditional)
+            .filter(applies)
+            .filter(|gate| {
+                gate.level == SecurityLevel::L1
+                    && matches!(gate.action, GateAction::Profile(_))
+                    && gate.targets(pipeline)
+                    && gate.when.matches(metadata, results)
+            });
         for gate in profiles {
             if let GateAction::Profile(profile) = &gate.action {
                 route.profile.merge(profile);

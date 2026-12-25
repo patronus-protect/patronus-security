@@ -996,13 +996,13 @@ fn l1_profile_modules_must_exist_for_their_text_kind_and_the_key_can_drop_them()
 }
 
 #[test]
-fn with_routing_a_builtin_module_is_the_default_profile_of_its_kind() {
+fn with_routing_the_default_gate_picks_the_builtin_module_of_the_kind() {
     use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
     let module = SecurityCategory::Injection;
     let model = std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast));
     let with_gates = |value: Value| {
         let mut gates = gates(value).unwrap();
-        gates.cascade.l1_models.insert(module, model.clone());
+        gates.cascade.set_l1_model(module, model.clone());
         LayerExecution::with_gates(SecurityLevel::L3, gates)
     };
     let route = |execution: &LayerExecution, kind: Option<TextKind>| {
