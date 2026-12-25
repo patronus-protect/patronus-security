@@ -582,6 +582,15 @@ impl L1TextModel {
                     .map(|&kind| (kind, module.name.to_string())),
             );
         }
+        // Clearing switched off holds for the modules' cuts too.
+        if !config.clear_enabled {
+            for module in &mut modules {
+                module.cuts.0.clear_threshold = None;
+                for (_, cuts) in &mut module.cuts.1 {
+                    cuts.clear_threshold = None;
+                }
+            }
+        }
         Ok(Self {
             modules,
             builtin: defaults,
@@ -1499,6 +1508,26 @@ pub(crate) mod tests {
             ..L1ModelConfig::builtin("instruction_injection")
         };
         L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap()
+    }
+
+    #[test]
+    fn clearing_switched_off_holds_for_the_modules_too() {
+        for clear_enabled in [true, false] {
+            let config = L1ModelConfig {
+                cuts: Some(L1Cuts::Fast),
+                clear_enabled,
+                ..L1ModelConfig::builtin("instruction_injection")
+            };
+            let model = L1TextModel::load(SecurityCategory::Injection, &config).unwrap();
+            for name in ["terminal", "code", "web"] {
+                let (own, languages) = &model.module(name).unwrap().cuts;
+                let clears = own.clear_threshold.is_some()
+                    || languages
+                        .iter()
+                        .any(|(_, cuts)| cuts.clear_threshold.is_some());
+                assert_eq!(clears, clear_enabled, "{name}");
+            }
+        }
     }
 
     #[test]
