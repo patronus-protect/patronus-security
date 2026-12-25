@@ -31,12 +31,20 @@ export const NOTE = {
 export const textOf = (content: Content): string =>
   typeof content === "string" ? content : content.flatMap((p) => (p.type === "text" && p.text ? [p.text] : [])).join("\n");
 
-/** `value` with `mask` applied to every string in it. */
-export const maskStrings = (value: unknown, mask: (text: string) => string): unknown =>
+/** `value` with `mask` applied to every string in it, except under the keys `keep`. */
+export const maskStrings = (value: unknown, mask: (text: string) => string, keep?: Set<string>): unknown =>
   typeof value === "string" ? mask(value)
-    : Array.isArray(value) ? value.map((v) => maskStrings(v, mask))
-    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, mask)]))
+    : Array.isArray(value) ? value.map((v) => maskStrings(v, mask, keep))
+    : value && typeof value === "object" && !ArrayBuffer.isView(value)
+      ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, keep?.has(k) ? v : maskStrings(v, mask, keep)]))
     : value;
+
+/** What a model request holds besides texts, whichever provider it is for: names, ids, tool definitions, signatures, files. */
+const NOT_TEXT = new Set(["model", "role", "type", "name", "id", "call_id", "tool_call_id", "tool_use_id", "tools", "tool_choice", "metadata",
+  "signature", "thinking_signature", "thoughtSignature", "encrypted_content", "prompt_cache_key", "data", "image_url", "file_data"]);
+
+/** A finished model request with `mask` applied to its texts. */
+export const maskRequest = (payload: unknown, mask: (text: string) => string): unknown => maskStrings(payload, mask, NOT_TEXT);
 
 /** Letters no word or number is made of, so that no other text looks like a placeholder. */
 const LETTERS = "bcdfghjkmnpqrstvwxz";
@@ -144,7 +152,7 @@ async function scanLines(text: string, scan: (text: string) => Piece[] | Promise
 }
 
 /** The tools of the agents that write or read a file: only there do the originals go back, never into a shell or the network. */
-export const FILE_TOOLS = ["edit", "write", "read"];
+export const FILE_TOOLS = ["edit", "write", "read", "apply_patch", "patch"];
 
 /** Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together. */
 export class CommandLog {

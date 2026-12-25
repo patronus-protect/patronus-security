@@ -1,0 +1,7 @@
+{
+  "modules": ["./register.js"],
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "mcp_tool", "server": "plugin:patronus:patronus", "tool": "check", "onFailure": "block", "input": { "check": "connected" } }] }],
+    "MessageDisplay": [{ "hooks": [{ "type": "mcp_tool", "server": "plugin:patronus:patronus", "tool": "check", "timeout": 60, "input": { "check": "display", "text": "${delta}" } }] }]
+  }
+}
