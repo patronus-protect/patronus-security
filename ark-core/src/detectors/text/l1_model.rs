@@ -795,11 +795,17 @@ impl L1TextModel {
             outcome = StageOutcome::Escalate;
             score = score.max(top);
         }
-        // A module runs at its own cuts, never at cuts in front of Wolf.
+        // A module runs at its own cuts, never at cuts in front of Wolf. The
+        // profile's detect cut holds alone too.
         let detected_alone = outcome == StageOutcome::Escalate
             && module.is_none()
             && self.alone.as_ref().is_some_and(|alone| {
-                cuts_for(alone, facts.language).outcome(score) == StageOutcome::Detected
+                let alone = cuts_for(alone, facts.language);
+                let alone = L1Thresholds {
+                    detect_threshold: profile.detect_threshold.unwrap_or(alone.detect_threshold),
+                    clear_threshold: None,
+                };
+                alone.outcome(score) == StageOutcome::Detected
             });
         L1ModelOutcome {
             category: self.category,
@@ -1493,6 +1499,34 @@ pub(crate) mod tests {
             ..L1ModelConfig::builtin("instruction_injection")
         };
         L1TextModel::load_with(SecurityCategory::Injection, &config, &builtin).unwrap()
+    }
+
+    #[test]
+    fn a_profile_detect_cut_holds_for_the_model_alone_too() {
+        let model = with_builtin_line_module(L1Cuts::Fast);
+        let prepared = NativeText::new(INJECTION_LINE);
+        let run = |profile: &L1Profile| {
+            model.evaluate_shared(
+                &prepared,
+                &SharedFacts::default(),
+                vec![],
+                &LongTextConfig::default(),
+                profile,
+            )
+        };
+        // The model alone (its calibrated cuts) detects the line.
+        let score = run(&L1Profile::NONE).score;
+        let alone = model.alone.as_ref().unwrap().0.detect_threshold;
+        assert!(score > alone, "{score} {alone}");
+        // A profile that raises the detect cut above the score escalates,
+        // and the model alone does not detect it below that cut either.
+        let raised = L1Profile {
+            detect_threshold: Some(score + 1.0),
+            ..L1Profile::NONE
+        };
+        let outcome = run(&raised);
+        assert_eq!(outcome.outcome, StageOutcome::Escalate);
+        assert!(!outcome.detected_alone);
     }
 
     #[test]
