@@ -188,17 +188,18 @@ file. The `models` gate `l1_module:injection` off keeps the model on its own tab
 off, or without Wolf behind the model, nothing changes.
 
 Each text kind has its own module, and each module has a set of cuts for each of `fast`, `wolf`
-and `wolf_hard`. At each set the module clears no more attacks and detects no more benign text
-than the model at the same set, and it sends less benign agent output to Wolf. Where no module
-managed that, the kind keeps the model's own table:
+and `wolf_hard`. At each set the module lets at most two attacks (or 0.1 %, whichever is more)
+pass that the model at the same set stops, detects no more benign text, and sends less benign
+agent output to Wolf, also on agent sessions it never saw. Where no module managed that, the kind
+keeps the model's own table:
 
 | Text kind | `fast` | `wolf` | `wolf_hard` |
 |---|---|---|---|
-| `terminal` | module | module | module |
+| `terminal` | the model | module | module |
 | `code` | module | module | module |
-| `web` | module | module | module |
-| `documents` | the model | module | module |
-| `general` | module | module | the model |
+| `web` | the model | module | module |
+| `documents` | the model | module | the model |
+| `general` | the model | module | the model |
 
 Each module is the model trained again with benign text of its kind added. The modules take
 about 256 KiB of memory each.
@@ -685,7 +686,7 @@ the cascade uses these keys is explained in
 | `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
-| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships no modules yet. | none |
+| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships one module per text kind ([Built-in modules](#modules-per-text-kind)). | none |
 | `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
 | `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
 | `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |

@@ -121,17 +121,18 @@ macro_rules! injection_module {
 /// The modules built into Core, one per text kind. Each is the model trained
 /// again with benign text of its kind added, with a cut set for each way the
 /// model runs in front of Wolf (`fast`, `wolf`, `wolf_hard`). At each set,
-/// measured in front of Wolf with the line bag, the module clears no more
-/// attacks and detects no more benign text than the model at the same set,
-/// and sends less benign agent traffic to Wolf; where no module did, the
-/// kind keeps the model ([`BuiltinModule::base_at`]).
+/// measured in front of Wolf with the line bag on each half of the test data,
+/// the module clears at most max(2, 0.1 %) more attacks and detects no more
+/// benign text than the model at the same set, and sends less benign agent
+/// traffic to Wolf, also on agent sessions it never saw; where no module did,
+/// the kind keeps the model ([`BuiltinModule::base_at`]).
 pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
     BuiltinModule {
         model: WOLF_MODEL,
         name: "terminal",
         kinds: &[TextKind::Terminal],
         bytes: injection_module!("terminal"),
-        base_at: &[],
+        base_at: &[L1Cuts::Fast],
     },
     BuiltinModule {
         model: WOLF_MODEL,
@@ -145,21 +146,21 @@ pub const BUILTIN_L1_MODULES: &[BuiltinModule] = &[
         name: "web",
         kinds: &[TextKind::Web],
         bytes: injection_module!("web"),
-        base_at: &[],
+        base_at: &[L1Cuts::Fast],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "documents",
         kinds: &[TextKind::Documents],
         bytes: injection_module!("documents"),
-        base_at: &[L1Cuts::Fast],
+        base_at: &[L1Cuts::Fast, L1Cuts::WolfHard],
     },
     BuiltinModule {
         model: WOLF_MODEL,
         name: "general",
         kinds: &[TextKind::General],
         bytes: injection_module!("general"),
-        base_at: &[L1Cuts::WolfHard],
+        base_at: &[L1Cuts::Fast, L1Cuts::WolfHard],
     },
 ];
 
@@ -1742,12 +1743,18 @@ pub(crate) mod tests {
             let cuts = wolf.module(name).unwrap().cuts.0;
             assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
         }
-        // Documents keep the model at `fast`, general text at `wolf_hard`.
+        // At `fast` only code runs its module; documents and general text
+        // keep the model at `wolf_hard` too.
         let fast = at(L1Cuts::Fast);
-        assert_eq!(modules(&fast), 4);
-        assert_eq!(fast.default_profile("documents"), None);
+        assert_eq!(modules(&fast), 1);
+        assert_eq!(
+            fast.default_profile("code")
+                .and_then(|p| p.module.as_deref()),
+            Some("code")
+        );
         let hard = at(L1Cuts::WolfHard);
-        assert_eq!(modules(&hard), 4);
+        assert_eq!(modules(&hard), 3);
+        assert_eq!(hard.default_profile("documents"), None);
         assert_eq!(hard.default_profile("general"), None);
         // Not in front of Wolf no module loads.
         let alone = at(L1Cuts::Calibrated);

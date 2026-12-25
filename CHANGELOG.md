@@ -42,8 +42,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   loads one module per text kind (terminal, code, web, documents, general), and with routing on
   each scores its kind without a gate; your L1 profile gates apply over it and
   `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and
-  `wolf_hard`: at each it clears no more attacks than the model and sends less benign agent output
-  to Wolf. Documents keep the model at `fast`, general text at `wolf_hard`. With routing off
+  `wolf_hard`: at each it lets at most a few more attacks pass than the model and sends less
+  benign agent output to Wolf. At `fast` only code uses its module; documents and general text also
+  keep the model at `wolf_hard`. With routing off
   nothing changes.
 - **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
   Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
