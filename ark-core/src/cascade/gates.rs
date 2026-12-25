@@ -723,14 +723,39 @@ impl ScanGateMatrix {
             .any(|(id, &on)| !on && id.strip_prefix(L1_MODULE_GATE) == Some(module.as_str()))
     }
 
-    /// Whether any gate can route an L1 model away from
-    /// [`L1Route::DEFAULT`]: an L1 conditional gate or an `l1_model:` entry
-    /// of the `models` gate.
-    pub fn routes_l1(&self) -> bool {
-        self.conditional
-            .iter()
-            .any(|gate| gate.level == SecurityLevel::L1)
-            || self.models.keys().any(|id| id.starts_with(L1_MODEL_GATE))
+    /// Whether any gate can route the L1 model of one of `modules` away
+    /// from [`L1Route::DEFAULT`]: an L1 conditional gate for it, a default
+    /// L1 gate ([`super::Cascade::default_l1_gates`]) of it or an
+    /// `l1_model:` entry of the `models` gate for it.
+    pub fn routes_l1(&self, modules: &[SecurityCategory]) -> bool {
+        modules.iter().any(|module| {
+            let pipeline = module.as_str();
+            self.cascade
+                .default_l1_gates()
+                .iter()
+                .chain(&self.conditional)
+                .any(|gate| gate.level == SecurityLevel::L1 && gate.targets(pipeline))
+                || self
+                    .models
+                    .keys()
+                    .any(|id| id.strip_prefix(L1_MODEL_GATE) == Some(pipeline))
+        })
+    }
+
+    /// Whether Orca's labels are read for a scan of `modules`: a gate can
+    /// route one of their L1 models ([`Self::routes_l1`]), or a conditional
+    /// gate at any level reads the text kind for one of them (no pipeline,
+    /// one of `modules`, or a model rather than a category).
+    pub fn reads_text_kind(&self, modules: &[SecurityCategory]) -> bool {
+        self.routes_l1(modules)
+            || self.conditional.iter().any(|gate| {
+                gate.when.reads_results_of(TEXT_KIND_PIPELINE)
+                    && gate.pipeline.as_deref().is_none_or(|pipeline| {
+                        pipeline
+                            .parse::<SecurityCategory>()
+                            .map_or(true, |category| modules.contains(&category))
+                    })
+            })
     }
 
     /// Replace Ark's L3 worker scheduling policy (Core ignores it).
@@ -1383,10 +1408,12 @@ impl LayerExecution {
     /// is not off ([`ScanGateMatrix::allows_l1_model`]) and every normal L1
     /// gate of the module holds; the profiles of the module's L1 profile
     /// gates that hold set its cuts and module, in the gates' order, each
-    /// later one over an earlier one; the `models` gate `l1_module:<module>`
-    /// off drops the module. The rules run regardless. Without a text kind in
-    /// `results` (routing off) an L1 gate that reads the text kind does
-    /// nothing, so routing off runs every L1 model as without such gates.
+    /// later one over an earlier one, the default L1 gates
+    /// ([`super::Cascade::default_l1_gates`]: the built-in module of each text
+    /// kind) first; the `models` gate `l1_module:<module>` off drops the
+    /// module. The rules run regardless. Without a text kind in `results`
+    /// (routing off) an L1 gate that reads the text kind does nothing, so
+    /// routing off runs every L1 model as without such gates.
     pub fn l1_route(
         &self,
         module: SecurityCategory,
@@ -1395,9 +1422,11 @@ impl LayerExecution {
     ) -> L1Route {
         let gates = &self.gates;
         let pipeline = module.as_str();
-        let kind_known = results
+        let kind = results
             .iter()
-            .any(|result| result.pipeline == TEXT_KIND_PIPELINE);
+            .find(|result| result.pipeline == TEXT_KIND_PIPELINE)
+            .map(|result| result.class_name.as_str());
+        let kind_known = kind.is_some();
         let applies = |gate: &&ConditionalPipelineGate| {
             kind_known || !gate.when.reads_results_of(TEXT_KIND_PIPELINE)
         };
@@ -1408,12 +1437,18 @@ impl LayerExecution {
                     .all(|gate| gate.when.matches(metadata, results)),
             profile: L1Profile::NONE,
         };
-        let profiles = gates.conditional.iter().filter(applies).filter(|gate| {
-            gate.level == SecurityLevel::L1
-                && matches!(gate.action, GateAction::Profile(_))
-                && gate.targets(pipeline)
-                && gate.when.matches(metadata, results)
-        });
+        let profiles = gates
+            .cascade
+            .default_l1_gates()
+            .iter()
+            .chain(&gates.conditional)
+            .filter(applies)
+            .filter(|gate| {
+                gate.level == SecurityLevel::L1
+                    && matches!(gate.action, GateAction::Profile(_))
+                    && gate.targets(pipeline)
+                    && gate.when.matches(metadata, results)
+            });
         for gate in profiles {
             if let GateAction::Profile(profile) = &gate.action {
                 route.profile.merge(profile);

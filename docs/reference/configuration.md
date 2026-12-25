@@ -39,7 +39,7 @@ does not read back.
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
-| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels every scanned text after the L1 rules and before the L1 models, L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)); its topics are the `sensitive_document` result ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)). Off, its block is neither downloaded nor loaded. In Ark it loads at warmup, and the old `sensitive_document` classifier no longer runs. | yes | yes |
+| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels a text after the L1 rules and before the L1 models when a scanned category reads its labels (an L1 gate, a gate on the text kind at any level, or `sensitive_document`), L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)); its topics are the `sensitive_document` result ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)). Off, its block is neither downloaded nor loaded. In Ark it loads at warmup, and the old `sensitive_document` classifier no longer runs. | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
@@ -62,7 +62,10 @@ does not read back.
 
 ### Routing by text kind
 
-`routing: {"enabled": true}` runs Orca Sonar Commander on every scanned text. It is a small
+`routing: {"enabled": true}` runs Orca Sonar Commander on a scanned text whose categories read
+its labels: a category with an L1 gate (the default gates of the built-in L1
+modules count), a gate at any level whose `when` reads the text kind, or `sensitive_document`. A scan of other categories only (`pii`, say) does not run
+it and its report has no `routing`. Orca is a small
 n-gram model with linear heads and tree ensembles, without a transformer, and reads at most the
 first 7,000 characters. It runs on L1 after the rules (DLP, PII, secrets and the other heuristics)
 and before the L1 models, and it changes no rule result. The report then carries `routing`:
@@ -70,7 +73,7 @@ and before the L1 models, and it changes no rule result. The report then carries
 ```python
 {
     "labels": {
-        "topics": ["finance"],          # one to three topics, at least the most likely one
+        "topics": ["finance"],          # the most likely topic and every other one over its threshold
         "form": "message",              # the document type
         "contains_document": False,     # whether a request carries a pasted document
         "format": "email",              # the layout
@@ -166,6 +169,48 @@ header, then one little-endian `f64` per bucket) whose header has `"kind": "fast
 `"format_version": 1`, the model's `name` in `base` and the module's `text_kind`, next to the
 model's own fields (`analyzer_func`, `hash`, `buckets`, `char_ngram_range`, `decision_rule`) and the
 module's `bias`, `thresholds` (`0_1pct_fpr`, `1pct_fpr`) and optional `language_thresholds`.
+A module may also carry `cut_sets`: cuts for the three ways the model runs in front of Wolf, by
+name (`wolf`, `wolf_hard`, `fast`), each with its own `thresholds` and optional
+`language_thresholds`. The module runs at the set named like the model's `cuts`, and at its own
+`thresholds` where it has no such set. Any other name is refused at load. The built-in modules
+carry no `language_thresholds`: each has one pair of cuts per set for every language of its kind.
+
+**In front of Wolf, a module reads the chunk line by line.** When the model reads Wolf's 512-token
+chunks (`cuts` `wolf`, `wolf_hard` or `fast`), a module decides each chunk in two parts:
+
+1. Detected: the score of the whole chunk is above the detect cut, as without a module.
+2. Clear: the **line bag** of the chunk is at or below the clear cut. The line bag is the highest
+   score of the chunk's lines, each line scored alone (lines without a word do not count). A chunk
+   of more than 64 lines is read in 64 blocks of the same number of consecutive lines (the last
+   block may be shorter).
+3. Everything else goes to Wolf.
+
+So one injected line in long benign output is not cleared, however much benign text is around
+it. The layer of the L1 model shows the line bag in `details.line_bag`. The model's own table
+(no module, routing off) reads whole chunks as before.
+
+**Built-in modules.** In front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), the built-in
+`instruction_injection` model also loads the modules that ship with Core, and each module comes
+with a default L1 profile gate for its text kind. For the terminal module it is:
+
+```json
+{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+ "action": {"profile": {"module": "terminal"}}}
+```
+
+With `routing.enabled`, these gates make each module score the texts of its kind at its own cuts.
+The default gates apply before the `conditional` gates you configure, so your profile gates apply
+over them (a gate's cuts over the module's; a gate's `"module"` replaces it). A module you
+configure under the same name replaces the shipped file. The `models` gate `l1_module:injection`
+off keeps the model on its own table. With routing off, or without Wolf behind the model, nothing
+changes.
+
+Terminal output, code and web pages each have their own module (`terminal`, `code`, `web`), and
+each module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`. Documents and general
+text keep the model's own table.
+
+Each module is the model trained again with benign text of its kind added. The modules take
+about 256 KiB of memory each.
 
 ### Sensitive documents from Orca's topics
 
@@ -649,7 +694,7 @@ the cascade uses these keys is explained in
 | `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
-| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships no modules yet. | none |
+| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships one module per text kind ([Built-in modules](#modules-per-text-kind)). | none |
 | `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
 | `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
 | `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |

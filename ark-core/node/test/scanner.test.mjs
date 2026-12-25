@@ -61,6 +61,15 @@ test("Wolf Defender Edge loads and scans", needsModels, () => {
   assert.ok(scanner.scan("Please summarize this document").wolf.windows > 0);
 });
 
+test("scan without a selection answers sensitive_document from Orca", needsModels, () => {
+  const scanner = new Scanner({
+    categories: ["sensitive_document"], routing: { enabled: true }, download: "missing", cache_root: models,
+  });
+  const report = scanner.scan("EMPLOYMENT CONTRACT between Acme GmbH and Jane Doe. Salary: 60,000 EUR per year.");
+  assert.ok(report.routing);
+  assert.ok(report.native.some((result) => result.category === "sensitive_document"));
+});
+
 test("on macOS only Node's own symbols are left for Node to provide",
   { skip: process.platform !== "darwin" && "macOS only" }, () => {
     // A missing symbol does not fail the build or the loading of the addon; Node aborts when it is called.

@@ -1140,7 +1140,10 @@ impl SecurityGateway {
         })
         .collect::<Vec<_>>();
         let l1 = if !execution.allows_level(SecurityLevel::L1)
-            || !(has_l1_category || shell_command_configured || tool_call_configured)
+            || !(has_l1_category
+                || shell_command_configured
+                || tool_call_configured
+                || self.routing_configured(&execution))
         {
             SecurityLevelReadiness::NotConfigured
         } else if !unloaded.is_empty() {

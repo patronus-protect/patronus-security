@@ -12,11 +12,10 @@ use std::borrow::Cow;
 use super::facts::TextFacts;
 use super::tf1::{fact_tokens, visit_tf1};
 use crate::detectors::facts_common::fasttext::{
-    is_fasttext, text_feature_hashes, FastTextModel, TextHashes,
+    is_fasttext, text_feature_hashes, FastTextModel, ModuleOf, TextHashes,
 };
 use crate::detectors::facts_common::model::{ModelForm, TfidfLrModel, TopFeature};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
-use crate::detectors::orca::TextKind;
 
 /// The form of a text category `model.json`.
 pub const TEXT_MODEL: ModelForm = ModelForm {
@@ -52,10 +51,10 @@ impl CategoryModel {
     }
 
     /// Parse a packed module of this model
-    /// ([`FastTextModel::module_from_packed`]) and its text kind. Refused: a
+    /// ([`FastTextModel::module_from_packed`]) and what it belongs to. Refused: a
     /// module of another model, one over other features (bucket count or
     /// char n-gram range), and modules of a model of the K26 form.
-    pub fn read_module(&self, bytes: &[u8]) -> Result<(Self, TextKind), String> {
+    pub fn read_module(&self, bytes: &[u8]) -> Result<(Self, ModuleOf), String> {
         let Self::FastText(base) = self else {
             return Err(format!(
                 "the L1 model {} takes no module: only fastText-type models do",
@@ -78,7 +77,7 @@ impl CategoryModel {
                 base.name()
             ));
         }
-        Ok((Self::FastText(module), of.text_kind))
+        Ok((Self::FastText(module), of))
     }
 
     /// Model name recorded in `model.json`.
@@ -140,6 +139,29 @@ impl CategoryModel {
                 .logit_hashed(&hashes(model.char_ngrams()).hashes, |emit| {
                     fact_tokens(facts).iter().for_each(|token| emit(token))
                 }),
+        }
+    }
+
+    /// [`Self::logit_hashed`] and the text's line bag
+    /// ([`FastTextModel::logit_and_line_bag`]) from the same hashes, in one
+    /// pass. The K26 form, whose TF-IDF norm is not a sum over the text's
+    /// parts, has no bag.
+    pub fn logit_and_line_bag<'h>(
+        &self,
+        text: &str,
+        facts: &TextFacts,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, TextHashes>,
+    ) -> (f64, Option<f64>) {
+        match self {
+            Self::TfidfLr(model) => (
+                model.score(text, |emit| visit_tf1(text, facts, emit)).0,
+                None,
+            ),
+            Self::FastText(model) => {
+                model.logit_and_line_bag(text, &hashes(model.char_ngrams()), |emit| {
+                    fact_tokens(facts).iter().for_each(|token| emit(token))
+                })
+            }
         }
     }
 

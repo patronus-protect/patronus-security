@@ -503,6 +503,9 @@ pub struct Cascade {
     /// Each module's loaded L1 model (`modules.<module>.l1_model`), shared
     /// process-wide through [`crate::shared_models`].
     l1_models: HashMap<SecurityCategory, std::sync::Arc<L1TextModel>>,
+    /// One L1 profile gate per built-in module of the loaded L1 models
+    /// ([`Self::default_l1_gates`]).
+    default_l1_gates: Vec<ConditionalPipelineGate>,
 }
 
 /// Serializes as its [`CascadeConfig`], the `cascade` key it is read from.
@@ -529,7 +532,57 @@ impl Cascade {
             .l1_models()
             .map(|(module, model)| Ok((module, load_l1_model(module, model)?)))
             .collect::<Result<_, ScanError>>()?;
-        Ok(Self { config, l1_models })
+        let mut cascade = Self {
+            config,
+            l1_models,
+            default_l1_gates: Vec::new(),
+        };
+        cascade.set_default_l1_gates();
+        Ok(cascade)
+    }
+
+    /// The default L1 gates: for each built-in module of a loaded L1 model
+    /// ([`L1TextModel::builtin_modules`]), the gate
+    /// `{"level": "l1", "pipeline": <category>, "when": {"text_kind": [<kind>]},
+    /// "action": {"profile": {"module": <module>}}}`, in category order. They
+    /// apply before the configured conditional gates, so a configured
+    /// profile gate applies over them ([`LayerExecution::l1_route`]).
+    pub fn default_l1_gates(&self) -> &[ConditionalPipelineGate] {
+        &self.default_l1_gates
+    }
+
+    fn set_default_l1_gates(&mut self) {
+        let mut models: Vec<_> = self.l1_models.iter().collect();
+        models.sort_by_key(|(category, _)| category.as_str());
+        self.default_l1_gates = models
+            .into_iter()
+            .flat_map(|(category, model)| {
+                model
+                    .builtin_modules()
+                    .iter()
+                    .map(|(kind, name)| ConditionalPipelineGate {
+                        level: SecurityLevel::L1,
+                        pipeline: Some(category.as_str().to_string()),
+                        when: GateExpression::TextKind(vec![*kind]),
+                        action: GateAction::Profile(L1Profile {
+                            module: Some(name.as_str().into()),
+                            ..L1Profile::NONE
+                        }),
+                        l3_policy: None,
+                    })
+            })
+            .collect();
+    }
+
+    /// Put `model` in as `module`'s L1 model, with its default L1 gates.
+    #[cfg(test)]
+    pub(crate) fn set_l1_model(
+        &mut self,
+        module: SecurityCategory,
+        model: std::sync::Arc<L1TextModel>,
+    ) {
+        self.l1_models.insert(module, model);
+        self.set_default_l1_gates();
     }
 
     /// Run `module`'s L1 model at `cuts` unless its config names its own
@@ -554,6 +607,7 @@ impl Cascade {
         }
         let loaded = load_l1_model(module, model)?;
         self.l1_models.insert(module, loaded);
+        self.set_default_l1_gates();
         Ok(true)
     }
 

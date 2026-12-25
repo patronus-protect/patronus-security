@@ -899,14 +899,17 @@ fn l1_gates_route_the_l1_model_by_text_kind() {
         SecurityLevel::L3,
         gates(serde_json::json!({"models": {"l1_model:jailbreak": false}})).unwrap(),
     );
-    assert!(off.gates().routes_l1());
+    assert!(off.gates().routes_l1(&[SecurityCategory::Jailbreak]));
+    assert!(!off.gates().routes_l1(&[SecurityCategory::Pii]));
     assert!(
         !off.l1_route(SecurityCategory::Jailbreak, &Value::Null, &[])
             .l1_model
     );
     assert!(off.l1_route(module, &Value::Null, &[]).is_default());
-    assert!(!LayerExecution::default().gates().routes_l1());
-    assert!(execution.gates().routes_l1());
+    assert!(!LayerExecution::default().gates().routes_l1(&[module]));
+    assert!(execution.gates().routes_l1(&[module]));
+    // A gate of one pipeline routes no other one.
+    assert!(!only_code.gates().routes_l1(&[SecurityCategory::Pii]));
 }
 
 #[test]
@@ -993,6 +996,48 @@ fn l1_profile_modules_must_exist_for_their_text_kind_and_the_key_can_drop_them()
     assert!(dropped.allows_l1_module(SecurityCategory::Jailbreak));
     assert!(route(dropped, Some(TextKind::Terminal)).is_default());
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn with_routing_the_default_gate_picks_the_builtin_module_of_the_kind() {
+    use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
+    let module = SecurityCategory::Injection;
+    let model = std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast));
+    let with_gates = |value: Value| {
+        let mut gates = gates(value).unwrap();
+        gates.cascade.set_l1_model(module, model.clone());
+        LayerExecution::with_gates(SecurityLevel::L3, gates)
+    };
+    let route = |execution: &LayerExecution, kind: Option<TextKind>| {
+        let results: Vec<_> = kind
+            .map(|kind| text_kind_result(kind, 0.9))
+            .into_iter()
+            .collect();
+        execution.l1_route(module, &Value::Null, &results)
+    };
+    let plain = with_gates(serde_json::json!({}));
+    let terminal = route(&plain, Some(TextKind::Terminal));
+    assert!(terminal.l1_model);
+    assert_eq!(terminal.profile.module.as_deref(), Some("terminal"));
+    // Routing off (no text kind) and kinds without a built-in module: as before.
+    assert!(route(&plain, None).is_default());
+    assert!(route(&plain, Some(TextKind::Code)).is_default());
+    assert!(route(&plain, Some(TextKind::General)).is_default());
+    // Profile gates apply over the default; the key's `l1_module` off drops it.
+    let cut = with_gates(serde_json::json!({"conditional": [
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"clear_threshold": -3.0}}},
+    ]}));
+    assert_eq!(
+        route(&cut, Some(TextKind::Terminal)).profile,
+        L1Profile {
+            clear_threshold: Some(-3.0),
+            module: Some("terminal".into()),
+            ..L1Profile::NONE
+        }
+    );
+    let dropped = with_gates(serde_json::json!({"models": {"l1_module:injection": false}}));
+    assert!(route(&dropped, Some(TextKind::Terminal)).is_default());
 }
 
 #[test]

@@ -116,7 +116,7 @@ pub fn l1_routes(
     modules: &[SecurityCategory],
     results: &[GateResult],
 ) -> Option<Vec<L1Route>> {
-    execution.gates().routes_l1().then(|| {
+    execution.gates().routes_l1(modules).then(|| {
         modules
             .iter()
             .map(|&module| execution.l1_route(module, metadata, results))
@@ -146,8 +146,8 @@ fn l1_stages(
         token_offsets,
         text_kind,
     } = host;
-    // Built only when conditional gates read them.
-    let gated = !execution.gates().conditional.is_empty();
+    // Built only when conditional or default L1 gates read them.
+    let gated = !execution.gates().conditional.is_empty() || !cascade.default_l1_gates().is_empty();
     let mut results = if gated {
         l1_route_results(native, text_kind)
     } else {

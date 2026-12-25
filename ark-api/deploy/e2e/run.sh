@@ -40,8 +40,10 @@ pipeline:
   # An empty model directory: a model the L1-only pipeline wanted would fail the start.
   cache_root: /tmp/no-models
   download: never
-  # Orca Sonar Commander with Core's synthetic block: every text routes as \`general\`.
+  # Orca Sonar Commander with Core's synthetic block: every text routes as \`general\`. Orca runs
+  # only for a category whose L1 gates read the text kind: here injection's.
   routing: {enabled: true, block_path: /etc/ark-api/orca.safetensors, block_sha256: "$(sha256sum < "$ORCA_BLOCK" | cut -d' ' -f1)"}
+  conditional: [{level: l1, pipeline: injection, when: {text_kind: [general]}}]
 YAML
 cat > "$E2E_DIR/entrypoint.yaml" <<YAML
 server: {bind: "0.0.0.0:8080", max_upload_mb: 1}
