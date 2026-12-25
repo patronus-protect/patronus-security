@@ -1,0 +1,37 @@
+{
+  "id": "patronus-security",
+  "name": "Patronus Security",
+  "description": "Prompt injection and jailbreak protection for OpenClaw: checks messages and tool results, and blocks dangerous shell commands.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "conversationAccess": [
+      "read"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "classes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "wolf": {
+        "type": "boolean"
+      },
+      "injectionCuts": {
+        "type": "string"
+      },
+      "shellClear": {
+        "type": [
+          "number",
+          "string"
+        ]
+      }
+    }
+  }
+}
