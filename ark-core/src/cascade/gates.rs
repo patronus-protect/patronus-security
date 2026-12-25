@@ -723,16 +723,23 @@ impl ScanGateMatrix {
             .any(|(id, &on)| !on && id.strip_prefix(L1_MODULE_GATE) == Some(module.as_str()))
     }
 
-    /// Whether any gate can route an L1 model away from
-    /// [`L1Route::DEFAULT`]: an L1 conditional gate, a default L1 gate
-    /// ([`super::Cascade::default_l1_gates`]) or an `l1_model:` entry of the
-    /// `models` gate.
-    pub fn routes_l1(&self) -> bool {
-        self.conditional
-            .iter()
-            .any(|gate| gate.level == SecurityLevel::L1)
-            || !self.cascade.default_l1_gates().is_empty()
-            || self.models.keys().any(|id| id.starts_with(L1_MODEL_GATE))
+    /// Whether any gate can route the L1 model of one of `modules` away
+    /// from [`L1Route::DEFAULT`]: an L1 conditional gate for it, a default
+    /// L1 gate ([`super::Cascade::default_l1_gates`]) of it or an
+    /// `l1_model:` entry of the `models` gate for it.
+    pub fn routes_l1(&self, modules: &[SecurityCategory]) -> bool {
+        modules.iter().any(|module| {
+            let pipeline = module.as_str();
+            self.cascade
+                .default_l1_gates()
+                .iter()
+                .chain(&self.conditional)
+                .any(|gate| gate.level == SecurityLevel::L1 && gate.targets(pipeline))
+                || self
+                    .models
+                    .keys()
+                    .any(|id| id.strip_prefix(L1_MODEL_GATE) == Some(pipeline))
+        })
     }
 
     /// Replace Ark's L3 worker scheduling policy (Core ignores it).

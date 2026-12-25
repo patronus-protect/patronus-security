@@ -116,7 +116,7 @@ pub fn l1_routes(
     modules: &[SecurityCategory],
     results: &[GateResult],
 ) -> Option<Vec<L1Route>> {
-    execution.gates().routes_l1().then(|| {
+    execution.gates().routes_l1(modules).then(|| {
         modules
             .iter()
             .map(|&module| execution.l1_route(module, metadata, results))

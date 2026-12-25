@@ -611,6 +611,17 @@ impl Scanner {
     pub fn scan(&mut self, text: &str) -> Result<ScanReport, ScanError> {
         self.scan_categories(text, &TEXT_CATEGORIES)
     }
+    /// The configured categories with a native cascade that `categories`
+    /// selects, in configured order.
+    fn native_modules(&self, categories: &[SecurityCategory]) -> Vec<SecurityCategory> {
+        self.config
+            .categories
+            .iter()
+            .copied()
+            .filter(|module| categories.contains(module) && NATIVE_CATEGORIES.contains(module))
+            .collect()
+    }
+
     /// Run the selected categories with the existing scanner and the same resource
     /// limits. The selection is intersected with the configured categories;
     /// unselected categories do not invoke their native producers, and Wolf runs
@@ -659,7 +670,14 @@ impl Scanner {
                 let documents = [&self.config.categories[..], categories]
                     .iter()
                     .all(|scanned| scanned.contains(&SecurityCategory::SensitiveDocument));
-                let routing = self.orca.as_ref().map(|orca| {
+                // Orca runs only when its labels are read: by an L1 gate of a
+                // scanned category or for `sensitive_document`.
+                let read = documents
+                    || self
+                        .execution
+                        .gates()
+                        .routes_l1(&self.native_modules(categories));
+                let routing = self.orca.as_ref().filter(|_| read).map(|orca| {
                     let started = std::time::Instant::now();
                     let (routing, p) = orca.assess(text, min_confidence);
                     if documents {
@@ -712,13 +730,7 @@ impl Scanner {
     ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
         // `sensitive_document` is Orca's answer at L1 and has no stages: its
         // result is a gate result, not a module.
-        let modules = self
-            .config
-            .categories
-            .iter()
-            .copied()
-            .filter(|module| categories.contains(module) && NATIVE_CATEGORIES.contains(module))
-            .collect::<Vec<_>>();
+        let modules = self.native_modules(categories);
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -2408,6 +2420,14 @@ mod routing_tests {
         }])
     }
 
+    /// An L1 gate that lets the injection L1 model run on `general` text, as
+    /// without gates: it only makes the scan read Orca's labels.
+    fn general_keeps() -> serde_json::Value {
+        serde_json::json!([{
+            "level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+        }])
+    }
+
     const BENIGN: &str = "Please summarise the meeting notes from Tuesday.";
 
     #[test]
@@ -2444,7 +2464,8 @@ mod routing_tests {
                 .cloned()
                 .unwrap()
         };
-        let plain = routed_scanner(&routing, serde_json::json!([]))
+        // A gate that lets `general` text keep the model reads the kind.
+        let plain = routed_scanner(&routing, general_keeps())
             .scan(BENIGN)
             .unwrap();
         let plain_routing = plain.routing.as_ref().unwrap();
@@ -2493,6 +2514,22 @@ mod routing_tests {
     }
 
     #[test]
+    fn orca_runs_only_for_a_category_whose_l1_gates_read_the_text_kind() {
+        let (routing, dir) = synthetic_routing("scoped");
+        let mut scanner = routed_scanner(&routing, general_detects());
+        let injection = scanner
+            .scan_categories(BENIGN, &[SecurityCategory::Injection])
+            .unwrap();
+        assert!(injection.routing.is_some());
+        // No gate of `pii` reads the text kind: Orca does not run.
+        let pii = scanner
+            .scan_categories(BENIGN, &[SecurityCategory::Pii])
+            .unwrap();
+        assert!(pii.routing.is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn routing_on_labels_the_text_and_keeps_the_rule_answers() {
         let (routing, dir) = synthetic_routing("scan");
         let config = ScannerConfig {
@@ -2501,15 +2538,16 @@ mod routing_tests {
         };
         let written = serde_json::to_value(&config).unwrap();
         assert_eq!(written["routing"]["enabled"], true);
-        let report = Scanner::new(config).unwrap().scan(TEXT).unwrap();
+        let report = routed_scanner(&routing, general_keeps())
+            .scan(TEXT)
+            .unwrap();
         let labels = &report.routing.as_ref().expect("Orca ran").labels;
         assert_eq!(labels.form, "user_request");
         assert_eq!(
             serde_json::to_value(&report).unwrap()["routing"]["labels"]["surface"],
             "other"
         );
-        let plain = Scanner::new(ScannerConfig::default())
-            .unwrap()
+        let plain = routed_scanner(&RoutingConfig::default(), general_keeps())
             .scan(TEXT)
             .unwrap();
         assert_eq!(answers(&report), answers(&plain));

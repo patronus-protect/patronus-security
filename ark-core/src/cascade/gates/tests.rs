@@ -899,14 +899,17 @@ fn l1_gates_route_the_l1_model_by_text_kind() {
         SecurityLevel::L3,
         gates(serde_json::json!({"models": {"l1_model:jailbreak": false}})).unwrap(),
     );
-    assert!(off.gates().routes_l1());
+    assert!(off.gates().routes_l1(&[SecurityCategory::Jailbreak]));
+    assert!(!off.gates().routes_l1(&[SecurityCategory::Pii]));
     assert!(
         !off.l1_route(SecurityCategory::Jailbreak, &Value::Null, &[])
             .l1_model
     );
     assert!(off.l1_route(module, &Value::Null, &[]).is_default());
-    assert!(!LayerExecution::default().gates().routes_l1());
-    assert!(execution.gates().routes_l1());
+    assert!(!LayerExecution::default().gates().routes_l1(&[module]));
+    assert!(execution.gates().routes_l1(&[module]));
+    // A gate of one pipeline routes no other one.
+    assert!(!only_code.gates().routes_l1(&[SecurityCategory::Pii]));
 }
 
 #[test]

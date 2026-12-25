@@ -139,7 +139,7 @@ impl Routing {
         modules: &[crate::SecurityCategory],
         native: &[crate::NativeResult],
     ) {
-        if !execution.gates().routes_l1() {
+        if !execution.gates().routes_l1(modules) {
             return;
         }
         let results =
