@@ -3,10 +3,9 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
-    native::NATIVE_CATEGORIES,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
-    ScannerConfig, SecurityCategory,
+    ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
 };
 use pyo3::{
     exceptions::*,
@@ -172,7 +171,7 @@ impl Scanner {
             let report = scanner
                 .scan_with_control(
                     &text,
-                    categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                    categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
                     metadata.as_ref(),
                     &control,
                 )

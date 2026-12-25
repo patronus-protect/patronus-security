@@ -249,7 +249,10 @@ final class, so you can see which threshold decided.
 
 Model-backed classifier pipelines (`injection`, `unsafe_action`, `routing` and `sensitive_document`)
 apply the configured final-decision threshold profile
-after raw L2/L3 scoring. The top-level `class_name` / `confidence` is the accepted final verdict.
+after raw L2/L3 scoring. In Ark Core, `sensitive_document` comes from Orca Sonar Commander's topics
+at L1 instead: its envelope has source `l1` (a topic reached its threshold in Orca's block,
+`acceptance_threshold`) or `default` (class `other`); see
+[Sensitive documents from Orca's topics](configuration.md#sensitive-documents-from-orcas-topics). The top-level `class_name` / `confidence` is the accepted final verdict.
 When no candidate passes its threshold, the result falls back to the pipeline default class
 (`benign`, `benign_conv`, `other`, etc.) and uses the model's default-class confidence when available,
 or `0.0` otherwise.

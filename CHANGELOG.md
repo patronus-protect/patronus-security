@@ -33,6 +33,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   model's layer and in `routing.profiles`. An unknown module, or a gate that can match another
   kind than the module's, is refused with the config; the `models` gate `l1_module:<category>`
   keeps a model on its own table. No modules ship yet; without one nothing changes.
+- **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
+  Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
+  `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,
+  `public_sector`, `education`, `marketing`, `other`), with every topic in `label_scores` and a
+  decision envelope, in the same result shape as Ark's. Conditional gates read it like any result.
+  It costs nothing beyond Orca's one pass and needs `routing.enabled`; without it the config is
+  refused. Ark keeps its own `sensitive_document` classifier for now.
 
 ### Changed
 
