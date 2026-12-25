@@ -84,7 +84,7 @@ If Open WebUI runs with `OFFLINE_MODE` or `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIR
 it installs nothing. Install the package yourself in the Open WebUI environment first:
 
 ```bash
-pip install "patronus-ark-core>=0.2.0"
+pip install "patronus-ark-core>=0.2.2"
 ```
 
 ## Cost
