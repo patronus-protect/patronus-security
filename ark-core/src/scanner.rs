@@ -670,13 +670,13 @@ impl Scanner {
                 let documents = [&self.config.categories[..], categories]
                     .iter()
                     .all(|scanned| scanned.contains(&SecurityCategory::SensitiveDocument));
-                // Orca runs only when its labels are read: by an L1 gate of a
+                // Orca runs only when its labels are read: by a gate of a
                 // scanned category or for `sensitive_document`.
                 let read = documents
                     || self
                         .execution
                         .gates()
-                        .routes_l1(&self.native_modules(categories));
+                        .reads_text_kind(&self.native_modules(categories));
                 let routing = self.orca.as_ref().filter(|_| read).map(|orca| {
                     let started = std::time::Instant::now();
                     let (routing, p) = orca.assess(text, min_confidence);
@@ -2514,7 +2514,7 @@ mod routing_tests {
     }
 
     #[test]
-    fn orca_runs_only_for_a_category_whose_l1_gates_read_the_text_kind() {
+    fn orca_runs_only_for_a_category_whose_gates_read_the_text_kind() {
         let (routing, dir) = synthetic_routing("scoped");
         let mut scanner = routed_scanner(&routing, general_detects());
         let injection = scanner
@@ -2526,6 +2526,21 @@ mod routing_tests {
             .scan_categories(BENIGN, &[SecurityCategory::Pii])
             .unwrap();
         assert!(pii.routing.is_none());
+        // A gate at L3 that reads the text kind needs Orca too, also a
+        // negated one.
+        for when in [
+            serde_json::json!({"text_kind": ["general"]}),
+            serde_json::json!({"not": {"text_kind": ["code"]}}),
+        ] {
+            let mut l3 = routed_scanner(
+                &routing,
+                serde_json::json!([{"level": "l3", "pipeline": "injection", "when": when}]),
+            );
+            let report = l3
+                .scan_categories(BENIGN, &[SecurityCategory::Injection])
+                .unwrap();
+            assert!(report.routing.is_some(), "{when}");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 

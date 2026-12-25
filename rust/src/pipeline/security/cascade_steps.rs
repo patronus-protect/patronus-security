@@ -208,10 +208,10 @@ impl SecurityGateway {
                 .filter(|input| input.text == *text)
                 .map(|input| input.category)
                 .collect::<Vec<_>>();
-            // Orca runs only when its labels are read: by an L1 gate of a
+            // Orca runs only when its labels are read: by a gate of a
             // scanned category or for `sensitive_document`.
             let read = modules.contains(&SecurityCategory::SensitiveDocument)
-                || execution.gates().routes_l1(&modules);
+                || execution.gates().reads_text_kind(&modules);
             let mut routing = orca.filter(|_| read).map(|orca| {
                 let started = std::time::Instant::now();
                 let (routing, p) = orca.assess(text, execution.routing().min_confidence);

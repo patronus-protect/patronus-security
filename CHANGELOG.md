@@ -12,8 +12,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Added
 
 - **Routing by text kind (Ark Core, off by default):** with `routing: {"enabled": true}` Ark Core
-  runs Orca Sonar Commander on each scanned text whose categories read it (an L1 gate on the text
-  kind, the built-in modules' default gates included, or `sensitive_document`) and reports what
+  runs Orca Sonar Commander on each scanned text whose categories read it (an L1 gate, the
+  built-in modules' default gates included, a gate on the text kind at any level, or
+  `sensitive_document`) and reports what
   kind of text it is: topics,
   document type, layout, whether a request carries a pasted document, whether it looks like code,
   terminal output or HTML, and fixed formats such as JSON, CSV, XML, diffs or tool descriptions.

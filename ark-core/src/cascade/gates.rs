@@ -742,6 +742,22 @@ impl ScanGateMatrix {
         })
     }
 
+    /// Whether Orca's labels are read for a scan of `modules`: a gate can
+    /// route one of their L1 models ([`Self::routes_l1`]), or a conditional
+    /// gate at any level reads the text kind for one of them (no pipeline,
+    /// one of `modules`, or a model rather than a category).
+    pub fn reads_text_kind(&self, modules: &[SecurityCategory]) -> bool {
+        self.routes_l1(modules)
+            || self.conditional.iter().any(|gate| {
+                gate.when.reads_results_of(TEXT_KIND_PIPELINE)
+                    && gate.pipeline.as_deref().is_none_or(|pipeline| {
+                        pipeline
+                            .parse::<SecurityCategory>()
+                            .map_or(true, |category| modules.contains(&category))
+                    })
+            })
+    }
+
     /// Replace Ark's L3 worker scheduling policy (Core ignores it).
     pub fn set_l3_policy(&mut self, policy: L3SchedulerPolicy) {
         self.l3_policy = policy;
