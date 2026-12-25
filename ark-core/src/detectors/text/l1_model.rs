@@ -1697,10 +1697,8 @@ pub(crate) mod tests {
                 let (own, languages) = &model.module(name).unwrap().cuts;
                 assert!(languages.is_empty(), "{name} {cuts:?}");
                 assert!(own.detect_threshold < f64::MAX, "{name} {cuts:?}");
-                assert!(
-                    own.clear_threshold <= own.detect_threshold,
-                    "{name} {cuts:?}"
-                );
+                let clear = own.clear_threshold.expect("a clear cut");
+                assert!(clear <= own.detect_threshold, "{name} {cuts:?}");
             }
         }
         // Not in front of Wolf no module loads.
