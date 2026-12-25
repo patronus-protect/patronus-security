@@ -1689,13 +1689,18 @@ pub(crate) mod tests {
                 assert_eq!(model.module_kind(name).unwrap().as_str(), name);
             }
         }
-        // A shipped module detects nothing at `wolf` and `wolf_hard` in a
-        // language without its own cuts.
-        for cuts in [L1Cuts::Wolf, L1Cuts::WolfHard] {
+        // A shipped module has its own cuts at every set, the same for
+        // every language: no language table, and a detect cut.
+        for cuts in [L1Cuts::Fast, L1Cuts::Wolf, L1Cuts::WolfHard] {
             let model = at(cuts);
             for name in kinds {
-                let cuts = model.module(name).unwrap().cuts.0;
-                assert_eq!(cuts.detect_threshold, f64::MAX, "{name}");
+                let (own, languages) = &model.module(name).unwrap().cuts;
+                assert!(languages.is_empty(), "{name} {cuts:?}");
+                assert!(own.detect_threshold < f64::MAX, "{name} {cuts:?}");
+                assert!(
+                    own.clear_threshold <= own.detect_threshold,
+                    "{name} {cuts:?}"
+                );
             }
         }
         // Not in front of Wolf no module loads.

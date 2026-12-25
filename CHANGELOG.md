@@ -43,7 +43,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   L1 profile gate for its kind, so with routing on each scores its kind; your L1 profile gates
   apply over the default gates and
   `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and
-  `wolf_hard`. On benign shell and tool output at `fast`, far less goes to Wolf than with the
+  `wolf_hard`, one pair per set for every language. On benign shell and tool output at `fast`, far less goes to Wolf than with the
   model alone, and more hidden attacks are caught. With routing off
   nothing changes.
 - **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
