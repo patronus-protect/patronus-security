@@ -191,3 +191,18 @@ fn orca_gated_off_neither_loads_nor_answers() {
         .all(|result| !result.model.starts_with("orca-sonar")));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn orca_runs_only_for_a_category_that_reads_the_text_kind() {
+    let categories = [SecurityCategory::Pii, SecurityCategory::Injection];
+    let gates = serde_json::json!({"conditional": [
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]}},
+    ]});
+    let (routed, dir) = gateway("scoped", &categories, true, gates);
+    assert!(scan(&routed, &[SecurityCategory::Injection])
+        .routing
+        .is_some());
+    // No gate of `pii` reads the text kind: Orca does not run.
+    assert!(scan(&routed, &[SecurityCategory::Pii]).routing.is_none());
+    std::fs::remove_dir_all(dir).ok();
+}
