@@ -11,7 +11,9 @@
 //! The `routing` config key ([`RoutingConfig`]) switches it on; off (the
 //! default) the block is neither downloaded nor loaded and a scan report has
 //! no `routing`. On, it runs on L1 after the rules and before the L1 models
-//! and changes no rule result.
+//! and changes no rule result. Its labels give the text one [`TextKind`],
+//! which L1 conditional gates read (`when: {"text_kind": [...]}`) to pick a
+//! profile for the L1 models ([`crate::cascade::L1Profile`]).
 
 mod markers;
 mod model;
@@ -32,8 +34,8 @@ pub use segments::{cues, split, CUES};
 pub use structure::{struct_features, STRUCT_FEATURES};
 
 /// The `routing` key of a [`ScannerConfig`](crate::ScannerConfig): Orca Sonar
-/// Commander on or off, and its block.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Commander on or off, its block and the confidence its text kind needs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoutingConfig {
     /// Run Orca on every scanned text. Default: off.
@@ -47,6 +49,21 @@ pub struct RoutingConfig {
     /// [`ORCA_BLOCK_SHA256`](crate::warmup::ORCA_BLOCK_SHA256).
     #[serde(default = "pinned_block")]
     pub block_sha256: String,
+    /// The least probability of the label a [`TextKind`] comes from; below
+    /// it the text is [`TextKind::General`]. Default `0.0`: every answer counts.
+    #[serde(default, deserialize_with = "unit_interval")]
+    pub min_confidence: f64,
+}
+
+fn unit_interval<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    let value = f64::deserialize(deserializer)?;
+    if (0.0..=1.0).contains(&value) {
+        Ok(value)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "routing.min_confidence {value} is not in 0.0..=1.0"
+        )))
+    }
 }
 
 fn pinned_block() -> String {
@@ -60,6 +77,7 @@ impl Default for RoutingConfig {
             enabled: false,
             block_path: None,
             block_sha256: pinned_block(),
+            min_confidence: 0.0,
         }
     }
 }
@@ -97,6 +115,80 @@ pub struct Routing {
     pub labels: RoutingLabels,
     /// Probabilities, rounded to 4 decimals.
     pub p: RoutingProbabilities,
+    /// The text kind of the labels ([`TextKind::of`]).
+    pub text_kind: TextKind,
+    /// The L1 route of each scanned category that L1 gates changed: its L1
+    /// model switched off, or its profile; categories routed as without
+    /// gates are left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, crate::cascade::L1Route>,
+}
+
+/// The kind of a text, from Orca's labels: what L1 gates pick a profile by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextKind {
+    /// Every text of no other kind, and one whose kind is below
+    /// [`RoutingConfig::min_confidence`].
+    General,
+    /// `surface` `terminal`: shell sessions and command output.
+    Terminal,
+    /// `surface` `code`.
+    Code,
+    /// `surface` `html`.
+    Web,
+    /// A document: `form` one of [`DOCUMENT_FORMS`].
+    Documents,
+}
+
+/// The `form` labels of [`TextKind::Documents`].
+pub const DOCUMENT_FORMS: [&str; 7] = [
+    "contract_policy",
+    "financial_record",
+    "cv_resume",
+    "form",
+    "report_notes",
+    "publication",
+    "message",
+];
+
+impl TextKind {
+    /// The kind's name, as written in gates and reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Terminal => "terminal",
+            Self::Code => "code",
+            Self::Web => "web",
+            Self::Documents => "documents",
+        }
+    }
+
+    /// The kind of `labels` and the probability (of `p`) of the label it
+    /// comes from:
+    /// the `surface` first (`terminal`, `code`, `html`), else a document
+    /// `form`, else [`Self::General`] at its surface's probability. A kind
+    /// whose label is less likely than `min_confidence` is
+    /// [`Self::General`] at that probability.
+    pub fn of(
+        labels: &RoutingLabels,
+        p: &RoutingProbabilities,
+        min_confidence: f64,
+    ) -> (Self, f64) {
+        let surface = p.surface.get(&labels.surface).copied().unwrap_or(0.0);
+        let (kind, confidence) = match labels.surface.as_str() {
+            "terminal" => (Self::Terminal, surface),
+            "code" => (Self::Code, surface),
+            "html" => (Self::Web, surface),
+            _ if DOCUMENT_FORMS.contains(&labels.form.as_str()) => (Self::Documents, p.form),
+            _ => (Self::General, surface),
+        };
+        if confidence < min_confidence {
+            (Self::General, confidence)
+        } else {
+            (kind, confidence)
+        }
+    }
 }
 
 /// What kind of text it is.
@@ -129,6 +221,8 @@ pub struct RoutingProbabilities {
     pub format: BTreeMap<String, f64>,
     /// Per surface.
     pub surface: BTreeMap<String, f64>,
+    /// Of the label [`Routing::text_kind`] comes from ([`TextKind::of`]).
+    pub text_kind: f64,
 }
 
 /// A tiny synthetic `orca-sonar` block for tests: one topic, the three
@@ -268,7 +362,7 @@ mod tests {
     fn synthetic_block_runs_every_head() {
         let block = BlockFile::from_bytes(&synthetic_block(), "orca").unwrap();
         let orca = OrcaBlock::read(&block).unwrap();
-        let routing = orca.assess("hello world");
+        let routing = orca.assess("hello world", 0.0);
         assert_eq!(routing.labels.topics, ["a"]);
         assert_eq!(routing.labels.form, "user_request");
         assert!(routing.labels.contains_document);
@@ -283,11 +377,98 @@ mod tests {
         assert_eq!(routing.p.contains_document, 0.8808);
         assert_eq!(routing.p.form, 0.3333);
         assert_eq!(routing.p.topics["a"], 0.5);
+        // `other` surface, a request: general, at the surface's probability.
+        assert_eq!(
+            (routing.text_kind, routing.p.text_kind),
+            (TextKind::General, 1.0)
+        );
+        assert!(routing.profiles.is_empty());
         // Another block type is refused.
         let mut other = synthetic_block();
         let at = other.windows(10).position(|w| w == b"orca-sonar").unwrap();
         other[at..at + 4].copy_from_slice(b"orcX");
         assert!(OrcaBlock::read(&BlockFile::from_bytes(&other, "x").unwrap()).is_err());
+    }
+
+    /// Labels with `surface` and `form`, each at probability `p`.
+    fn labelled(surface: &str, form: &str, p: f64) -> (RoutingLabels, RoutingProbabilities) {
+        let labels = RoutingLabels {
+            topics: vec!["a".into()],
+            form: form.into(),
+            contains_document: false,
+            format: "prose".into(),
+            surface: surface.into(),
+            markers: Vec::new(),
+        };
+        let probabilities = RoutingProbabilities {
+            topics: BTreeMap::new(),
+            form: p,
+            contains_document: 0.0,
+            format: BTreeMap::new(),
+            surface: BTreeMap::from([(surface.to_string(), p)]),
+            text_kind: 0.0,
+        };
+        (labels, probabilities)
+    }
+
+    #[test]
+    fn the_text_kind_comes_from_the_surface_then_the_form() {
+        let kind = |surface, form, p, min| {
+            let (labels, probabilities) = labelled(surface, form, p);
+            TextKind::of(&labels, &probabilities, min)
+        };
+        assert_eq!(
+            kind("terminal", "message", 0.9, 0.0),
+            (TextKind::Terminal, 0.9)
+        );
+        assert_eq!(kind("code", "cv_resume", 0.8, 0.0), (TextKind::Code, 0.8));
+        assert_eq!(kind("html", "user_request", 0.7, 0.0), (TextKind::Web, 0.7));
+        for form in DOCUMENT_FORMS {
+            assert_eq!(kind("other", form, 0.6, 0.0), (TextKind::Documents, 0.6));
+        }
+        for form in ["user_request", "structured_data", "code_technical", "other"] {
+            assert_eq!(kind("other", form, 0.6, 0.0), (TextKind::General, 0.6));
+        }
+        // Below `min_confidence`: general, at the label's probability.
+        assert_eq!(
+            kind("terminal", "message", 0.4, 0.5),
+            (TextKind::General, 0.4)
+        );
+        assert_eq!(
+            kind("other", "contract_policy", 0.4, 0.5),
+            (TextKind::General, 0.4)
+        );
+        assert_eq!(
+            kind("terminal", "message", 0.5, 0.5),
+            (TextKind::Terminal, 0.5)
+        );
+        let names: Vec<_> = [
+            TextKind::General,
+            TextKind::Terminal,
+            TextKind::Code,
+            TextKind::Web,
+            TextKind::Documents,
+        ]
+        .into_iter()
+        .map(|kind| (serde_json::to_value(kind).unwrap(), kind.as_str()))
+        .collect();
+        for (written, name) in names {
+            assert_eq!(written, name);
+        }
+    }
+
+    #[test]
+    fn min_confidence_is_a_probability() {
+        let config: RoutingConfig =
+            serde_json::from_value(serde_json::json!({"min_confidence": 0.7})).unwrap();
+        assert_eq!(config.min_confidence, 0.7);
+        assert!(!config.is_default());
+        for bad in [-0.1, 1.5] {
+            assert!(serde_json::from_value::<RoutingConfig>(
+                serde_json::json!({"min_confidence": bad})
+            )
+            .is_err());
+        }
     }
 
     #[test]

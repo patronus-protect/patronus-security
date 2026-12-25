@@ -1,7 +1,7 @@
 use crate::{
     cascade::{
-        run_cascade, CascadeHost, L1Host, LayerExecution, ModuleDecision, ScanGateMatrix,
-        SecurityLevel,
+        l1_route_results, l1_routes, run_cascade, CascadeHost, L1Host, LayerExecution,
+        ModuleDecision, ScanGateMatrix, SecurityLevel,
     },
     detectors::orca::{OrcaBlock, Routing, RoutingConfig},
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
@@ -625,11 +625,15 @@ impl Scanner {
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs. Orca runs after the
         // rules and before the L1 models of the cascade, and changes no rule result.
-        let (native, routing) = if self.execution.allows_level(SecurityLevel::L1) {
+        let (native, mut routing) = if self.execution.allows_level(SecurityLevel::L1) {
             catch_unwind(AssertUnwindSafe(|| {
                 let native = self.scan_native(&prepared, categories, control)?;
                 control.check()?;
-                let routing = self.orca.as_ref().map(|orca| orca.assess(text));
+                let min_confidence = self.config.routing.min_confidence;
+                let routing = self
+                    .orca
+                    .as_ref()
+                    .map(|orca| orca.assess(text, min_confidence));
                 Ok::<_, ScanError>((native, routing))
             }))
             .map_err(|_| ScanError::Detector("native scanner panicked".into()))??
@@ -637,8 +641,14 @@ impl Scanner {
             (Vec::new(), None)
         };
         control.check()?;
-        let (decision, wolf) =
-            self.run_cascade(&prepared, categories, metadata, &native, control)?;
+        let (decision, wolf) = self.run_cascade(
+            &prepared,
+            categories,
+            metadata,
+            &native,
+            routing.as_mut(),
+            control,
+        )?;
         #[cfg(not(feature = "wolf"))]
         let () = wolf;
         control.check()?;
@@ -654,13 +664,16 @@ impl Scanner {
     /// The cascade over the selected modules ([`run_cascade`]):
     /// each module's L1 stages (when L1 runs), then Wolf for `injection` and
     /// Tiger Guard for its categories where they escalate. Returns the
-    /// module decisions and Wolf's result when it ran.
+    /// module decisions and Wolf's result when it ran. With Orca's
+    /// `routing`, the L1 gates read its text kind, and `routing` gets the
+    /// L1 routes they changed.
     fn run_cascade(
         &mut self,
         prepared: &NativeText<'_>,
         categories: &[SecurityCategory],
         metadata: &serde_json::Value,
         native: &[NativeResult],
+        routing: Option<&mut Routing>,
         control: &crate::ScanControl,
     ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
         let modules = self
@@ -724,6 +737,9 @@ impl Scanner {
         );
         #[cfg(not(feature = "wolf"))]
         let (tokenizer, l3) = (None, None);
+        let text_kind = routing
+            .as_ref()
+            .map(|routing| (routing.text_kind, routing.p.text_kind));
         let decisions = run_cascade(
             &self.execution,
             metadata,
@@ -733,6 +749,7 @@ impl Scanner {
                     host_ran: &[],
                     tokenizer,
                     token_offsets: &mut self.token_offsets,
+                    text_kind,
                 },
                 l2: &mut [],
                 l3,
@@ -742,6 +759,16 @@ impl Scanner {
             native,
             control,
         )?;
+        if let Some(routing) = routing.filter(|_| self.execution.gates().routes_l1()) {
+            let results = l1_route_results(native, text_kind);
+            let routes = l1_routes(&self.execution, metadata, &modules, &results);
+            routing.profiles = modules
+                .iter()
+                .zip(routes.into_iter().flatten())
+                .filter(|(_, route)| !route.is_default())
+                .map(|(module, route)| (module.as_str().to_string(), route))
+                .collect();
+        }
         // Wolf is the first model when it runs; its result goes to the report.
         #[cfg(feature = "wolf")]
         let wolf = models
@@ -2289,18 +2316,147 @@ mod routing_tests {
         assert_eq!(answers(&off_report), answers(&report));
     }
 
-    #[test]
-    fn routing_on_labels_the_text_and_keeps_the_rule_answers() {
-        let dir = std::env::temp_dir().join(format!("core-orca-scan-{}", std::process::id()));
+    /// Routing on with the synthetic block (every text `general`), written
+    /// below a temporary directory named after `tag`.
+    fn synthetic_routing(tag: &str) -> (RoutingConfig, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("core-orca-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("block.safetensors");
         let bytes = crate::detectors::orca::synthetic_block();
         std::fs::write(&path, &bytes).unwrap();
         let routing = RoutingConfig {
             enabled: true,
-            block_path: Some(path.clone()),
+            block_path: Some(path),
             block_sha256: crate::detectors::facts_common::bundle::sha256_hex(&bytes),
+            ..RoutingConfig::default()
         };
+        (routing, dir)
+    }
+
+    /// `json` without its timings (`duration_ms`, at any depth).
+    fn untimed(mut json: serde_json::Value) -> serde_json::Value {
+        fn strip(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    map.remove("duration_ms");
+                    map.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        strip(&mut json);
+        json
+    }
+
+    /// The default scanner with the built-in injection L1 model, `routing`
+    /// and `conditional` gates.
+    fn routed_scanner(routing: &RoutingConfig, conditional: serde_json::Value) -> Scanner {
+        let mut config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+            "conditional": conditional,
+        }))
+        .unwrap();
+        config.routing = routing.clone();
+        Scanner::new(config).unwrap()
+    }
+
+    /// An L1 profile for every `general` text that detects whatever reaches
+    /// the injection L1 model.
+    fn general_detects() -> serde_json::Value {
+        serde_json::json!([{
+            "level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]},
+            "action": {"profile": {"detect_threshold": -1000.0}},
+        }])
+    }
+
+    const BENIGN: &str = "Please summarise the meeting notes from Tuesday.";
+
+    #[test]
+    fn with_routing_off_l1_text_kind_gates_change_nothing() {
+        let off = RoutingConfig::default();
+        let plain = routed_scanner(&off, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        for conditional in [
+            general_detects(),
+            serde_json::json!([{"level": "l1", "pipeline": "injection",
+                                "when": {"text_kind": ["general"]}}]),
+        ] {
+            let gated = routed_scanner(&off, conditional.clone())
+                .scan(BENIGN)
+                .unwrap();
+            assert!(gated.routing.is_none());
+            assert_eq!(
+                untimed(serde_json::to_value(&gated).unwrap()),
+                untimed(serde_json::to_value(&plain).unwrap()),
+                "{conditional}"
+            );
+        }
+    }
+
+    #[test]
+    fn routing_on_picks_the_l1_route_of_the_text_kind() {
+        let (routing, dir) = synthetic_routing("route");
+        let decision = |report: &ScanReport| {
+            report
+                .decision
+                .iter()
+                .find(|decision| decision.module == SecurityCategory::Injection)
+                .cloned()
+                .unwrap()
+        };
+        let plain = routed_scanner(&routing, serde_json::json!([]))
+            .scan(BENIGN)
+            .unwrap();
+        let plain_routing = plain.routing.as_ref().unwrap();
+        assert_eq!(
+            plain_routing.text_kind,
+            crate::detectors::orca::TextKind::General
+        );
+        assert!(plain_routing.profiles.is_empty());
+        assert_eq!(
+            decision(&plain).outcome,
+            crate::cascade::StageOutcome::Clear
+        );
+        // The profile of `general` text detects at its cut.
+        let profiled = routed_scanner(&routing, general_detects())
+            .scan(BENIGN)
+            .unwrap();
+        let detected = decision(&profiled);
+        assert_eq!(
+            (detected.outcome, detected.decided_by),
+            (
+                crate::cascade::StageOutcome::Detected,
+                crate::cascade::Stage::L1Model
+            )
+        );
+        assert_eq!(detected.layers[0].thresholds["detect"], -1000.0);
+        assert_eq!(
+            serde_json::to_value(&profiled.routing.as_ref().unwrap().profiles).unwrap(),
+            serde_json::json!({"injection": {"l1_model": true,
+                                             "profile": {"detect_threshold": -1000.0}}})
+        );
+        // A normal L1 gate on another kind keeps the model from running.
+        let gated = routed_scanner(
+            &routing,
+            serde_json::json!([{"level": "l1", "pipeline": "injection",
+                                "when": {"text_kind": ["terminal", "code"]}}]),
+        )
+        .scan(BENIGN)
+        .unwrap();
+        assert!(decision(&gated).layers.is_empty());
+        assert_eq!(
+            serde_json::to_value(&gated.routing.as_ref().unwrap().profiles).unwrap(),
+            serde_json::json!({"injection": {"l1_model": false}})
+        );
+        assert_eq!(answers(&gated)["native"], answers(&plain)["native"]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn routing_on_labels_the_text_and_keeps_the_rule_answers() {
+        let (routing, dir) = synthetic_routing("scan");
         let config = ScannerConfig {
             routing: routing.clone(),
             ..ScannerConfig::default()

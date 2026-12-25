@@ -41,7 +41,7 @@ fn orca_block_matches_its_goldens() {
     assert_eq!(goldens.len(), 18);
     for golden in goldens {
         let text = golden["text"].as_str().unwrap();
-        let routing = serde_json::to_value(orca.assess(text)).unwrap();
+        let routing = serde_json::to_value(orca.assess(text, 0.0)).unwrap();
         assert_eq!(routing["labels"], golden["labels"], "{text:?}");
         for key in ["form", "contains_document"] {
             close(&routing["p"][key], &golden["p"][key], key);

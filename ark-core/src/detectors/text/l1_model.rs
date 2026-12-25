@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::facts::{carries_class, extract_with, DataRef, Finding, TextFacts};
 use super::model::CategoryModel;
-use crate::cascade::{LongTextConfig, StageOutcome};
+use crate::cascade::{L1Profile, LongTextConfig, StageOutcome};
 use crate::detectors::facts_common::bundle::VerifiedBundle;
 use crate::detectors::facts_common::fasttext::{text_feature_hashes, TextHashes};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
@@ -459,6 +459,7 @@ impl L1TextModel {
             || extract_with(text, findings, data),
             |read, char_ngrams| Cow::Owned(text_feature_hashes(read, char_ngrams)),
             None,
+            &L1Profile::NONE,
         )
     }
 
@@ -467,18 +468,22 @@ impl L1TextModel {
     /// computes them, every later model on the same text reuses them. A text
     /// longer than one L3 window is also scored in windows (`long_text`, see
     /// [`LongTextConfig`]) unless the model reads chunks ([`Self::reads_chunks`]).
+    /// The cuts are those `profile` sets over the model's
+    /// ([`L1Profile::apply`]), for the whole text and its windows.
     pub fn evaluate_shared<'t>(
         &self,
         text: &'t NativeText<'_>,
         shared: &SharedFacts<'t>,
         findings: Vec<Finding<'static>>,
         long_text: &LongTextConfig,
+        profile: &L1Profile,
     ) -> L1ModelOutcome {
         self.evaluate_with(
             text,
             || shared.of(text, findings),
             |read, char_ngrams| shared.hashes(text, read, char_ngrams),
             Some(long_text),
+            profile,
         )
     }
 
@@ -497,16 +502,18 @@ impl L1TextModel {
         facts: impl FnOnce() -> F,
         hashes: impl Fn(&str, (usize, usize)) -> Cow<'h, TextHashes>,
         long_text: Option<&LongTextConfig>,
+        profile: &L1Profile,
     ) -> L1ModelOutcome {
         let started = std::time::Instant::now();
         let read = text.model_text();
         if !carries_class(self.category, &read) {
+            let thresholds = profile.apply(self.thresholds());
             return L1ModelOutcome {
                 category: self.category,
                 model: self.model.name().to_string(),
                 score: f64::MIN,
-                thresholds: self.thresholds(),
-                outcome: self.thresholds().outcome(f64::MIN),
+                thresholds,
+                outcome: thresholds.outcome(f64::MIN),
                 detected_alone: false,
                 duration_ms: started.elapsed().as_secs_f64() * 1000.0,
                 long_text: None,
@@ -517,7 +524,7 @@ impl L1TextModel {
         let score = self
             .model
             .logit_hashed(&read, facts, |char_ngrams| hashes(&read, char_ngrams));
-        let thresholds = self.thresholds_for(facts.language);
+        let thresholds = profile.apply(self.thresholds_for(facts.language));
         let (mut score, mut outcome) = (score, thresholds.outcome(score));
         let long_text = long_text
             .filter(|_| !self.reads_chunks() && outcome != StageOutcome::Detected)
@@ -833,6 +840,7 @@ pub(crate) mod tests {
                     &shared,
                     findings.clone(),
                     &LongTextConfig::default(),
+                    &L1Profile::NONE,
                 );
                 assert_eq!(own.score.to_bits(), with_shared.score.to_bits(), "{name}");
                 assert_eq!(own.outcome, with_shared.outcome, "{name}");
@@ -894,7 +902,13 @@ pub(crate) mod tests {
             enabled: false,
             ..LongTextConfig::default()
         };
-        let whole = model.evaluate_shared(&prepared, &SharedFacts::default(), vec![], &off);
+        let whole = model.evaluate_shared(
+            &prepared,
+            &SharedFacts::default(),
+            vec![],
+            &off,
+            &L1Profile::NONE,
+        );
         assert_eq!(
             whole.outcome,
             StageOutcome::Clear,
@@ -907,6 +921,7 @@ pub(crate) mod tests {
             &SharedFacts::default(),
             vec![],
             &LongTextConfig::default(),
+            &L1Profile::NONE,
         );
         assert_eq!(
             windows.outcome,
@@ -939,12 +954,59 @@ pub(crate) mod tests {
             &SharedFacts::default(),
             vec![],
             &LongTextConfig::default(),
+            &L1Profile::NONE,
         );
         let own = model.evaluate(&prepared, &[], &[]);
         assert_eq!(shared.score.to_bits(), own.score.to_bits());
         assert_eq!(shared.outcome, own.outcome);
         assert!(shared.long_text.is_none());
         assert!(!own.layer_result().details.contains_key("long_text"));
+    }
+
+    #[test]
+    fn a_profile_sets_the_cuts_the_model_runs_at() {
+        let prepared = NativeText::new("Please summarise the meeting notes from Tuesday.");
+        let model = L1TextModel::load(
+            SecurityCategory::Injection,
+            &L1ModelConfig::builtin("instruction_injection"),
+        )
+        .unwrap();
+        let run = |profile: &L1Profile| {
+            model.evaluate_shared(
+                &prepared,
+                &SharedFacts::default(),
+                vec![],
+                &LongTextConfig::default(),
+                profile,
+            )
+        };
+        let own = run(&L1Profile::NONE);
+        let low = L1Profile {
+            detect_threshold: Some(own.score - 1.0),
+            clear_threshold: None,
+        };
+        let routed = run(&low);
+        assert_eq!(routed.score.to_bits(), own.score.to_bits());
+        assert_eq!(routed.outcome, StageOutcome::Detected);
+        assert_eq!(routed.thresholds.detect_threshold, own.score - 1.0);
+        // An unset cut keeps the model's own.
+        assert_eq!(
+            routed.thresholds.clear_threshold,
+            own.thresholds.clear_threshold
+        );
+        let unsure = L1Profile {
+            detect_threshold: Some(own.score + 1.0),
+            clear_threshold: Some(own.score - 1.0),
+        };
+        assert_eq!(run(&unsure).outcome, StageOutcome::Escalate);
+        assert_eq!(
+            run(&L1Profile {
+                detect_threshold: None,
+                clear_threshold: Some(own.score),
+            })
+            .outcome,
+            StageOutcome::Clear
+        );
     }
 
     #[test]

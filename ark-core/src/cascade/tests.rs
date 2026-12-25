@@ -624,6 +624,7 @@ fn run_with_model(
         Some(model),
         &crate::threat::NativeText::new(TEXT),
         &Default::default(),
+        &L1Profile::NONE,
         Vec::new,
     );
     cascade
@@ -875,6 +876,7 @@ fn every_escalation_signal_escalates() {
             Some(&model),
             &crate::threat::NativeText::new(crate::detectors::text::l1_model::test_model::TEXT),
             &Default::default(),
+            &L1Profile::NONE,
             Vec::new,
         );
         let signal = stage.escalation.expect("escalates");
@@ -1552,6 +1554,7 @@ fn run_modules(
                 host_ran: &[],
                 tokenizer,
                 token_offsets: offsets,
+                text_kind: None,
             },
             l2: &mut [],
             l3: Some(l3),
@@ -1780,6 +1783,7 @@ fn l1s_rule_detection_joins_the_gate_results_under_its_module() {
                 host_ran: &[],
                 tokenizer: None,
                 token_offsets: &mut Vec::new(),
+                text_kind: None,
             },
             &prepared,
             &modules,
@@ -1839,6 +1843,7 @@ fn rules_a_host_producer_detected_need_no_chunks() {
                 host_ran: &modules,
                 tokenizer: Some(&Words),
                 token_offsets: &mut offsets,
+                text_kind: None,
             },
             l2: &mut [],
             l3: None,

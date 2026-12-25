@@ -10,7 +10,10 @@ use std::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::detectors::facts_common::thresholds::L1Thresholds;
+use crate::detectors::orca::TextKind;
 use crate::native::ScoreMode;
+use crate::SecurityCategory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 /// Maximum scanner depth to run.
@@ -285,9 +288,12 @@ pub enum L3ClusteringStrategy {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// One conditional L2/L3 pipeline gate.
+/// One conditional pipeline gate.
 pub struct ConditionalPipelineGate {
-    /// Phase controlled by this gate. L1 is intentionally not supported.
+    /// Phase controlled by this gate. At L1 a gate controls a category's L1
+    /// model, never its rules: a normal gate lets the model run only while
+    /// `when` holds, a [`GateAction::Profile`] gate sets the model's cuts
+    /// ([`LayerExecution::l1_route`]).
     pub level: SecurityLevel,
     /// Optional category/model selector. `None` applies to every pipeline at the level.
     #[serde(default)]
@@ -304,15 +310,19 @@ pub struct ConditionalPipelineGate {
     pub l3_policy: Option<L3PipelinePolicy>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// What a conditional gate does when its `when` holds.
 pub enum GateAction {
-    /// The gated pipeline's L2/L3 work runs only while `when` holds (with
-    /// `l3_policy`: the override applies while `when` holds, and the work
-    /// always runs).
+    /// The gated pipeline's work at the gate's level (its L1 model, L2 or
+    /// L3) runs only while `when` holds (with `l3_policy`: the override
+    /// applies while `when` holds, and the work always runs).
     #[default]
     Allow,
+    /// While `when` holds, the gated category's L1 model runs at this
+    /// profile's cuts (`{"profile": {...}}`). Level `l1` with a pipeline
+    /// only; it never stops the model.
+    Profile(L1Profile),
     /// Once `when` holds, the request's L3 work of the gated pipeline (every
     /// pipeline when unset) that has not answered yet is cancelled: the last
     /// layer that ran decides. Core evaluates the gate
@@ -327,6 +337,122 @@ impl GateAction {
     }
 }
 
+/// The cuts an L1 [`GateAction::Profile`] sets for its category's L1 model,
+/// on the model's decision-score (logit) scale, as
+/// `cascade.modules.<category>.l1_model` names them. An unset cut keeps the
+/// cut in effect for the text (the model's own, the configured one, or the
+/// text language's). A score above the detect cut is detected even where it
+/// is not above the clear cut.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct L1Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect_threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_threshold: Option<f64>,
+}
+
+impl L1Profile {
+    /// The profile that sets no cut.
+    pub const NONE: Self = Self {
+        detect_threshold: None,
+        clear_threshold: None,
+    };
+
+    /// Whether the profile sets no cut.
+    pub fn is_none(&self) -> bool {
+        *self == Self::NONE
+    }
+
+    /// `cuts` with the cuts this profile sets.
+    pub fn apply(&self, cuts: L1Thresholds) -> L1Thresholds {
+        L1Thresholds {
+            detect_threshold: self.detect_threshold.unwrap_or(cuts.detect_threshold),
+            clear_threshold: self.clear_threshold.or(cuts.clear_threshold),
+        }
+    }
+
+    /// This profile with the cuts `later` sets over it.
+    fn merge(&mut self, later: &Self) {
+        self.detect_threshold = later.detect_threshold.or(self.detect_threshold);
+        self.clear_threshold = later.clear_threshold.or(self.clear_threshold);
+    }
+
+    /// Refuse a profile that sets no cut, a cut that is not finite and a
+    /// clear cut above the detect cut.
+    fn validate(&self) -> Result<(), String> {
+        if self.is_none() {
+            return Err("conditional profile sets no cut".to_string());
+        }
+        if [self.detect_threshold, self.clear_threshold]
+            .into_iter()
+            .flatten()
+            .any(|cut| !cut.is_finite())
+        {
+            return Err("conditional profile cuts must be finite".to_string());
+        }
+        if let (Some(detect), Some(clear)) = (self.detect_threshold, self.clear_threshold) {
+            if clear > detect {
+                return Err(
+                    "conditional profile clear_threshold must not exceed detect_threshold"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How one category's L1 model runs in one scan ([`LayerExecution::l1_route`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct L1Route {
+    /// Whether the L1 model runs: not when the `models` gate
+    /// `l1_model:<category>` is off or a normal L1 gate's `when` fails.
+    pub l1_model: bool,
+    /// The cuts of the matching L1 profile gates, the later ones over the
+    /// earlier ones.
+    #[serde(default, skip_serializing_if = "L1Profile::is_none")]
+    pub profile: L1Profile,
+}
+
+impl L1Route {
+    /// The route without L1 gates: the model runs at its cuts.
+    pub const DEFAULT: Self = Self {
+        l1_model: true,
+        profile: L1Profile::NONE,
+    };
+
+    /// Whether this is [`Self::DEFAULT`].
+    pub fn is_default(&self) -> bool {
+        *self == Self::DEFAULT
+    }
+}
+
+impl Default for L1Route {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The `models` gate key prefix of a category's L1 model:
+/// `l1_model:<category>` (for example `l1_model:injection`).
+pub const L1_MODEL_GATE: &str = "l1_model:";
+
+/// The pipeline of the scan's text kind in the gate results
+/// ([`text_kind_result`]), which `text_kind` conditions read.
+pub const TEXT_KIND_PIPELINE: &str = "text_kind";
+
+/// The gate result of a text of `kind` (at L1, with `confidence`, the
+/// probability of the label it comes from).
+pub fn text_kind_result(kind: TextKind, confidence: f64) -> GateResult {
+    GateResult {
+        pipeline: TEXT_KIND_PIPELINE.to_string(),
+        class_name: kind.as_str().to_string(),
+        confidence,
+        level: SecurityLevel::L1,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// Recursive expression over enqueue metadata and completed results.
@@ -336,6 +462,10 @@ pub enum GateExpression {
     Not(Box<GateExpression>),
     Metadata(MetadataCondition),
     Result(ResultCondition),
+    /// The scan's text kind is one of these ([`text_kind_result`]); without
+    /// a text kind (routing off) it never holds, and an L1 gate that reads
+    /// it does nothing ([`LayerExecution::l1_route`]).
+    TextKind(Vec<TextKind>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -549,6 +679,25 @@ impl ScanGateMatrix {
             SecurityLevel::L3 => self.l3,
         }
         .unwrap_or(true)
+    }
+
+    /// Whether the `models` gate lets `module`'s L1 model run: no
+    /// `l1_model:<module>` entry turns it off.
+    pub fn allows_l1_model(&self, module: SecurityCategory) -> bool {
+        !self
+            .models
+            .iter()
+            .any(|(id, &on)| !on && id.strip_prefix(L1_MODEL_GATE) == Some(module.as_str()))
+    }
+
+    /// Whether any gate can route an L1 model away from
+    /// [`L1Route::DEFAULT`]: an L1 conditional gate or an `l1_model:` entry
+    /// of the `models` gate.
+    pub fn routes_l1(&self) -> bool {
+        self.conditional
+            .iter()
+            .any(|gate| gate.level == SecurityLevel::L1)
+            || self.models.keys().any(|id| id.starts_with(L1_MODEL_GATE))
     }
 
     /// Replace Ark's L3 worker scheduling policy (Core ignores it).
@@ -891,8 +1040,18 @@ impl ConditionalPipelineGate {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.level == SecurityLevel::L1 {
-            return Err("conditional gates may only target L2 or L3".to_string());
+        if self.level == SecurityLevel::L1
+            && (self.action == GateAction::CancelL3 || self.l3_policy.is_some())
+        {
+            return Err(
+                "conditional L1 gates take action allow or profile and no l3_policy".to_string(),
+            );
+        }
+        if let GateAction::Profile(profile) = &self.action {
+            if self.level != SecurityLevel::L1 || self.pipeline.is_none() {
+                return Err("conditional profile gates require level l1 and a pipeline".to_string());
+            }
+            profile.validate()?;
         }
         if self.action == GateAction::CancelL3
             && (self.level != SecurityLevel::L3 || self.l3_policy.is_some())
@@ -932,7 +1091,7 @@ impl GateExpression {
                 items.iter_mut().for_each(Self::canonicalize_pipelines);
             }
             Self::Not(item) => item.canonicalize_pipelines(),
-            Self::Metadata(_) => {}
+            Self::Metadata(_) | Self::TextKind(_) => {}
             Self::Result(condition) => {
                 condition.pipeline = canonical_pipeline(std::mem::take(&mut condition.pipeline));
             }
@@ -956,6 +1115,10 @@ impl GateExpression {
             Self::Not(item) => item.validate(),
             Self::Metadata(condition) => condition.validate(),
             Self::Result(condition) => condition.validate(),
+            Self::TextKind(kinds) if kinds.is_empty() => {
+                Err("conditional gate text_kind must not be empty".to_string())
+            }
+            Self::TextKind(_) => Ok(()),
         }
     }
 
@@ -968,6 +1131,7 @@ impl GateExpression {
             Self::Not(item) => item.reads_results_of(pipeline),
             Self::Metadata(_) => false,
             Self::Result(condition) => condition.pipeline == pipeline,
+            Self::TextKind(_) => pipeline == TEXT_KIND_PIPELINE,
         }
     }
 
@@ -1001,6 +1165,10 @@ impl GateExpression {
                     && condition
                         .min_confidence
                         .is_none_or(|minimum| result.confidence >= minimum)
+            }),
+            Self::TextKind(kinds) => results.iter().any(|result| {
+                result.pipeline == TEXT_KIND_PIPELINE
+                    && kinds.iter().any(|kind| kind.as_str() == result.class_name)
             }),
         }
     }
@@ -1125,6 +1293,50 @@ impl LayerExecution {
     ) -> bool {
         self.allows_level(level)
             && pipeline_allowed(&self.gates.conditional, level, pipeline, metadata, results)
+    }
+
+    /// How `module`'s L1 model runs for the request's `metadata` and
+    /// `results` (the L1 rule results and the text kind; L1 gates read no
+    /// L1 model answer): it runs while the `models` gate `l1_model:<module>`
+    /// is not off ([`ScanGateMatrix::allows_l1_model`]) and every normal L1
+    /// gate of the module holds; the profiles of the module's L1 profile
+    /// gates that hold set its cuts, in the gates' order, each later cut
+    /// over an earlier one. The rules run regardless. Without a text kind in
+    /// `results` (routing off) an L1 gate that reads the text kind does
+    /// nothing, so routing off runs every L1 model as without such gates.
+    pub fn l1_route(
+        &self,
+        module: SecurityCategory,
+        metadata: &Value,
+        results: &[GateResult],
+    ) -> L1Route {
+        let gates = &self.gates;
+        let pipeline = module.as_str();
+        let kind_known = results
+            .iter()
+            .any(|result| result.pipeline == TEXT_KIND_PIPELINE);
+        let applies = |gate: &&ConditionalPipelineGate| {
+            kind_known || !gate.when.reads_results_of(TEXT_KIND_PIPELINE)
+        };
+        let mut route = L1Route {
+            l1_model: gates.allows_l1_model(module)
+                && normal_gates(&gates.conditional, SecurityLevel::L1, pipeline)
+                    .filter(applies)
+                    .all(|gate| gate.when.matches(metadata, results)),
+            profile: L1Profile::NONE,
+        };
+        let profiles = gates.conditional.iter().filter(applies).filter(|gate| {
+            gate.level == SecurityLevel::L1
+                && matches!(gate.action, GateAction::Profile(_))
+                && gate.targets(pipeline)
+                && gate.when.matches(metadata, results)
+        });
+        for gate in profiles {
+            if let GateAction::Profile(profile) = &gate.action {
+                route.profile.merge(profile);
+            }
+        }
+        route
     }
 
     /// Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work

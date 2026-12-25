@@ -1136,7 +1136,7 @@ class PublicApiTests(unittest.TestCase):
         ]:
             with self.subTest(typed=typed.__name__):
                 self.assertEqual(set(typed.__annotations__), set(value))
-        self.assertEqual(set(GateExpression.__annotations__), {"all", "any", "not", "metadata", "result"})
+        self.assertEqual(set(GateExpression.__annotations__), {"all", "any", "not", "metadata", "result", "text_kind"})
 
         # The Rust gate schema refuses unknown keys, so every typed key is one it accepts.
         execution_gates: ScanGates = {"conditional": [conditional], "l3_policy": l3_policy}

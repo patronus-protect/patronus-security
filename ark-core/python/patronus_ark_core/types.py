@@ -107,12 +107,36 @@ class RoutingProbabilities(TypedDict):
     contains_document: float
     format: dict[str, float]
     surface: dict[str, float]
+    text_kind: float
+    """Of the label `text_kind` comes from (the surface, or the form for `documents`)."""
+
+
+TextKind = Literal["general", "terminal", "code", "web", "documents"]
+"""The kind of a text that L1 gates route by: `terminal`, `code` and `web`
+from Orca's surface (`terminal`, `code`, `html`), `documents` from a document
+form, `general` for every other text and one below `routing.min_confidence`."""
+
+
+class L1Profile(TypedDict, total=False):
+    """The cuts an L1 `profile` gate sets for its category's L1 model, on the
+    model's decision-score (logit) scale; an unset cut keeps the cut in effect."""
+    detect_threshold: float
+    clear_threshold: float
+
+
+class L1Route(TypedDict):
+    """How one category's L1 model ran: whether it ran, and at which profile."""
+    l1_model: bool
+    profile: NotRequired[L1Profile]
 
 
 class Routing(TypedDict):
     """A scan report's `routing`: Orca Sonar Commander's labels of the text."""
     labels: RoutingLabels
     p: RoutingProbabilities
+    text_kind: TextKind
+    profiles: NotRequired[dict[str, L1Route]]
+    """Per category, the L1 route that L1 gates changed; only those categories."""
 
 
 class ScanReport(TypedDict):
@@ -288,6 +312,9 @@ class RoutingConfig(TypedDict, total=False):
     """The `orca-sonar` block file (`block.safetensors`)."""
     block_sha256: str
     """sha256 of the block file; default: the pinned release."""
+    min_confidence: float
+    """Least probability of the label a text kind comes from; below it the text
+    is `general`. Default 0.0."""
 
 
 ScoreMode = Literal["strict", "balanced", "recall"]
@@ -350,6 +377,7 @@ GateExpression = TypedDict("GateExpression", {
     "not": "GateExpression",
     "metadata": MetadataCondition,
     "result": ResultCondition,
+    "text_kind": list[TextKind],
 }, total=False)
 """Exactly one key: a recursive expression over request metadata and
 completed results."""
@@ -385,16 +413,23 @@ class L3PipelinePolicy(TypedDict, total=False):
     early_exit: L3PipelineEarlyExit
 
 
+class ProfileAction(TypedDict):
+    """`action` of an L1 gate that sets its category's L1 model cuts."""
+    profile: L1Profile
+
+
 class ConditionalPipelineGate(TypedDict, total=False):
-    """One conditional L2/L3 gate: enables the level for `pipeline` (every
+    """One conditional gate: enables the level for `pipeline` (every
     pipeline when absent) when `when` matches, or with `l3_policy` applies
-    that policy instead. `action: "cancel_l3"` (level `L3` only) cancels the
-    request's L3 work of `pipeline` that has not answered yet once `when`
-    matches."""
-    level: Required[Literal["L2", "L3", "l2", "l3"]]
+    that policy instead. At L1 it gates the category's L1 model (the rules
+    always run), or with `action: {"profile": ...}` (level `L1` with a
+    pipeline) sets that model's cuts while `when` matches.
+    `action: "cancel_l3"` (level `L3` only) cancels the request's L3 work of
+    `pipeline` that has not answered yet once `when` matches."""
+    level: Required[Literal["L1", "L2", "L3", "l1", "l2", "l3"]]
     pipeline: str
     when: Required[GateExpression]
-    action: Literal["allow", "cancel_l3"]
+    action: Literal["allow", "cancel_l3"] | ProfileAction
     l3_policy: L3PipelinePolicy
 
 
