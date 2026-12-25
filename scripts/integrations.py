@@ -109,7 +109,7 @@ def add_changelog(path: Path, version: str, core: str) -> None:
     path.write_text(f"{text[:first]}## {title}\n\n- Requires Ark Core {core} or newer.\n\n{text[first:]}")
 
 
-def bump(core: str, root: Path = ROOT, only: set[str] | None = None, is_published=published) -> list[str]:
+def bump(core: str, root: Path = ROOT, only: set[str] | None = None, is_published=published, run=subprocess.run) -> list[str]:
     """Raise the required Core version to `core`; one line per changed package."""
     selected = packages(root, only)
     behind = [p for p in selected if parts(p.core) < parts(core)]
@@ -126,6 +126,8 @@ def bump(core: str, root: Path = ROOT, only: set[str] | None = None, is_publishe
             if changelog.exists():
                 add_changelog(changelog, version, core)
         package.path.write_text(text)
+        if package.path.with_name("npm-shrinkwrap.json").exists():
+            run(["npm", "install", "--package-lock-only", "--no-audit", "--no-fund"], cwd=package.path.parent, check=True)
         lines.append(f"{package.name} {package.version} -> {version}: Ark Core {package.core} -> {core}")
         for readme in {package.path.with_name("README.md"), package.path.parents[1] / "README.md"}:
             if readme.exists():
