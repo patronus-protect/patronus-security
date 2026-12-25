@@ -199,7 +199,9 @@ fn orca_runs_only_for_a_category_that_reads_the_text_kind() {
         {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["general"]}},
     ]});
     let (routed, dir) = gateway("scoped", &categories, true, gates);
-    assert!(scan(&routed, &[SecurityCategory::Injection]).routing.is_some());
+    assert!(scan(&routed, &[SecurityCategory::Injection])
+        .routing
+        .is_some());
     // No gate of `pii` reads the text kind: Orca does not run.
     assert!(scan(&routed, &[SecurityCategory::Pii]).routing.is_none());
     std::fs::remove_dir_all(dir).ok();
