@@ -9,6 +9,23 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-25
+
+This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less
+benign agent traffic to Wolf. In short:
+
+- **Routing by text kind (off by default).** With `routing: {"enabled": true}`, Orca Sonar
+  Commander labels each text (terminal output, code, web page, document or general text) when a
+  scanned category reads the label. It reads at most the first 7,000 characters and adds about
+  0.4 to 1.8 ms per text; scans that read no label do not run it.
+- **Injection modules for terminal output, code and web pages.** With routing on, the built-in
+  injection L1 model scores each of these kinds with its own module and cuts, line by line, in
+  front of Wolf. On held-out shell and tool output at `fast`, about 4 % of benign texts go to
+  Wolf instead of 17 %, and more hidden attacks are caught. Without routing nothing changes.
+- **`sensitive_document` from Orca** in Ark Core and Ark; the old transformer classifier is
+  deprecated.
+- **Less memory and faster L1**, and scans no longer fail on wide whitespace.
+
 ### Added
 
 - **Routing by text kind (Ark Core, off by default):** with `routing: {"enabled": true}` Ark Core
