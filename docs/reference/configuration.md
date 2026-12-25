@@ -127,6 +127,46 @@ yet: until they are measured, the defaults are the L1 models' own cuts for every
 routing off no text has a kind: an L1 gate that reads the text kind then does nothing (it neither
 stops a model nor sets a profile), so every L1 model runs as before.
 
+### Modules per text kind
+
+A profile can also switch a category's L1 model to a **module**: a second value table of the same
+model, trained for one text kind, that scores the same features (the text is read and hashed
+once, whatever table scores it) at its own cuts. Name the module under the model's `modules` and
+pick it with `"module"` in the profile of a gate whose `when` needs that kind:
+
+```python
+scanner = Scanner({
+    "routing": {"enabled": True},
+    "cascade": {"modules": {"injection": {"l1_model": {
+        "builtin": "instruction_injection",
+        "modules": {"terminal": {"path": "/models/injection-terminal.ftpack",
+                                 "sha256": "<sha256 of the file>"}},
+    }}}},
+    "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"module": "terminal"}}},
+    ],
+})
+```
+
+For terminal output the injection model then scores with the `terminal` table at its cuts; cuts the
+same profile sets apply over the module's. The layer of the L1 model shows the module in
+`details.module`, and `routing.profiles` shows `"profile": {"module": "terminal"}`. Every other
+text, and every text with routing off, scores with the model's own table as before.
+
+The config is refused when the category's L1 model has no module of that name, or when the gate's
+`when` can hold for another kind than the module's (it must be `{"text_kind": [<the module's
+kind>]}`, alone or in an `all`). A request whose `cascade` replaces the model keeps its gates; a
+module the new model lacks then scores with the model's own table. The `models` gate
+`l1_module:<category>` (for example `{"l1_module:injection": false}`) keeps a category's model on
+its own table; an API key that turns it off keeps it off for its requests.
+
+A module file is a packed model file (`ARKFT1\0\0`, a little-endian `u32` header length, a JSON
+header, then one little-endian `f64` per bucket) whose header has `"kind": "fasttext_module"`,
+`"format_version": 1`, the model's `name` in `base` and the module's `text_kind`, next to the
+model's own fields (`analyzer_func`, `hash`, `buckets`, `char_ngram_range`, `decision_rule`) and the
+module's `bias`, `thresholds` (`0_1pct_fpr`, `1pct_fpr`) and optional `language_thresholds`.
+
 ### Core and Ark-only categories
 
 Ark Core's `Scanner` scans text, so its `categories` take only the text categories; it refuses
@@ -421,6 +461,8 @@ scanner = SecurityGateway({
   A category's L1 model (`cascade.modules.<category>.l1_model`) is keyed `l1_model:<category>`:
   `{"l1_model:injection": false}` keeps it from running; the category's rules still run. Like
   every `models` entry, an API key that turns it off keeps it off for its requests.
+  `l1_module:<category>` keeps that model on its own table: no profile switches it to a module
+  ([Modules per text kind](#modules-per-text-kind)).
   In Ark, a category's own name switches off that category's model chain: `{"injection": false}`
   turns off the injection L2 package and Wolf Defender's L3 together (as does
   `{"wolf-defender-small": false}`), so injection is decided by L1 alone; the same holds for
@@ -565,6 +607,7 @@ the cascade uses these keys is explained in
 | `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
+| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships no modules yet. | none |
 | `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
 | `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
 | `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |
@@ -844,7 +887,8 @@ An L1 conditional controls a category's L1 model (`cascade.modules.<category>.l1
 its rules. A normal L1 gate lets the model run only while its predicate holds (without
 `pipeline`: every category's model). An L1 gate with a `pipeline` and
 `"action": {"profile": {"detect_threshold": ..., "clear_threshold": ...}}` sets that model's cuts
-(on its decision score, as `l1_model` names them) while its predicate holds; it never stops the
+(on its decision score, as `l1_model` names them) while its predicate holds, and with `"module"`
+the table it scores with ([Modules per text kind](#modules-per-text-kind)); it never stops the
 model. Several matching profiles apply in the gates' order, a later cut over an earlier one; an
 unset cut keeps the cut in effect, and a score above the detect cut is detected even where it is not
 above the clear cut. L1 gates read the request metadata, the L1 rule results and the text kind

@@ -16,6 +16,7 @@ use crate::detectors::facts_common::fasttext::{
 };
 use crate::detectors::facts_common::model::{ModelForm, TfidfLrModel, TopFeature};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
+use crate::detectors::orca::TextKind;
 
 /// The form of a text category `model.json`.
 pub const TEXT_MODEL: ModelForm = ModelForm {
@@ -48,6 +49,36 @@ impl CategoryModel {
     /// Parse a packed fastText-type model (the built-in model form).
     pub fn from_packed(bytes: &[u8]) -> Result<Self, String> {
         FastTextModel::from_packed(bytes, TEXT_MODEL).map(Self::FastText)
+    }
+
+    /// Parse a packed module of this model
+    /// ([`FastTextModel::module_from_packed`]) and its text kind. Refused: a
+    /// module of another model, one over other features (bucket count or
+    /// char n-gram range), and modules of a model of the K26 form.
+    pub fn read_module(&self, bytes: &[u8]) -> Result<(Self, TextKind), String> {
+        let Self::FastText(base) = self else {
+            return Err(format!(
+                "the L1 model {} takes no module: only fastText-type models do",
+                self.name()
+            ));
+        };
+        let (module, of) = FastTextModel::module_from_packed(bytes, TEXT_MODEL)?;
+        if of.base != base.name() {
+            return Err(format!(
+                "the module {} is for the L1 model {}, not {}",
+                module.name(),
+                of.base,
+                base.name()
+            ));
+        }
+        if module.buckets() != base.buckets() || module.char_ngrams() != base.char_ngrams() {
+            return Err(format!(
+                "the module {} does not read the features of the L1 model {}",
+                module.name(),
+                base.name()
+            ));
+        }
+        Ok((Self::FastText(module), of.text_kind))
     }
 
     /// Model name recorded in `model.json`.
