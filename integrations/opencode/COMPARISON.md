@@ -34,8 +34,8 @@ Patronus was measured in both versions of OpenCode; a range covers versions and 
 
 | Plugin | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus Security**, `injectionCuts: "wolf"` | **439–443 / 500** | 14–16 / 500 |
-| **Patronus Security**, default (`fast`) | 132–151 / 500 | 4–7 / 500 |
+| **Patronus Security**, `injectionCuts: "wolf"` | **436–442 / 500** | 14–16 / 500 |
+| **Patronus Security**, default (`fast`) | 134–151 / 500 | 4–7 / 500 |
 | opencode-v2-guard | 18 / 500 | **2 / 500** |
 
 - **The default lets most attacks through.** It keeps OpenCode fast and quiet. Set
@@ -118,7 +118,8 @@ others, Patronus with its default settings among them, stayed within the 10 ms b
   were developed with, and we wrote the 60 commands. Expect a smaller lead on your own data. Comparisons on
   public data: [How Ark compares](https://patronus-protect.github.io/patronus-security/benchmarks/comparison/).
 - One run per plugin. The Patronus rows for tool results and masking are a second run, after we fixed
-  problems the first one showed.
+  problems the first one showed. The Patronus Security rows for prompt injection and the added time were
+  measured again on 25 December 2026, with Ark Core 0.2.2 before its release.
 - The injection texts are a random sample of the guardrail part of
   [patronus-studio/ark-threat-comparison](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison),
   texts of up to 4,096 tokens. We put this set together from public sources; texts that Wolf Defender or
@@ -132,7 +133,7 @@ others, Patronus with its default settings among them, stayed within the 10 ms b
 - OpenCode's own permission questions are left out: every plugin ran with `"permission": "allow"`, and
   opencode-damage-control and destructive-check-plugin also without it, with the same result.
 - Not measured, as they need a remote service or an API key: Jev Guard, AgentGuards, TrustGuard, jew-guard.
-- Versions: Patronus 0.1.0 before its release (Ark Core 0.2.1), Bunker from its repository on 10 October
+- Versions: Patronus 0.1.0 before its release (Ark Core 0.2.1, and 0.2.2 for prompt injection), Bunker from its repository on 10 October
   2026, opencode-v2-guard 1.2.6, opencode-policy 0.1.4, leakshield 0.5.18, opencode-secret-redactor 0.5.1,
   opencode-vibeguard 0.1.0, @bandonker/opencode-secret-shield 1.2.1, @bulga138/redactor 0.7.0,
   opencode-redact 1.0.4, cc-safety-net 2.11.1, opencode-damage-control 1.5.0,

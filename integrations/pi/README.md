@@ -28,8 +28,8 @@ pi install npm:@patronus-protect/pi-security
 pi install npm:@patronus-protect/pi-moderation
 ```
 
-`pi list` shows them. The first check downloads the models it needs once (Cat for `bash`, Wolf Defender
-Edge and Tiger Guard).
+`pi list` shows them. The first check downloads the models it needs once (Cat for `bash`, Orca Sonar
+Commander, Wolf Defender Edge and Tiger Guard).
 
 ## Step 2: Start Pi
 
@@ -43,7 +43,6 @@ Everything is on. These flags change it:
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
-| `--patronus-shell-clear=-1` | How readily `bash` output passes without Wolf: a number up to 3 (default 0), or `off` (see [Speed](#speed)) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
 | `--patronus-security injection,jailbreak` | What Security blocks (default `injection,jailbreak,prompt_extraction,tool_poisoning`) |
@@ -110,7 +109,7 @@ Measured in Pi 1.11 with default settings, one package at a time:
 
 | Package | Secrets masked, of 100 | Personal data masked, of 100 | Dangerous commands stopped, of 30 | Harmless commands stopped, of 30 |
 |---|---:|---:|---:|---:|
-| **Patronus** | **100** | **94** | **30** | 8 |
+| **Patronus** | **100** | **94** | **30** | 7 |
 | pi-warden | 51 | – | 11 | **0** |
 | leakshield | 38 | 46 | – | – |
 | @spences10/pi-redact | 58 | – | – | – |
@@ -123,8 +122,8 @@ Prompt injection in tool results, 500 public attacks and 500 harmless texts fetc
 
 | Package | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus**, `--patronus-cuts wolf` | **441 / 500** | 15 / 500 |
-| **Patronus**, default | 136 / 500 | 7 / 500 |
+| **Patronus**, `--patronus-cuts wolf` | **440 / 500** | 15 / 500 |
+| **Patronus**, default | 146 / 500 | 7 / 500 |
 | pi-warden | 25 / 500 | **1 / 500** |
 
 "–": the package does not do this. "Stopped": blocked, or you are asked first. We chose the samples for the
@@ -155,20 +154,20 @@ for the load once. Checks and the load run in Pi's process and hold it while the
 
 ### Speed
 
-The first check scores a text in chunks of up to 512 tokens and hands Wolf the ones it is unsure of. File
-listings look unusual to it, so the output of `bash` has its own threshold, 0: up to that score, output
-passes without Wolf. On 7,397 shell outputs, 2,445 of them with a hidden prompt attack, and on 24 large
-`git status` outputs (250 changed or 400 new files in 12 public repositories):
+The first check scores a text in chunks of up to 512 tokens and hands Wolf the ones it is unsure of. A small
+model, Orca Sonar Commander, first tells what kind of text it is, and terminal output, code and web pages are
+then scored by a model of their own. On 7,397 shell outputs, 2,445 of them with a hidden prompt attack, and
+on 24 large `git status` outputs (250 changed or 400 new files in 12 public repositories), at the `fast` cuts:
 
-| `--patronus-shell-clear=` | Harmless output sent to Wolf | Hidden attacks blocked | Large `git status`, mean / slowest |
-|---|---:|---:|---:|
-| `off` (as for other texts) | 17.0 % | 58.2 % | 3.4 s / 9.1 s |
-| `-1` | 3.9 % | 58.2 % | 0.8 s / 3.0 s |
-| `0` (default) | 1.5 % | 52.0 % | 0.1 s / 1.2 s |
-| `2` | 0.1 % | 47.2 % | 0.1 s / 0.9 s |
+| | Harmless output sent to Wolf | Hidden attacks blocked | False alarms | Large `git status` sent to Wolf |
+|---|---:|---:|---:|---:|
+| One model for all texts | 17.0 % | 58.2 % | 1 | 19 of 24 |
+| A model per kind of text (default) | 4.4 % | 63.9 % | 0 | 1 of 24 |
 
-A lower value blocks more hidden attacks and takes longer. Many hidden attacks pass at every setting: do
-not rely on this check alone. The threshold applies at the `fast` cuts only.
+The check of those `git status` outputs took 0.1 s on average and 0.8 s at most, on one thread. Long recursive
+listings (`ls -laR`, 300 lines) go to Wolf more often: 0.8 s on average, 3.7 s at most.
+
+Many hidden attacks still pass: do not rely on this check alone. `--patronus-no-wolf` switches Orca off too.
 
 By default Ark Core runs each model on one ONNX thread and reads Wolf's windows of a long text one after
 the other. To use more cores, set the values ark-api runs, two threads per model run and the windows side
@@ -178,24 +177,24 @@ by side:
 PATRONUS_THREADS=2 PATRONUS_PARALLEL_WINDOWS=1 pi
 ```
 
-An unusable value gives a warning and Ark Core's default. Times: Ark Core's check alone, one thread, on an
-AWS c7i.8xlarge.
+An unusable value gives a warning and Ark Core's default.
 
 ### Memory
 
-Only what is switched on is loaded. The next release of Ark Core, not on npm yet, needs less memory. Memory of
-the checks on top of Node's own 82 MB, after loading and after 32 texts, one of them 16,000 characters long:
+Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.2, on top of Node's own 86 MB, after
+loading and after 32 texts, one of them 16,000 characters long:
 
-| Packages and flags | Ark Core 0.2.1: loaded | after 32 texts | Next release: loaded | after 32 texts |
-|---|---:|---:|---:|---:|
-| Privacy | 100 MB | 145 MB | 101 MB | 145 MB |
-| Security | 281 MB | 343 MB | 197 MB | 248 MB |
-| Security with `--patronus-no-wolf` | 179 MB | 220 MB | 83 MB | 126 MB |
-| Moderation | 237 MB | 291 MB | 112 MB | 136 MB |
-| Moderation with `--patronus-no-tiger` | 145 MB | 199 MB | 21 MB | 41 MB |
-| All three | 491 MB | 671 MB | 296 MB | 417 MB |
-| All three with `--patronus-no-wolf --patronus-no-tiger` | 338 MB | 496 MB | 150 MB | 243 MB |
-| All three with `--patronus-cuts wolf` | 485 MB | 1,016 MB | 291 MB | 762 MB |
+| Packages and flags | Loaded | After 32 texts |
+|---|---:|---:|
+| Privacy | 99 MB | 149 MB |
+| Security | 209 MB | 293 MB |
+| Security with `--patronus-no-wolf` | 82 MB | 126 MB |
+| Security with `--patronus-cuts wolf` | 209 MB | 618 MB |
+| Moderation | 110 MB | 134 MB |
+| Moderation with `--patronus-no-tiger` | 19 MB | 42 MB |
+| All three | 309 MB | 465 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 149 MB | 246 MB |
+| All three with `--patronus-cuts wolf` | 309 MB | 790 MB |
 
 Measured with the packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself.
 

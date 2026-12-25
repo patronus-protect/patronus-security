@@ -118,27 +118,12 @@ for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "
     const config = configs.findLast((c) => c.cascade?.modules?.injection);
     assert.equal("wolf" in config, wolf);
     assert.equal(config.cascade.modules.injection.l1_model.cuts, cuts);
+    // Orca only where the injection model has modules to route to: in front of Wolf.
+    assert.deepEqual(config.routing, wolf ? { enabled: true } : undefined);
     assert.equal(notes.some((n) => n.includes("--patronus-cuts slow")), warned);
   });
 }
 
-
-// Shell output has a clear threshold of its own, at the fast cuts only; other tool results keep the model's.
-for (const [i, [flags, clear, warned]] of ([[{}, 0, false], [{ "patronus-shell-clear": "-1.5" }, -1.5, false],
-  [{ "patronus-shell-clear": "off" }, undefined, false], [{ "patronus-shell-clear": "4" }, 0, true], [{ "patronus-shell-clear": true }, 0, true],
-  [{ "patronus-cuts": "wolf" }, undefined, false], [{ "patronus-no-wolf": true }, undefined, false]] as const).entries()) {
-  test(`shell output with ${JSON.stringify(flags)}: clear threshold ${clear ?? "as for other texts"}`, async () => {
-    const { pi, emit, notes } = fakePi({ ...flags, "patronus-security": `injection,shell${i}` });
-    security(pi);
-    const clearOf = () => configs.findLast((c) => c.cascade?.modules?.injection).cascade.modules.injection.l1_model.clear_threshold;
-    await emit("tool_result", result("README"));
-    assert.equal(clearOf(), undefined);
-    await emit("tool_result", { ...result("README"), toolName: "bash" });
-    assert.equal(clearOf(), clear);
-    assert.equal((await emit("tool_result", { ...result("ATTACK"), toolName: "bash" })).isError, true);
-    assert.equal(notes.some((n) => n.includes("--patronus-shell-clear")), warned);
-  });
-}
 
 // Environment variables, not flags: Pi refuses a flag that two packages register.
 for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {}, 0], ["2", "1", { threads: 2, windows: true }, 0],

@@ -21,8 +21,8 @@ const fileText = (text: string): string => [READ1, READ2].reduce((t, read) => t.
   unnumbered(text).plain);
 
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
-const withheld = ({ run }: Patronus, tool: string, text: string): Promise<string | undefined> => run(async (guard) => {
-  const checked = await guard.toolResult(fileText(text), SHELLS.includes(tool));
+const withheld = ({ run }: Patronus, text: string): Promise<string | undefined> => run(async (guard) => {
+  const checked = await guard.toolResult(fileText(text));
   return checked.blocked ? NOTE.tool(checked.found) : undefined;
 }, (note) => note);
 
@@ -43,16 +43,16 @@ function commands({ run }: Patronus) {
 
 export default plugin("security", (patronus) => {
   const check = commands(patronus);
-  /** The outcome per error text and kind of tool, so the history is not checked again for each request. */
+  /** The outcome per error text, so the history is not checked again for each request. */
   const errors = new Map<string, string>();
   return {
     "chat.message": checkMessage1(patronus),
     "tool.execute.before": ({ tool, sessionID }, { args }) =>
       // A plugin cannot ask the user in OpenCode 1.
       check(tool, sessionID, args, async (_command, policies) => { throw new Error(NOTE.command(policies)); }),
-    "tool.execute.after": async ({ tool }, result: Result | undefined) => {
+    "tool.execute.after": async (_input, result: Result | undefined) => {
       if (!result) return;
-      const note = await withheld(patronus, tool, [result.output, textOf(result.content ?? "")].filter((t) => typeof t === "string").join("\n"));
+      const note = await withheld(patronus, [result.output, textOf(result.content ?? "")].filter((t) => typeof t === "string").join("\n"));
       if (!note) return;
       if (result.output !== undefined) result.output = note;
       if (result.content) result.content = [{ type: "text", text: note }];
@@ -62,10 +62,8 @@ export default plugin("security", (patronus) => {
       for (const part of messages.flatMap((m) => m.parts)) {
         if (part.type !== "tool" || part.state.status !== "error") continue;
         const { error } = part.state;
-        // Shell output has a cut of its own.
-        const key = `${SHELLS.includes(part.tool)} ${error}`;
-        if (!errors.has(key)) errors.set(key, await withheld(patronus, part.tool, error) ?? error);
-        part.state = { ...part.state, error: errors.get(key)! };
+        if (!errors.has(error)) errors.set(error, await withheld(patronus, error) ?? error);
+        part.state = { ...part.state, error: errors.get(error)! };
       }
     },
   };
@@ -83,14 +81,14 @@ export default plugin("security", (patronus) => {
   await tool.hook("execute.after", async (event) => {
     if (event.status === "error") {
       const { error } = event;
-      const note = await withheld(patronus, event.tool, error.message);
+      const note = await withheld(patronus, error.message);
       // OpenCode takes only its own error class here.
       if (note) event.error = new (error.constructor as new (fields: { message: string }) => typeof error)({ message: note });
       return;
     }
     // The model reads `content`; `output` holds the same as data, and is what it reads if there is no `content`.
     const { output, content = "" } = event.result;
-    const note = await withheld(patronus, event.tool, textOf(content as Content) || (typeof output === "string" ? output : JSON.stringify(output) ?? ""));
+    const note = await withheld(patronus, textOf(content as Content) || (typeof output === "string" ? output : JSON.stringify(output) ?? ""));
     if (note) event.result = { content: note };
   });
 });

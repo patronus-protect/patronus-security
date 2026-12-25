@@ -74,11 +74,11 @@ for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOO
   });
 }
 
-test("OpenCode 1: the same error of a shell and of another tool is checked for each", async () => {
+test("OpenCode 1: the same error in the history is checked once", async () => {
   const { emit } = await openCode1(security);
-  const parts = ["bash", "mcp", "bash"].map((tool) => ({ type: "tool", tool, state: { status: "error", input: {}, error: "same error" } }));
+  const parts = ["bash", "mcp"].map((tool) => ({ type: "tool", tool, state: { status: "error", input: {}, error: "same error" } }));
   await emit("experimental.chat.messages.transform", {}, { messages: [{ parts }] });
-  assert.equal(scanned.filter((text) => text === "same error").length, 2);
+  assert.equal(scanned.filter((text) => text === "same error").length, 1);
 });
 
 test("a tool without a result in OpenCode 1 is left alone", async () => {
@@ -147,4 +147,5 @@ test("the options reach the scanner", async () => {
   const config = configs.findLast((c) => c.categories.includes("options"));
   assert.equal(config.cascade.modules.injection.l1_model.cuts, "wolf");
   assert.ok("wolf" in config);
+  assert.deepEqual(config.routing, { enabled: true });
 });
