@@ -1,0 +1,28 @@
+{
+  "id": "patronus-moderation",
+  "name": "Patronus Moderation",
+  "description": "Content moderation for OpenClaw: withholds toxic and harmful messages and answers.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "conversationAccess": [
+      "read"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "classes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "tigerGuard": {
+        "type": "boolean"
+      }
+    }
+  }
+}
