@@ -7,6 +7,7 @@ use patronus_ark::{
     QueuedSecurityScanResult, SecurityFailure, SecurityRequestCompletion, SecurityScanResult,
 };
 use patronus_ark_core::cascade::ModuleDecision;
+use patronus_ark_core::detectors::orca::Routing;
 use patronus_ark_core::wolf::WolfResult;
 use patronus_ark_core::ScanReport;
 use serde::Serialize;
@@ -15,6 +16,8 @@ use serde::Serialize;
 /// ([`patronus_ark::scan_report`]) with its `native` results listed as
 /// `results` under the job's request id, next to the job's completion. The
 /// request id also goes out as `job_id`, the name gateway and coordinator use.
+/// With `routing` on, the job carries Orca Sonar Commander's `routing` of the
+/// text; off, the key is left out.
 #[derive(Serialize)]
 pub struct SyncJobDto {
     pub job_id: String,
@@ -24,6 +27,8 @@ pub struct SyncJobDto {
     pub results: Vec<QueuedSecurityScanResult>,
     pub wolf: Option<WolfResult>,
     pub decision: Vec<ModuleDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<Routing>,
     pub completion: CompletionDto,
 }
 
@@ -39,7 +44,7 @@ impl SyncJobDto {
             native,
             wolf,
             decision,
-            ..
+            routing,
         } = report;
         Self {
             results: native
@@ -55,6 +60,7 @@ impl SyncJobDto {
             input_bytes,
             wolf,
             decision,
+            routing,
             completion,
         }
     }
@@ -154,6 +160,37 @@ mod tests {
         assert_eq!(job["wolf"]["attack_probability"], 0.05);
         assert_eq!(job["decision"][0]["decided_by"], "l3");
         assert_eq!(job["completion"]["state"], "complete");
+        assert!(job.get("routing").is_none());
+    }
+
+    /// With routing on, the job carries the report's `routing` as it is.
+    #[test]
+    fn sync_job_carries_the_routing() {
+        let routing: Routing = serde_json::from_value(json!({
+            "labels": {"topics": ["legal"], "form": "user_request", "contains_document": false,
+                       "format": "prose", "surface": "other", "markers": []},
+            "p": {"topics": {"legal": 0.8}, "form": 0.9, "contains_document": 0.1,
+                  "format": {"prose": 1.0}, "surface": {"other": 1.0}, "text_kind": 0.9},
+            "text_kind": "general",
+            "profiles": {"injection": {"l1_model": true, "profile": {"detect_threshold": 0.7}}}
+        }))
+        .unwrap();
+        let report = ScanReport {
+            input_bytes: 5,
+            native: Vec::new(),
+            wolf: None,
+            decision: Vec::new(),
+            routing: Some(routing.clone()),
+        };
+        let job = serde_json::to_value(SyncJobDto::new(
+            "rq-2".to_string(),
+            "text".to_string(),
+            report,
+            CompletionDto::Complete,
+        ))
+        .unwrap();
+        assert_eq!(job["routing"], serde_json::to_value(&routing).unwrap());
+        assert_eq!(job["routing"]["text_kind"], "general");
     }
 
     /// A failure's `stage` and `kind` go out in the documented snake case,

@@ -44,6 +44,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   reads each text on L1 before the L1 models, the L1 gates route by its text kind, scan reports
   carry `routing`, and `sensitive_document` comes from Orca's topics as in Ark Core. With routing
   off nothing changes.
+- **Routing in the HTTP API:** with `routing` on in the pipeline, `/v1/scan/sync` jobs of
+  `ark-api`, the gateway and the coordinator, and the jobs of `GET /v1/scan/{job_id}`, carry the
+  text's `routing` (its kind, labels, probabilities and the L1 profiles the gates chose). The
+  coordinator gives a text split into chunks the routing of its first chunk. Off, answers are
+  unchanged.
 
 ### Deprecated
 

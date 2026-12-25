@@ -129,6 +129,9 @@ def l1_checks(url, key, other_key, args):
                     job["source"] == "injection", started, args.timeout, True) for job in jobs]
     if http(url, jobs[0]["status_url"], other_key)[0] != 404:
         raise RuntimeError("Another key could read this key's job")
+    if args.routing and any(http(url, job["status_url"], key)[1].get("routing", {}).get("text_kind")
+                            != args.routing for job in jobs):
+        raise RuntimeError(f"a gateway job lacks the routing text kind {args.routing}")
     status, payload = http(url, "/v1/scan/sync", key, data, content_type)
     jobs = payload.get("jobs", []) if status == 200 else []
     if [job.get("source") for job in jobs] != list(texts):
@@ -139,6 +142,8 @@ def l1_checks(url, key, other_key, args):
                 result.get("level") != "L1" for result in job.get("results", [])) or [
                 (d.get("module"), d.get("outcome")) for d in job.get("decision", [])] != [("injection", expected)]:
             raise RuntimeError(f"sync-{job['source']}: unexpected L1 decision")
+        if job.get("routing", {}).get("text_kind") != args.routing:
+            raise RuntimeError(f"sync-{job['source']}: expected the routing text kind {args.routing}")
     data, content_type = multipart({"text": "a" * (args.max_upload_mb * 1024 * 1024)}, {"injection"})
     if http(url, "/v1/scan", key, data, content_type)[0] != 413:
         raise RuntimeError("A request above the upload limit was accepted")
@@ -237,6 +242,8 @@ def main():
                     help="only check one outage step: Redis stopped, Redis back, or --kill-worker under load")
     l1.add_argument("--also-ready-url", action="append", default=[], help="another origin whose /readyz follows Redis")
     l1.add_argument("--kill-worker", help="the command that kills worker-1, for --outage worker")
+    l1.add_argument("--routing", help="the text kind every job's routing has (workers with routing on); "
+                    "unset: jobs carry no routing")
     args = parser.parse_args()
     key = read_key(parser, args.key_file)
     other_key = read_key(parser, args.other_key_file) if args.other_key_file else None

@@ -7,7 +7,8 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEPLOY=$(dirname "$HERE")
 E2E_DIR=$(mktemp -d)
-export E2E_DIR ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
+ORCA_BLOCK=$(cd "$DEPLOY/../.." && pwd)/ark-core/tests/fixtures/orca_synthetic.safetensors
+export E2E_DIR ORCA_BLOCK ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
 # compose.yaml requires these; the overlay publishes only loopback and runs no L3.
 export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid PATRONUS_GLINER_TRITON_URL=http://l3.invalid
 compose=(docker compose -p ark-e2e -f "$DEPLOY/compose.yaml" -f "$HERE/compose.yaml" --profile local-redis)
@@ -39,6 +40,8 @@ pipeline:
   # An empty model directory: a model the L1-only pipeline wanted would fail the start.
   cache_root: /tmp/no-models
   download: never
+  # Orca Sonar Commander with Core's synthetic block: every text routes as \`general\`.
+  routing: {enabled: true, block_path: /etc/ark-api/orca.safetensors, block_sha256: "$(sha256sum < "$ORCA_BLOCK" | cut -d' ' -f1)"}
 YAML
 cat > "$E2E_DIR/entrypoint.yaml" <<YAML
 server: {bind: "0.0.0.0:8080", max_upload_mb: 1}
@@ -79,10 +82,10 @@ started=$(date +%s)
 echo "e2e: stack healthy after $(($(date +%s) - started)) s"
 
 smoke=(python3 "$DEPLOY/smoke.py" --url http://127.0.0.1:8080 --key-file "$E2E_DIR/a.key"
-       --other-key-file "$E2E_DIR/b.key")
+       --other-key-file "$E2E_DIR/b.key" --routing general)
 "${smoke[@]}" --l1-only --max-upload-mb 1 || fail "smoke.py --l1-only failed"
 python3 "$DEPLOY/../../ark-coordinator/deploy/smoke.py" --url http://127.0.0.1:8090 \
-  --key-file "$E2E_DIR/c.key" --refused-category dlp || fail "the coordinator's smoke.py failed"
+  --key-file "$E2E_DIR/c.key" --refused-category dlp --routing general || fail "the coordinator's smoke.py failed"
 
 # Workers publish no port, and a client on the entrypoint's public network reaches neither
 # their names nor their addresses.
