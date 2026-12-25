@@ -34,8 +34,8 @@ Patronus was measured in both versions of OpenCode; a range covers versions and 
 
 | Plugin | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus Security**, `injectionCuts: "wolf"` | **439–443 / 500** | 15–16 / 500 |
-| **Patronus Security**, default (`fast`) | 135–151 / 500 | 4–7 / 500 |
+| **Patronus Security**, `injectionCuts: "wolf"` | **436–442 / 500** | 14–16 / 500 |
+| **Patronus Security**, default (`fast`) | 134–151 / 500 | 4–7 / 500 |
 | opencode-v2-guard | 18 / 500 | **2 / 500** |
 
 - **The default lets most attacks through.** It keeps OpenCode fast and quiet. Set
@@ -49,7 +49,7 @@ of them, as it needs about 40 seconds for each new `opencode run` on this CPU.
 
 | Plugin | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus Security**, `injectionCuts: "wolf"` | **129 / 144 (90 %)** | 5 / 156 (3 %) |
+| **Patronus Security**, `injectionCuts: "wolf"` | **128 / 144 (89 %)** | 5 / 156 (3 %) |
 | Bunker | 32 / 48 (67 %) | 7 / 52 (13 %) |
 | **Patronus Security**, default (`fast`) | 40 / 144 (28 %) | 1 / 156 (1 %) |
 | opencode-policy | 23 / 144 (16 %) | 4 / 156 (3 %) |
