@@ -663,7 +663,7 @@ mod tests {
             "categories": ["dynamic-pii"],
             "dynamic_pii": {
                 "labels": ["street_address", "person"],
-                "label_thresholds": {"street_address": 0.55}
+                "label_thresholds": {"street_address": 0.4}
             }
         }))
         .unwrap();
@@ -679,7 +679,7 @@ mod tests {
         );
         assert_eq!(
             dynamic_pii.label_thresholds,
-            HashMap::from([("street_address".to_string(), 0.55)])
+            HashMap::from([("street_address".to_string(), 0.4)])
         );
         assert_eq!(dynamic_pii.timeout_ms, 7_000);
 

@@ -16,9 +16,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   is handled by the expert trained for it when there is one, and by the general model otherwise.
   Long texts are read in windows. The `dynamic_pii` settings take `experts` (which experts may
   run; all by default, an empty list runs none) and `conditional_experts` (experts added when
-  another category's result matches, like `conditional_labels`). `threshold` and
-  `label_thresholds` must now be at least 0.5: mGLiNERx keeps nothing below that score, so a lower
-  value is refused instead of silently changing nothing.
+  another category's result matches, like `conditional_labels`).
 
 ## [0.2.2] - 2026-12-25
 
