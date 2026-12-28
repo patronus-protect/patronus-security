@@ -584,7 +584,7 @@ mod tests {
         let mut gated = config(serde_json::json!(["A", "K"]));
         gated.gates = gated
             .gates
-            .with_model(&crate::mglinerx::expert_gate("K"), false);
+            .with_model(crate::mglinerx::expert_gate("K"), false);
         super::prepare_assets(&gated).unwrap();
         let error = super::prepare_assets(&config(serde_json::json!(["A", "K"]))).unwrap_err();
         assert!(matches!(error, crate::ScanError::Asset(_)), "{error}");
