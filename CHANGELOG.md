@@ -31,6 +31,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **`redact` masks every category by default (Ark Core, breaking):** without `categories`,
+  `redact` in Python and Node now masks the findings of every category in the report, not only
+  `pii` and `dlp`, so names found by `dynamic_pii` are masked too. `categories` takes the
+  config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
+  an error. Rust adds `redaction::redact_all`.
 - **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
   data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
   cache folder `dynamic_pii/mglinerx`, about 360 MiB); its result `model` and its gate and policy
@@ -42,7 +47,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   a request may choose among those. Request and gateway configs also take `assignments`; an API
   key or request can switch an expert off with the `models` gate `mglinerx:<id>`. Each inference
   group in the result details lists its experts and, per label, the expert and tag that scored
-  it. Thresholds stay free to set from 0 to 1, but mGLiNERx reports no mention below 0.5.
+  it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at each label's threshold, so a
+  threshold below 0.5 also reports mentions scored below 0.5.
 
 ### Removed
 

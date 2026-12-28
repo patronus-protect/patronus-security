@@ -450,20 +450,25 @@ fn seed_word_list(name: &str) -> PyResult<Vec<&'static str>> {
     Ok(words.split_whitespace().collect())
 }
 
-/// `text` with the evidence spans of `categories` in a scan report's `native`
-/// list replaced; `patronus_ark_core.redact` wraps it.
+/// `text` with the evidence spans of `categories` (every category when `None`)
+/// in a scan report's `native` list replaced; `patronus_ark_core.redact` wraps it.
 #[pyfunction]
 fn redact(
     py: Python<'_>,
     text: &str,
     native: &Bound<'_, PyAny>,
-    categories: Vec<String>,
+    categories: Option<Vec<String>>,
     replacement: &str,
 ) -> PyResult<String> {
     let native: serde_json::Value = self::config(py, Some(native))?;
-    let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
-    patronus_ark_core::redaction::redact(text, &native, &categories, replacement)
-        .map_err(PyValueError::new_err)
+    match categories {
+        Some(categories) => {
+            let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
+            patronus_ark_core::redaction::redact(text, &native, &categories, replacement)
+        }
+        None => patronus_ark_core::redaction::redact_all(text, &native, replacement),
+    }
+    .map_err(PyValueError::new_err)
 }
 
 /// The ids of the registered PII rules, in registry order.

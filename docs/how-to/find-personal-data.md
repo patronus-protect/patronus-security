@@ -559,8 +559,8 @@ dynamic-pii  person          characters 16-32  score 0.996
 dynamic-pii  street address  characters 43-57  score 0.972
 ```
 
-mGLiNERx itself reports no mention below 0.5, so a threshold below 0.5 keeps every mention it
-reports.
+A threshold below 0.5 keeps mentions the model scores lower too: mGLiNERx decodes at each
+label's own threshold.
 
 **Something is missing.** If a value is not reported, check whether it has a field name or a
 context word near it (Step 3), try `balanced` (Step 4), or enable its bare rule (Step 5). The

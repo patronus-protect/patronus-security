@@ -84,7 +84,8 @@ pub struct ToolOptions {
 /// Options of `redact`.
 #[napi(object)]
 pub struct RedactOptions {
-    /// Categories whose findings are replaced; default `["pii", "dlp"]`.
+    /// Categories whose findings are replaced, spelled as in the config or the report
+    /// (`dynamic_pii` or `dynamic-pii`); default: every category of the report.
     pub categories: Option<Vec<String>>,
     /// The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`.
     pub replacement: Option<String>,
@@ -219,18 +220,16 @@ pub fn redact(text: String, report: Value, options: Option<RedactOptions>) -> Re
         categories: None,
         replacement: None,
     });
-    let categories = options
-        .categories
-        .unwrap_or_else(|| vec!["pii".into(), "dlp".into()]);
-    let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
     let native = report
         .get("native")
         .ok_or_else(|| invalid("report has no `native` list"))?;
-    patronus_ark_core::redaction::redact(
-        &text,
-        native,
-        &categories,
-        options.replacement.as_deref().unwrap_or("[{label}]"),
-    )
+    let replacement = options.replacement.as_deref().unwrap_or("[{label}]");
+    match options.categories {
+        Some(categories) => {
+            let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
+            patronus_ark_core::redaction::redact(&text, native, &categories, replacement)
+        }
+        None => patronus_ark_core::redaction::redact_all(&text, native, replacement),
+    }
     .map_err(invalid)
 }

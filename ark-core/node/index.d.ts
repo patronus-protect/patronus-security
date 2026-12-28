@@ -36,7 +36,10 @@ export interface ToolOptions {
 }
 /** Options of `redact`. */
 export interface RedactOptions {
-  /** Categories whose findings are replaced; default `["pii", "dlp"]`. */
+  /**
+   * Categories whose findings are replaced, spelled as in the config or the report
+   * (`dynamic_pii` or `dynamic-pii`); default: every category of the report.
+   */
   categories?: Array<string>
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */
   replacement?: string

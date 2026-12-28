@@ -102,9 +102,28 @@ pub fn fused_logit(span: f32, presence: f32) -> f32 {
     log_probability - (-log_probability.exp().min(1.0 - 1e-6)).ln_1p()
 }
 
-/// The shared head's spans at or above probability 0.5: span logit and presence fused.
-pub fn raw_spans(shared: &Shared<'_>) -> Result<Scores, String> {
+/// The logit of probability `cut`: a score is at or above `cut` when its logit is at or above
+/// this. At the reference's 0.5 it is exactly 0, so the comparison stays the reference's.
+fn cut_logit(cut: f32) -> f64 {
+    let cut = f64::from(cut);
+    (cut / (1.0 - cut)).ln()
+}
+
+/// One probability cut per label (`cuts`), each from 0 to 1.
+fn check_cuts(cuts: &[f32], labels: usize) -> Result<(), String> {
+    check_len("label cuts", cuts, labels)?;
+    match cuts.iter().find(|cut| !(0.0..=1.0).contains(*cut)) {
+        Some(cut) => Err(format!("a label cut must be from 0 to 1, got {cut}")),
+        None => Ok(()),
+    }
+}
+
+/// The shared head's spans at or above their label's probability cut (`cuts`, one per label;
+/// the reference's is 0.5): span logit and presence fused.
+pub fn raw_spans(shared: &Shared<'_>, cuts: &[f32]) -> Result<Scores, String> {
     shared.check()?;
+    check_cuts(cuts, shared.labels)?;
+    let cuts: Vec<f64> = cuts.iter().copied().map(cut_logit).collect();
     let mut raw = Scores::new();
     for first in 0..shared.words {
         for width in 0..MAX_WIDTH.min(shared.words - first) {
@@ -113,7 +132,7 @@ pub fn raw_spans(shared: &Shared<'_>) -> Result<Scores, String> {
                     shared.span_logit(first, width, label),
                     shared.presence[label],
                 );
-                if logit >= 0.0 {
+                if f64::from(logit) >= cuts[label] {
                     raw.insert((first, first + width, label), sigmoid(logit));
                 }
             }
@@ -263,12 +282,14 @@ pub fn candidates(
 }
 
 /// The reference's `apply_head` (not in safe mode): the labels this expert owns lose their
-/// shared spans and keep the candidates its fusion head scores at 0.5 or more.
+/// shared spans and keep the candidates its fusion head scores at their label's cut (`cuts`;
+/// the reference's is 0.5) or more.
 pub fn apply_head(
     merged: Scores,
     candidates: &Candidates,
     logits: &[f32],
     route: &Route,
+    cuts: &[f32],
 ) -> Result<Scores, String> {
     check_len("fusion logits", logits, candidates.keys.len())?;
     let owned: HashSet<usize> = route.owned().collect();
@@ -278,7 +299,11 @@ pub fn apply_head(
         .collect();
     for (&(a, b, tag), &logit) in candidates.keys.iter().zip(logits) {
         let score = sigmoid(logit);
-        if let Some(label) = route.cols[tag].filter(|_| f64::from(score) >= 0.5) {
+        let label = route.cols[tag].filter(|&label| {
+            cuts.get(label)
+                .is_some_and(|&cut| f64::from(score) >= f64::from(cut))
+        });
+        if let Some(label) = label {
             kept.insert((a, b, label), score);
         }
     }
@@ -310,16 +335,18 @@ pub fn protected(
     kept
 }
 
-/// The kept spans of one window: shared spans, then each routed expert's fusion, then the
-/// protection of anchors. `fusion` runs an expert's fusion graph on its candidates (never
-/// called without candidates) and returns one logit per candidate.
+/// The kept spans of one window at or above their label's cut (`cuts`): shared spans, then
+/// each routed expert's fusion, then the protection of anchors. `fusion` runs an expert's
+/// fusion graph on its candidates (never called without candidates) and returns one logit per
+/// candidate.
 pub fn window_spans(
     shared: &Shared<'_>,
     routes: &[Route],
     experts: &[ExpertOutputs<'_>],
+    cuts: &[f32],
     mut fusion: impl FnMut(usize, &Candidates) -> Result<Vec<f32>, String>,
 ) -> Result<Scores, String> {
-    let raw = raw_spans(shared)?;
+    let raw = raw_spans(shared, cuts)?;
     let owned: HashSet<usize> = routes.iter().flat_map(Route::owned).collect();
     let mut bio = BTreeSet::new();
     let mut merged = raw.clone();
@@ -331,7 +358,7 @@ pub fn window_spans(
         } else {
             fusion(index, &candidates)?
         };
-        merged = apply_head(merged, &candidates, &logits, route)?;
+        merged = apply_head(merged, &candidates, &logits, route, cuts)?;
     }
     Ok(protected(&raw, &bio, merged, &owned))
 }
@@ -345,8 +372,8 @@ pub struct Entity {
     pub score: f32,
 }
 
-/// The reference's `flat0`: mentions at 0.5 or more, the best first, that overlap no better
-/// one, in text order.
+/// The reference's `flat0` on mentions already at their label's cut: the best first, those
+/// that overlap no better one, in text order.
 pub fn flat(mut entities: Vec<Entity>) -> Vec<Entity> {
     entities.sort_by(|left, right| {
         right
@@ -358,10 +385,9 @@ pub fn flat(mut entities: Vec<Entity>) -> Vec<Entity> {
     });
     let mut chosen: Vec<Entity> = Vec::new();
     for entity in entities {
-        if f64::from(entity.score) >= 0.5
-            && chosen
-                .iter()
-                .all(|other| entity.start >= other.end || entity.end <= other.start)
+        if chosen
+            .iter()
+            .all(|other| entity.start >= other.end || entity.end <= other.start)
         {
             chosen.push(entity);
         }
@@ -373,6 +399,9 @@ pub fn flat(mut entities: Vec<Entity>) -> Vec<Entity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reference's cut for both labels of the fixtures.
+    const HALF: [f32; 2] = [0.5, 0.5];
 
     fn logit(probability: f32) -> f32 {
         (probability / (1.0 - probability)).ln()
@@ -431,7 +460,7 @@ mod tests {
             presence: &presence,
             hidden: &hidden,
         };
-        let raw = raw_spans(&shared).unwrap();
+        let raw = raw_spans(&shared, &HALF).unwrap();
         assert_eq!(
             raw.keys().copied().collect::<Vec<_>>(),
             [(0, 0, 0), (1, 2, 1)]
@@ -441,14 +470,66 @@ mod tests {
             span_logits: &spans[1..],
             ..shared
         };
-        assert!(raw_spans(&short).is_err());
+        assert!(raw_spans(&short, &HALF).is_err());
         let mut nan = spans.clone();
         nan[3] = f32::NAN;
-        assert!(raw_spans(&Shared {
-            span_logits: &nan,
-            ..shared
-        })
+        assert!(raw_spans(
+            &Shared {
+                span_logits: &nan,
+                ..shared
+            },
+            &HALF
+        )
         .is_err());
+        // One cut per label, each from 0 to 1.
+        assert!(raw_spans(&shared, &[0.5]).is_err());
+        assert!(raw_spans(&shared, &[0.5, 1.5]).is_err());
+    }
+
+    /// A threshold is the caller's: at 0.3 a mention the model scores at 0.4 is kept, at the
+    /// reference's 0.5 it is not, and each label keeps its own cut.
+    #[test]
+    fn a_cut_below_one_half_keeps_a_mention_scored_below_it() {
+        let (mut spans, presence, hidden) = shared_fixture(3, 2);
+        // Word 2 alone as label 0 at 0.4.
+        spans[2 * MAX_WIDTH * 2] = logit(0.4);
+        let shared = Shared {
+            words: 3,
+            labels: 2,
+            span_logits: &spans,
+            presence: &presence,
+            hidden: &hidden,
+        };
+        let low = raw_spans(&shared, &[0.3, 0.5]).unwrap();
+        assert!((low[&(2, 2, 0)] - 0.4).abs() < 1e-3);
+        assert!(!raw_spans(&shared, &HALF).unwrap().contains_key(&(2, 2, 0)));
+        // Label 1's mention at 0.7 goes under its own cut of 0.8.
+        let strict = raw_spans(&shared, &[0.3, 0.8]).unwrap();
+        assert!(strict.contains_key(&(2, 2, 0)) && !strict.contains_key(&(1, 2, 1)));
+        let kept = window_spans(&shared, &[], &[], &[0.3, 0.5], |_, _| unreachable!()).unwrap();
+        assert!(kept.contains_key(&(2, 2, 0)));
+        // An expert's fusion score at 0.4 counts under a cut of 0.3 too.
+        let route = Route {
+            expert: 0,
+            cols: vec![Some(0)],
+        };
+        let candidates = Candidates {
+            keys: vec![(1, 1, 0)],
+            tags: vec![0],
+            ..Candidates::default()
+        };
+        let fused = |cut| {
+            apply_head(
+                Scores::new(),
+                &candidates,
+                &[logit(0.4)],
+                &route,
+                &[cut, 0.5],
+            )
+            .unwrap()
+        };
+        assert!(fused(0.3).contains_key(&(1, 1, 0)));
+        assert!(fused(0.5).is_empty());
     }
 
     #[test]
@@ -461,7 +542,7 @@ mod tests {
             presence: &presence,
             hidden: &hidden,
         };
-        let raw = raw_spans(&shared).unwrap();
+        let raw = raw_spans(&shared, &HALF).unwrap();
         // One expert with two tags; tag 1 owns label 1, tag 0 owns nothing.
         let route = Route {
             expert: 0,
@@ -518,14 +599,20 @@ mod tests {
             tags: vec![0, 0],
             ..Candidates::default()
         };
-        let merged =
-            apply_head(raw.clone(), &candidates, &[logit(0.8), logit(0.4)], &route).unwrap();
+        let merged = apply_head(
+            raw.clone(),
+            &candidates,
+            &[logit(0.8), logit(0.4)],
+            &route,
+            &HALF,
+        )
+        .unwrap();
         assert_eq!(
             merged.keys().copied().collect::<Vec<_>>(),
             [(0, 0, 0), (3, 4, 1)]
         );
         assert!((merged[&(3, 4, 1)] - 0.8).abs() < 1e-6);
-        assert!(apply_head(raw, &candidates, &[0.0], &route).is_err());
+        assert!(apply_head(raw, &candidates, &[0.0], &route, &HALF).is_err());
     }
 
     #[test]
@@ -571,9 +658,11 @@ mod tests {
             entity(30, 35, "a", 0.8),
             entity(25, 30, "zip", 0.6),
         ]);
+        // No floor of its own: the cuts were applied before.
         assert_eq!(
             kept,
             [
+                entity(0, 5, "date", 0.4),
                 entity(15, 25, "city", 0.9),
                 entity(25, 30, "zip", 0.6),
                 entity(30, 35, "a", 0.8)
@@ -591,7 +680,7 @@ mod tests {
             presence: &presence,
             hidden: &hidden,
         };
-        let kept = window_spans(&shared, &[], &[], |_, _| unreachable!()).unwrap();
-        assert_eq!(kept, raw_spans(&shared).unwrap());
+        let kept = window_spans(&shared, &[], &[], &HALF, |_, _| unreachable!()).unwrap();
+        assert_eq!(kept, raw_spans(&shared, &HALF).unwrap());
     }
 }

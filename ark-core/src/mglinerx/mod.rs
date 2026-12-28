@@ -7,8 +7,8 @@
 //! tokenized once with the shared mmBERT tokenizer, and the graphs run in process or through
 //! a caller's [`Graphs`], such as a Triton client. [`Runtime`] runs the groups of a dynamic PII
 //! config ([`crate::DynamicPiiConfig`]) on it, for Ark's gateway and Ark Core's scanner. The decoding ports the published
-//! reference loader (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision; the
-//! decision threshold is the published 0.5.
+//! reference loader (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision. It decodes
+//! at each label's threshold, 0 to 1; at the reference's 0.5 it matches the reference loader.
 //!
 //! The model-free parts (words, routing, prompt, windows and decoding) build without the
 //! `wolf` feature; the ONNX engine ([`Mglinerx`]) and its pin ([`MGLINERX`]) need it.

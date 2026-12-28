@@ -2,6 +2,7 @@
 //! Replace the findings of a scan report in the scanned text: the one
 //! implementation behind `redact` in the Python and Node bindings.
 
+use crate::SecurityCategory;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -20,7 +21,9 @@ struct Span {
 
 /// `text` with every evidence span of `categories` in `native` (a scan
 /// report's `native` list, as JSON) replaced by `replacement`, in which
-/// `{label}` stands for the span's label.
+/// `{label}` stands for the span's label. A category may be spelled as in the
+/// config or as in the report (`dynamic_pii` or `dynamic-pii`); an unknown one is
+/// refused.
 ///
 /// `native` must come from scanning exactly `text`. Overlapping spans become
 /// one replacement with the label of the span that starts first (the longer
@@ -31,10 +34,40 @@ pub fn redact(
     categories: &[&str],
     replacement: &str,
 ) -> std::result::Result<String, String> {
+    let categories = categories
+        .iter()
+        .map(|category| category.parse::<SecurityCategory>())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    redact_spans(text, native, Some(&categories), replacement)
+}
+
+/// [`redact`] of every category of `native`: what the bindings' `redact` does
+/// without `categories`, so a finding of a category switched on later is masked too.
+pub fn redact_all(
+    text: &str,
+    native: &serde_json::Value,
+    replacement: &str,
+) -> std::result::Result<String, String> {
+    redact_spans(text, native, None, replacement)
+}
+
+fn redact_spans(
+    text: &str,
+    native: &serde_json::Value,
+    categories: Option<&[SecurityCategory]>,
+    replacement: &str,
+) -> std::result::Result<String, String> {
     let results = Vec::<Result>::deserialize(native).map_err(|error| format!("native: {error}"))?;
     let mut spans: Vec<Span> = results
         .into_iter()
-        .filter(|result| categories.contains(&result.category.as_str()))
+        .filter(|result| {
+            categories.is_none_or(|categories| {
+                result
+                    .category
+                    .parse::<SecurityCategory>()
+                    .is_ok_and(|category| categories.contains(&category))
+            })
+        })
         .flat_map(|result| result.evidence_spans)
         .collect();
     spans.sort_by_key(|span| (span.start_byte, std::cmp::Reverse(span.end_byte)));
@@ -89,6 +122,28 @@ mod tests {
             redact(text, &native, &["pii"], "<{label}>").unwrap(),
             "mail <EMAIL> key XYZ attack"
         );
+    }
+
+    #[test]
+    fn every_category_by_default_and_both_spellings_of_a_category() {
+        let native = json!([
+            {"category": "pii", "evidence_spans": [span("EMAIL", 0, 6)]},
+            {"category": "dynamic-pii", "evidence_spans": [span("person", 7, 15)]},
+        ]);
+        let text = "a@b.de Jane Doe";
+        assert_eq!(
+            redact_all(text, &native, "[{label}]").unwrap(),
+            "[EMAIL] [person]"
+        );
+        for spelling in ["dynamic_pii", "dynamic-pii"] {
+            assert_eq!(
+                redact(text, &native, &[spelling], "[{label}]").unwrap(),
+                "a@b.de [person]"
+            );
+        }
+        assert!(redact(text, &native, &["names"], "[{label}]")
+            .unwrap_err()
+            .contains("names"));
     }
 
     #[test]

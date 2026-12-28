@@ -21,11 +21,13 @@ use crate::{
 pub type Opener = Box<dyn FnMut(&Path, &[String]) -> Result<Mglinerx, ScanError> + Send>;
 
 /// What a window's mentions depend on besides its text: the model, the labels as mGLiNERx
-/// reads them, the experts that run and the assignments.
+/// reads them and their thresholds, the experts that run and the assignments.
 #[derive(Clone, Copy)]
 pub struct WindowKey<'a> {
     pub revision: &'a str,
     pub labels: &'a [String],
+    /// The threshold of each of `labels`, the cut mGLiNERx decodes with.
+    pub cuts: &'a [f32],
     pub experts: &'a [String],
     pub assignments: Option<&'a Assignments>,
 }
@@ -106,7 +108,13 @@ impl Runtime {
                 Some(&group.experts),
                 group.inference_assignments().as_ref(),
             )?;
-            engine.predict(&document, 0..document.words.len(), &labels, &routes)?;
+            engine.predict(
+                &document,
+                0..document.words.len(),
+                &labels,
+                &routes,
+                &group.label_cuts(),
+            )?;
         }
         self.last_used = Some(Instant::now());
         Ok(())
@@ -149,9 +157,12 @@ impl Runtime {
             let assignments = group_config.inference_assignments();
             let routes =
                 engine.routes(&labels, Some(&group_config.experts), assignments.as_ref())?;
+            // The model decodes at each label's threshold, so no mention below it is kept.
+            let cuts = group_config.label_cuts();
             let key = WindowKey {
                 revision: MGLINERX.revision,
                 labels: &labels,
+                cuts: &cuts,
                 experts: &group_config.experts,
                 assignments: assignments.as_ref(),
             };
@@ -177,7 +188,7 @@ impl Runtime {
                             // Offsets in the window, so a window of the same text elsewhere
                             // reuses them.
                             let entities: Vec<Entity> = engine
-                                .predict(&document, window, &labels, &routes)?
+                                .predict(&document, window, &labels, &routes, &cuts)?
                                 .into_iter()
                                 .map(|entity| Entity {
                                     start: entity.start - bytes.start,
@@ -201,9 +212,6 @@ impl Runtime {
                                         entity.label
                                     ))
                                 })?;
-                        if entity.score < group_config.threshold_for(label) {
-                            continue;
-                        }
                         let entity = Entity {
                             start: entity.start + bytes.start,
                             end: entity.end + bytes.start,

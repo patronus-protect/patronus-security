@@ -502,13 +502,14 @@ impl Mglinerx {
         )
     }
 
-    /// The mentions of `document`, split into windows as [`Self::windows`] and merged by score
-    /// ([`decode::flat`]).
+    /// The mentions of `document` at or above their label's cut (`cuts`, one per label), split
+    /// into windows as [`Self::windows`] and merged by score ([`decode::flat`]).
     pub fn predict_document(
         &mut self,
         text: &str,
         labels: &[String],
         routes: &[Route],
+        cuts: &[f32],
         max_words: usize,
         overlap: usize,
     ) -> Result<Vec<Entity>, ScanError> {
@@ -521,21 +522,23 @@ impl Mglinerx {
             max_words,
             overlap,
         )? {
-            entities.extend(self.predict(&document, window, labels, routes)?);
+            entities.extend(self.predict(&document, window, labels, routes, cuts)?);
         }
         Ok(decode::flat(entities))
     }
 
     /// The mentions of the words `window` of `document` for `labels` on `routes`
-    /// ([`Self::routes`]): byte offsets into the document's text, at most one mention per word,
-    /// in text order. Fails when the window does not fit the model ([`Self::windows`] plans ones
-    /// that do).
+    /// ([`Self::routes`]) at or above their label's probability cut (`cuts`, one per label, from
+    /// 0 to 1; the reference loader's is 0.5): byte offsets into the document's text, at most
+    /// one mention per word, in text order. Fails when the window does not fit the model
+    /// ([`Self::windows`] plans ones that do).
     pub fn predict(
         &mut self,
         document: &Document,
         window: Range<usize>,
         labels: &[String],
         routes: &[Route],
+        cuts: &[f32],
     ) -> Result<Vec<Entity>, ScanError> {
         let prompt = self.prompt(labels)?;
         let spans = &document.words[window.clone()];
@@ -550,7 +553,7 @@ impl Mglinerx {
                 windows::MAX_TOKENS
             ))
         })?;
-        let kept = self.run(&collated, labels.len(), routes)?;
+        let kept = self.run(&collated, labels.len(), routes, cuts)?;
         Ok(decode::flat(
             kept.into_iter()
                 .map(|((first, last, label), score)| Entity {
@@ -568,6 +571,7 @@ impl Mglinerx {
         collated: &Collated,
         labels: usize,
         routes: &[Route],
+        cuts: &[f32],
     ) -> Result<decode::Scores, ScanError> {
         let words = collated.words.len();
         let outputs = self.graphs.shared(&SharedInputs::new(collated))?;
@@ -592,7 +596,7 @@ impl Mglinerx {
             .collect();
         let mut failure = None;
         let graphs = &mut self.graphs;
-        let kept = decode::window_spans(&shared, routes, &views, |index, candidates| {
+        let kept = decode::window_spans(&shared, routes, &views, cuts, |index, candidates| {
             graphs
                 .fusion(&PINNED.experts[routes[index].expert].id, candidates)
                 .map_err(|error| {
@@ -842,9 +846,11 @@ mod tests {
             }
 
             // The same mentions, with scores within the FP16 tolerance.
+            // The reference loader's cut, for every label.
+            let cuts = vec![0.5; labels.len()];
             let document = model.document(text);
             let found = model
-                .predict(&document, 0..document.words.len(), &labels, &routes)
+                .predict(&document, 0..document.words.len(), &labels, &routes, &cuts)
                 .unwrap();
             let expected = case["spans"].as_array().unwrap();
             assert_eq!(found.len(), expected.len(), "{name}: {found:?}");
@@ -866,7 +872,7 @@ mod tests {
             }
             // One window of the whole text gives the same mentions.
             let whole = model
-                .predict_document(text, &labels, &routes, 256, 32)
+                .predict_document(text, &labels, &routes, &cuts, 256, 32)
                 .unwrap();
             assert_eq!(whole, found, "{name}");
             if name == "english_contact" {
@@ -892,7 +898,7 @@ mod tests {
             .unwrap();
         assert!(windows.len() > copies / 2, "{} windows", windows.len());
         let found = model
-            .predict_document(&long, labels, routes, 64, 16)
+            .predict_document(&long, labels, routes, &vec![0.5; labels.len()], 64, 16)
             .unwrap();
         let expected: std::collections::HashSet<(&str, &str)> = once
             .iter()

@@ -38,8 +38,8 @@ use crate::{
 pub struct DynamicPiiConfig {
     /// Canonical entity labels; mGLiNERx receives underscores as spaces in this order.
     pub labels: Vec<String>,
-    /// Default entity score threshold, 0 to 1. mGLiNERx itself keeps no mention below 0.5,
-    /// so a lower threshold keeps every mention it reports.
+    /// Default entity score threshold, 0 to 1: mGLiNERx decodes at each label's threshold
+    /// ([`Self::label_cuts`]), so a threshold below 0.5 keeps mentions scored below it too.
     pub threshold: f32,
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
@@ -379,6 +379,15 @@ impl DynamicPiiConfig {
             .get(label)
             .copied()
             .unwrap_or(self.threshold)
+    }
+
+    /// The threshold of each label, in the order of `labels` ([`Self::threshold_for`]): the
+    /// cuts mGLiNERx decodes with.
+    pub fn label_cuts(&self) -> Vec<f32> {
+        self.labels
+            .iter()
+            .map(|label| self.threshold_for(label))
+            .collect()
     }
 
     /// The labels as mGLiNERx reads them (underscores as spaces).
