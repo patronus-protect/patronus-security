@@ -111,6 +111,8 @@ impl DynamicPiiConfig {
             threshold: Some(self.threshold),
             label_thresholds: std::mem::take(&mut self.label_thresholds),
             conditional_labels: std::mem::take(&mut self.conditional_labels),
+            experts: None,
+            conditional_experts: Vec::new(),
             execution_gate: RemovedExecutionGate,
         }
         .validated()?;

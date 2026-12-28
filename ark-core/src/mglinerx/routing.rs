@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Routing of requested labels to the experts: the reference loader's `routes`. A label whose
+//! name equals (case folded) a BIO tag of a loaded expert is owned by the first such expert in
+//! inventory order; every other label is scored by the shared span head alone.
+use serde::{de, Deserialize, Deserializer};
+use std::{collections::HashSet, fmt};
+
+/// The experts of the pinned model, in the order of its `experts.json`.
+pub const EXPERT_IDS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K"];
+
+/// One expert of `experts.json`: its id and its BIO tags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expert {
+    pub id: String,
+    pub tags: Vec<String>,
+}
+
+/// The experts of a model directory's `experts.json`, in file order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inventory {
+    pub experts: Vec<Expert>,
+}
+
+impl<'de> Deserialize<'de> for Inventory {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct File {
+            labels: Ordered,
+        }
+        /// The `labels` object with its key order kept.
+        struct Ordered(Vec<Expert>);
+        impl<'de> Deserialize<'de> for Ordered {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct Visit;
+                impl<'de> de::Visitor<'de> for Visit {
+                    type Value = Ordered;
+                    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                        formatter.write_str("an object of expert ids and their BIO tags")
+                    }
+                    fn visit_map<M: de::MapAccess<'de>>(
+                        self,
+                        mut map: M,
+                    ) -> Result<Ordered, M::Error> {
+                        let mut experts = Vec::new();
+                        while let Some((id, tags)) = map.next_entry::<String, Vec<String>>()? {
+                            experts.push(Expert { id, tags });
+                        }
+                        Ok(Ordered(experts))
+                    }
+                }
+                deserializer.deserialize_map(Visit)
+            }
+        }
+        let file = File::deserialize(deserializer)?;
+        let inventory = Inventory {
+            experts: file.labels.0,
+        };
+        inventory.validate().map_err(de::Error::custom)?;
+        Ok(inventory)
+    }
+}
+
+impl Inventory {
+    fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for expert in &self.experts {
+            if !ids.insert(expert.id.as_str()) {
+                return Err(format!("expert {:?} is listed twice", expert.id));
+            }
+            if expert.tags.is_empty() {
+                return Err(format!("expert {:?} has no BIO tags", expert.id));
+            }
+        }
+        Ok(())
+    }
+
+    /// The inventory index of expert `id`.
+    pub fn index(&self, id: &str) -> Option<usize> {
+        self.experts.iter().position(|expert| expert.id == id)
+    }
+}
+
+/// The labels one expert owns in a request: for each of its BIO tags the index of the label it
+/// supplements, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    /// Inventory index of the expert.
+    pub expert: usize,
+    /// For each BIO tag of the expert, the requested label it owns.
+    pub cols: Vec<Option<usize>>,
+}
+
+impl Route {
+    /// The requested labels this expert owns.
+    pub fn owned(&self) -> impl Iterator<Item = usize> + '_ {
+        self.cols.iter().flatten().copied()
+    }
+}
+
+/// Python's `str.casefold` for the comparison of label names: lowercase, with the full folds
+/// of the letters whose fold is not their lowercase (German sharp s, final sigma, long s and
+/// the Latin ligatures).
+pub fn casefold(value: &str) -> String {
+    let mut folded = String::with_capacity(value.len());
+    for lower in value.chars().flat_map(char::to_lowercase) {
+        match lower {
+            'ß' => folded.push_str("ss"),
+            'ς' => folded.push('σ'),
+            'ſ' => folded.push('s'),
+            'ﬀ' => folded.push_str("ff"),
+            'ﬁ' => folded.push_str("fi"),
+            'ﬂ' => folded.push_str("fl"),
+            'ﬃ' => folded.push_str("ffi"),
+            'ﬄ' => folded.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => folded.push_str("st"),
+            other => folded.push(other),
+        }
+    }
+    folded
+}
+
+/// Check the labels of one request: at least one, none blank, no two equal after case folding.
+pub fn check_labels(labels: &[String]) -> Result<(), String> {
+    if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
+        return Err("mGLiNERx needs non-empty label strings".into());
+    }
+    let mut seen = HashSet::new();
+    if let Some(label) = labels.iter().find(|label| !seen.insert(casefold(label))) {
+        return Err(format!("mGLiNERx label {label:?} is given twice"));
+    }
+    Ok(())
+}
+
+/// The routes of `labels` over the loaded experts `active` (inventory indices): each label goes
+/// to the first active expert, in inventory order, that has a BIO tag of the same name. Experts
+/// that own no label are left out.
+pub fn routes(
+    inventory: &Inventory,
+    labels: &[String],
+    active: &[usize],
+) -> Result<Vec<Route>, String> {
+    check_labels(labels)?;
+    let mut active = active.to_vec();
+    active.sort_unstable();
+    active.dedup();
+    let mut routes: Vec<Route> = active
+        .iter()
+        .map(|&expert| Route {
+            expert,
+            cols: vec![None; inventory.experts[expert].tags.len()],
+        })
+        .collect();
+    for (label_index, label) in labels.iter().enumerate() {
+        let name = casefold(label);
+        'experts: for route in &mut routes {
+            for (tag_index, tag) in inventory.experts[route.expert].tags.iter().enumerate() {
+                // Distinct folded labels never meet on one tag.
+                if casefold(tag) == name {
+                    route.cols[tag_index] = Some(label_index);
+                    break 'experts;
+                }
+            }
+        }
+    }
+    routes.retain(|route| route.cols.iter().any(Option::is_some));
+    Ok(routes)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn inventory() -> Inventory {
+        serde_json::from_str(
+            r#"{"depth": 16, "version": 1, "quarter": {"A": 0, "I": 1, "D": 3},
+                "labels": {"A": ["date", "person", "time"],
+                           "D": ["Straße", "Gericht"],
+                           "I": ["date", "monetary amount", "time"]}}"#,
+        )
+        .unwrap()
+    }
+
+    fn labels(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn the_inventory_keeps_the_file_order() {
+        let ids: Vec<_> = inventory().experts.into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["A", "D", "I"]);
+        assert!(serde_json::from_str::<Inventory>(r#"{"labels": {"A": []}}"#).is_err());
+        assert!(
+            serde_json::from_str::<Inventory>(r#"{"labels": {"A": ["x"], "A": ["y"]}}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn a_label_goes_to_the_first_loaded_expert_with_its_tag() {
+        let inventory = inventory();
+        let requested = labels(&["Date", "monetary amount", "STRASSE", "pet name"]);
+        let all = routes(&inventory, &requested, &[2, 0, 1]).unwrap();
+        assert_eq!(
+            all,
+            [
+                Route {
+                    expert: 0,
+                    cols: vec![Some(0), None, None]
+                },
+                Route {
+                    expert: 1,
+                    cols: vec![Some(2), None]
+                },
+                Route {
+                    expert: 2,
+                    cols: vec![None, Some(1), None]
+                },
+            ]
+        );
+        // Without A, `date` falls to I; without experts every label is shared only.
+        let without_a = routes(&inventory, &requested, &[1, 2]).unwrap();
+        assert_eq!(
+            without_a[1],
+            Route {
+                expert: 2,
+                cols: vec![Some(0), Some(1), None]
+            }
+        );
+        assert!(routes(&inventory, &requested, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn labels_must_be_present_distinct_and_not_blank() {
+        let inventory = inventory();
+        assert!(routes(&inventory, &[], &[0]).is_err());
+        assert!(routes(&inventory, &labels(&["date", " "]), &[0]).is_err());
+        let error = routes(&inventory, &labels(&["Straße", "STRASSE"]), &[0]).unwrap_err();
+        assert!(error.contains("twice"), "{error}");
+    }
+
+    #[test]
+    fn casefold_matches_python_for_the_special_folds() {
+        assert_eq!(casefold("Straße"), "strasse");
+        assert_eq!(casefold("ΣΊΣΥΦΟΣ"), casefold("σίσυφος"));
+        assert_eq!(casefold("ﬁle"), "file");
+        assert_eq!(casefold("İ"), "i\u{307}");
+    }
+}

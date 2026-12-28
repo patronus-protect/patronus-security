@@ -9,6 +9,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **mGLiNERx engine (Ark Core):** Ark Core can load mGLiNERx, the new model for finding personal
+  data by label, and run it on CPU in FP16 with its ten specialist experts. Each requested label
+  is handled by the expert trained for it when there is one, and by the general model otherwise.
+  Long texts are read in windows. The `dynamic_pii` settings take `experts` (which experts may
+  run; all by default, an empty list runs none) and `conditional_experts` (experts added when
+  another category's result matches, like `conditional_labels`).
+
 ## [0.2.2] - 2026-12-25
 
 This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less
