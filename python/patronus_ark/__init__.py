@@ -9,8 +9,9 @@ import math
 from typing import Literal, TypedDict
 
 from patronus_ark_core import (
-    ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig, TritonConfig,
-    normalize_text,
+    DynamicPiiAssignment, DynamicPiiConditionalExperts, DynamicPiiConditionalLabels,
+    DynamicPiiRequest, DynamicPiiResultCondition, ScanControl, ScanGates, ScannerConfig,
+    ScanReport, ShellConfig, ToolConfig, TritonConfig, normalize_text,
 )
 from patronus_ark_core._deprecation import warn_deprecated
 from patronus_ark_core.errors import (
@@ -24,11 +25,6 @@ from .types import (
     AssetProgress,
     AssetReadiness,
     Completion,
-    DynamicPiiAssignment,
-    DynamicPiiConditionalExperts,
-    DynamicPiiConditionalLabels,
-    DynamicPiiRequest,
-    DynamicPiiResultCondition,
     GatewayCategory,
     LevelReadiness,
     QueuedResult,
@@ -136,8 +132,8 @@ class GatewayConfig(ScannerConfig, total=False):
     """`SecurityGateway(config)`: Ark Core's `Scanner` config (`categories`,
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
     `download_categories`, `download_timeout_ms`, `execution_backend`,
-    `onnx_runtime`, `wolf`, `tiger_guard`, `shell`, `tool`) with the same meaning, plus
-    Ark's keys. Unknown keys raise `ValueError`."""
+    `onnx_runtime`, `wolf`, `tiger_guard`, `shell`, `tool`, `routing`, `dynamic_pii`,
+    `l3_ttl_secs`) with the same meaning, plus Ark's keys. Unknown keys raise `ValueError`."""
 
     # Ark's categories extend Core's; a TypedDict cannot widen a field it inherits.
     categories: list[GatewayCategory]  # type: ignore[misc]
@@ -146,9 +142,7 @@ class GatewayConfig(ScannerConfig, total=False):
     ntdb_operating_point: str
     onnx_batch_mode: str
     queue_workers: int
-    dynamic_pii: dict[str, object]
     cache: dict[str, object]
-    l3_ttl_secs: int | None
     l3_precision: Literal["quantized", "fp16"] | None
     l3_threads: int | None
     triton: dict[Literal["mglinerx", "unified"], TritonConfig]

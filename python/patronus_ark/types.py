@@ -5,9 +5,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from patronus_ark_core import Level, NativeCategory, NativeResult
 
-GatewayCategory = Literal[
-    NativeCategory, "dynamic-pii", "sensitive_document", "routing", "shell_command", "tool_call",
-]
+GatewayCategory = Literal[NativeCategory, "routing", "shell_command", "tool_call"]
 """A category of `SecurityGateway`: Core's `NativeCategory` plus Ark's own."""
 
 Completion = Literal["complete", "degraded", "failed"]
@@ -104,46 +102,6 @@ class AssetProgress(TypedDict):
     model: str
     completed_files: int
     total_files: int
-
-
-class DynamicPiiResultCondition(TypedDict):
-    """Matches when `pipeline`'s final result is one of `classes` (the deprecated key `results`
-    still reads)."""
-
-    pipeline: str
-    classes: list[str]
-
-
-class DynamicPiiConditionalLabels(TypedDict):
-    labels: list[str]
-    when: DynamicPiiResultCondition
-
-
-class DynamicPiiConditionalExperts(TypedDict):
-    experts: list[str]
-    when: DynamicPiiResultCondition
-
-
-class DynamicPiiAssignment(TypedDict):
-    expert: str
-    tag: str
-
-
-class DynamicPiiRequest(TypedDict):
-    """`enqueue(dynamic_pii=...)`: the `dynamic-pii` labels, thresholds and
-    mGLiNERx experts of one request, replacing the gateway's (`labels` at most
-    30). `experts` unset keeps the gateway's; a request's experts must be ones
-    the gateway loads (its `experts` and `conditional_experts`). `assignments`
-    (label -> expert and BIO tag) replace the match by name. Input limits,
-    chunking and timeouts stay the gateway's."""
-
-    labels: list[str]
-    threshold: NotRequired[float]
-    label_thresholds: NotRequired[dict[str, float]]
-    conditional_labels: NotRequired[list[DynamicPiiConditionalLabels]]
-    experts: NotRequired[list[str]]
-    conditional_experts: NotRequired[list[DynamicPiiConditionalExperts]]
-    assignments: NotRequired[dict[str, DynamicPiiAssignment]]
 
 
 class ScanCeiling(TypedDict, total=False):
