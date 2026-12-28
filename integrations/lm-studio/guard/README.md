@@ -129,6 +129,8 @@ For every chat (LM Studio's plugin settings):
 | Model folder | empty | where the models are stored; empty: Patronus' default folder |
 | Project folder | empty | the folder your tools run shell commands in, so commands inside it are told apart from the rest |
 | Privacy: personal data, Privacy: secrets | on | what Privacy masks: personal data (names, e-mail addresses, phone numbers, …) and secrets (API keys, passwords, tokens, …) |
+| Privacy: more to mask | empty | what Privacy also masks, in your own words; see [below](#mask-more-than-the-rules-find) |
+| Privacy: mGLiNERx experts, lowest score, lowest score per label | empty | used only with **Privacy: more to mask** |
 | Security: prompt injection, jailbreak, prompt extraction, tool poisoning | on | the prompt attacks Security blocks |
 | Security: data exfiltration | off | also block attempts to send chat data to outside addresses; this blocks more ordinary messages too, so leave it off unless you need it |
 | Moderation: toxic language, harmful content | on | what Moderation blocks |
@@ -147,6 +149,29 @@ is also accepted. Numbers: [quality](https://github.com/patronus-protect/patronu
 and "Ark L1 (wolf) -> Wolf Edge").
 
 A check whose classes are all off is off, as if you switched it off in the chat.
+
+### Mask more than the rules find
+
+The rules of Privacy find data with a fixed shape, such as e-mail addresses. For names, addresses and
+other things without one, fill in **Privacy: more to mask**, one entry per line:
+
+```text
+person
+street address
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx), a model that runs on your computer, then
+looks for them, and `Jane Doe` reaches the model as `[person]`.
+
+- **Download and memory:** about 320 MB on the first message, plus about 6 MB per expert. The model stays
+  in memory while it is used. With the setting empty, it is neither downloaded nor loaded.
+- **Speed:** it reads every text, not only unclear ones, so each check takes longer.
+- **Choose narrow entries.** Broad ones, such as `organization` or `location`, also mask names in code and
+  file paths. Up to 30 entries.
+- **Experts:** without one, the general model looks for everything. An expert helps with entries it was
+  trained on; its [list](https://huggingface.co/patronus-studio/mGLiNERx) must hold your entry with the
+  same name. For example, `A` knows `person` and `date of birth`, `F` knows `street address`.
+- **Lowest score** (0 to 1; empty: Ark Core's default, 0.5): lower finds more and masks more by mistake. Per entry: `person=0.7`.
 
 ### Scanner configuration
 
@@ -196,7 +221,7 @@ the larger models, which run locally too:
 
 | Check | Model | Evaluation |
 |---|---|---|
-| Privacy: personal data and secrets | rules and validators of Ark Core | [PII and secrets compared with Presidio, gitleaks, TruffleHog and detect-secrets](https://github.com/patronus-protect/patronus-security#how-pii-and-secrets-compare) |
+| Privacy: personal data and secrets | rules and validators of Ark Core; [mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) for **Privacy: more to mask** | [PII and secrets compared with Presidio, gitleaks, TruffleHog and detect-secrets](https://github.com/patronus-protect/patronus-security#how-pii-and-secrets-compare) |
 | Security: prompt attacks | built-in L1 models of Ark Core, then [Wolf Defender Edge](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-edge) | [threat detection compared on 26,962 held-out texts](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares), [Wolf Defender evaluation](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-edge#evaluation) |
 | Moderation: toxic and harmful content | built-in L1 models of Ark Core, then [Tiger Guard](https://huggingface.co/patronus-studio/tiger-guard-content-moderation-small) | [Tiger Guard evaluation](https://huggingface.co/patronus-studio/tiger-guard-content-moderation-small#evaluation), moderation rows in the [threat comparison](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares) |
 | Shell commands | Cat: shell policies of Ark Core and the [command model](https://huggingface.co/patronus-studio/cat-shell-risk-commander) | [Cat benchmarks](https://huggingface.co/patronus-studio/cat-shell-risk-commander#benchmarks) |
@@ -214,5 +239,5 @@ npm run typecheck
 npm test
 ```
 
-The tests of the shell check with Cat's real model are skipped unless `PATRONUS_TEST_MODELS` names a folder for
-the downloaded model.
+The tests with the real models of Cat and mGLiNERx are skipped unless `PATRONUS_TEST_MODELS` names a folder for
+the downloaded models.
