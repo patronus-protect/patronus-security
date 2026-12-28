@@ -16,7 +16,7 @@ pub mod words;
 #[cfg(feature = "wolf")]
 mod engine;
 #[cfg(feature = "wolf")]
-pub use engine::{files, Mglinerx, MGLINERX};
+pub use engine::{Mglinerx, FILES, MGLINERX};
 
 pub use decode::{flat, Entity};
 pub use routing::EXPERT_IDS;

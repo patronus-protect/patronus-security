@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The mGLiNERx ONNX engine: the shared graph, one BIO graph and one fusion graph per loaded
+//! The mGLiNERx ONNX engine: the shared graph, one BIO graph and one fusion graph per
 //! expert, run on one window at a time as the reference's `OrtRecognizer`.
 use super::{
     decode::{
@@ -41,37 +41,49 @@ const MAX_WORD_BYTES: usize = 1_024;
 /// Longest label, in bytes.
 const MAX_LABEL_BYTES: usize = 1_024;
 
-/// The files of the model with the experts `experts` (ids of [`routing::EXPERT_IDS`]).
-pub fn files(experts: &[&str]) -> Vec<String> {
-    let mut files: Vec<String> = [
-        "experts.json",
-        "gliner_config.json",
-        "tokenizer.json",
-        SHARED_GRAPH,
-    ]
-    .map(String::from)
-    .to_vec();
-    for id in experts {
-        files.push(format!("onnx/fp16/{id}.onnx"));
-        files.push(format!("onnx/fusion/{id}.onnx"));
-    }
-    files
-}
+/// The files of the model: configs, tokenizer, the shared graph and both graphs of every expert
+/// of [`routing::EXPERT_IDS`].
+pub const FILES: [&str; 24] = [
+    "experts.json",
+    "gliner_config.json",
+    "tokenizer.json",
+    SHARED_GRAPH,
+    "onnx/fp16/A.onnx",
+    "onnx/fusion/A.onnx",
+    "onnx/fp16/B.onnx",
+    "onnx/fusion/B.onnx",
+    "onnx/fp16/C.onnx",
+    "onnx/fusion/C.onnx",
+    "onnx/fp16/D.onnx",
+    "onnx/fusion/D.onnx",
+    "onnx/fp16/E.onnx",
+    "onnx/fusion/E.onnx",
+    "onnx/fp16/F.onnx",
+    "onnx/fusion/F.onnx",
+    "onnx/fp16/G.onnx",
+    "onnx/fusion/G.onnx",
+    "onnx/fp16/H.onnx",
+    "onnx/fusion/H.onnx",
+    "onnx/fp16/I.onnx",
+    "onnx/fusion/I.onnx",
+    "onnx/fp16/K.onnx",
+    "onnx/fusion/K.onnx",
+];
 
 struct ExpertSessions {
     bio: Session,
     fusion: Session,
 }
 
-/// A loaded mGLiNERx: tokenizer, shared graph and the sessions of the loaded experts.
+/// A loaded mGLiNERx: tokenizer, shared graph and the sessions of every expert.
 pub struct Mglinerx {
     dir: PathBuf,
     tokenizer: Arc<MmbertPairTokenizer>,
     specials: Specials,
     inventory: Inventory,
     shared: Session,
-    /// The sessions of each expert of the inventory, `None` when it is not loaded.
-    experts: Vec<Option<ExpertSessions>>,
+    /// The sessions of each expert, in inventory order.
+    experts: Vec<ExpertSessions>,
 }
 
 fn asset(error: impl std::fmt::Display) -> ScanError {
@@ -107,11 +119,9 @@ fn check_config(dir: &Path) -> Result<(), ScanError> {
 }
 
 impl Mglinerx {
-    /// Load the model in `dir` with the experts `experts` (all of the inventory when `None`) on
-    /// `backend`.
+    /// Load the model in `dir` with every expert on `backend`.
     pub fn open(
         dir: &Path,
-        experts: Option<&[String]>,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
     ) -> Result<Self, ScanError> {
@@ -120,17 +130,13 @@ impl Mglinerx {
             &std::fs::read_to_string(dir.join("experts.json")).map_err(asset)?,
         )
         .map_err(asset)?;
-        let wanted: Vec<usize> = match experts {
-            None => (0..inventory.experts.len()).collect(),
-            Some(ids) => ids
-                .iter()
-                .map(|id| {
-                    inventory
-                        .index(id)
-                        .ok_or_else(|| asset(format!("unknown expert {id:?}")))
-                })
-                .collect::<Result<_, _>>()?,
-        };
+        let ids: Vec<&str> = inventory.experts.iter().map(|e| e.id.as_str()).collect();
+        if ids != routing::EXPERT_IDS {
+            return Err(asset(format!(
+                "experts.json lists the experts {ids:?}, this engine needs {:?}",
+                routing::EXPERT_IDS
+            )));
+        }
         let compact = dir.join("tokenizer.mmbpe");
         let tokenizer = global_tokenizer_store()
             .load_mmbert(if compact.is_file() {
@@ -156,17 +162,15 @@ impl Mglinerx {
             crate::onnx::commit_session(builder, &dir.join(relative)).map_err(asset)
         };
         let shared = session(SHARED_GRAPH)?;
-        let mut sessions = Vec::with_capacity(inventory.experts.len());
-        for (index, expert) in inventory.experts.iter().enumerate() {
-            sessions.push(if wanted.contains(&index) {
-                Some(ExpertSessions {
-                    bio: session(&format!("onnx/fp16/{}.onnx", expert.id))?,
-                    fusion: session(&format!("onnx/fusion/{}.onnx", expert.id))?,
+        let sessions = routing::EXPERT_IDS
+            .iter()
+            .map(|id| {
+                Ok(ExpertSessions {
+                    bio: session(&format!("onnx/fp16/{id}.onnx"))?,
+                    fusion: session(&format!("onnx/fusion/{id}.onnx"))?,
                 })
-            } else {
-                None
-            });
-        }
+            })
+            .collect::<Result<_, ScanError>>()?;
         Ok(Self {
             dir: dir.to_path_buf(),
             tokenizer,
@@ -182,39 +186,25 @@ impl Mglinerx {
         &self.dir
     }
 
-    /// The experts of the model, loaded or not.
+    /// The experts of the model.
     pub fn inventory(&self) -> &Inventory {
         &self.inventory
     }
 
-    /// The ids of the loaded experts, in inventory order.
-    pub fn loaded_experts(&self) -> Vec<&str> {
-        self.loaded()
-            .map(|index| self.inventory.experts[index].id.as_str())
-            .collect()
-    }
-
-    fn loaded(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.experts.len()).filter(|&index| self.experts[index].is_some())
-    }
-
-    /// The routes of `labels` over the loaded experts, limited to `experts` when given.
+    /// The routes of `labels` over every expert, or over `experts` when given.
     pub fn routes(
         &self,
         labels: &[String],
         experts: Option<&[String]>,
     ) -> Result<Vec<Route>, ScanError> {
         let active: Vec<usize> = match experts {
-            None => self.loaded().collect(),
+            None => (0..self.experts.len()).collect(),
             Some(ids) => ids
                 .iter()
                 .map(|id| {
                     self.inventory
                         .index(id)
-                        .filter(|&index| self.experts[index].is_some())
-                        .ok_or_else(|| {
-                            ScanError::Config(format!("mGLiNERx expert {id:?} is not loaded"))
-                        })
+                        .ok_or_else(|| ScanError::Config(format!("unknown mGLiNERx expert {id:?}")))
                 })
                 .collect::<Result<_, _>>()?,
         };
@@ -296,7 +286,7 @@ impl Mglinerx {
         Ok(decode::flat(entities))
     }
 
-    /// The mentions of one window `text` for `labels` with the loaded experts, limited to
+    /// The mentions of one window `text` for `labels` with every expert, limited to
     /// `experts` when given: byte offsets into `text`, at most one mention per word, in text
     /// order. Fails when the window does not fit the model ([`Self::windows`] plans ones that do).
     pub fn predict(
@@ -406,8 +396,7 @@ impl Mglinerx {
     fn expert(&mut self, index: usize) -> Result<&mut ExpertSessions, ScanError> {
         self.experts
             .get_mut(index)
-            .and_then(Option::as_mut)
-            .ok_or_else(|| inference(format!("expert {index} is not loaded")))
+            .ok_or_else(|| inference(format!("no expert {index}")))
     }
 
     fn fusion(&mut self, expert: usize, candidates: &Candidates) -> Result<Vec<f32>, ScanError> {
@@ -473,23 +462,17 @@ mod tests {
 
     #[test]
     fn the_files_list_the_shared_graph_and_both_graphs_of_each_expert() {
-        assert_eq!(
-            files(&["A", "K"]),
-            [
-                "experts.json",
-                "gliner_config.json",
-                "tokenizer.json",
-                "onnx/fp16/model.onnx",
-                "onnx/fp16/A.onnx",
-                "onnx/fusion/A.onnx",
-                "onnx/fp16/K.onnx",
-                "onnx/fusion/K.onnx"
-            ]
-        );
-        assert_eq!(
-            files(&routing::EXPERT_IDS).len(),
-            4 + 2 * routing::EXPERT_IDS.len()
-        );
+        let mut expected = vec![
+            "experts.json".to_string(),
+            "gliner_config.json".into(),
+            "tokenizer.json".into(),
+            "onnx/fp16/model.onnx".into(),
+        ];
+        for id in routing::EXPERT_IDS {
+            expected.push(format!("onnx/fp16/{id}.onnx"));
+            expected.push(format!("onnx/fusion/{id}.onnx"));
+        }
+        assert_eq!(FILES.to_vec(), expected);
     }
 
     #[test]
@@ -518,11 +501,10 @@ mod tests {
     fn pinned_model_matches_the_reference_loader() {
         use serde_json::Value;
         let root = crate::warmup::model_cache_root(None).unwrap();
-        let all = files(&routing::EXPERT_IDS);
         let dir = MGLINERX
             .prepare(
                 &root,
-                &all.iter().map(String::as_str).collect::<Vec<_>>(),
+                &FILES,
                 &crate::model_assets::PrepareOptions {
                     download: crate::DownloadPolicy::Missing,
                     generate: true,
@@ -530,8 +512,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let mut model = Mglinerx::open(&dir, None, Default::default(), Default::default()).unwrap();
-        assert_eq!(model.loaded_experts(), routing::EXPERT_IDS);
+        let mut model = Mglinerx::open(&dir, Default::default(), Default::default()).unwrap();
         let reference: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/mglinerx_reference.json"))
                 .unwrap();
