@@ -41,5 +41,9 @@ for entry in "${graphs[@]}"; do
   fi
   printf '%s  %s\n' "${sha256}" "${source_file}" | sha256sum -c -
   cp "${source_file}" "${model}/1/model.onnx"
-  stage_config mglinerx-config.pbtxt "${model}/config.pbtxt"
+  config=mglinerx-config.pbtxt
+  if [[ "${graph}" == fusion_* ]]; then
+    config=mglinerx-fusion-config.pbtxt
+  fi
+  stage_config "${config}" "${model}/config.pbtxt"
 done

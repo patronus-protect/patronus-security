@@ -194,3 +194,60 @@ fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
         .iter()
         .all(|(_, file)| FILES.contains(&file.as_str())));
 }
+
+/// Regression: every tensor of a fusion graph has a variable first dimension, so Triton's ONNX
+/// Runtime backend completed `max_batch_size: 0` to 4 and refused the client's `tags` of shape
+/// `[n]`. The fusion config lists the tensors, which keeps the graph unbatched: each input the
+/// client sends, with its datatype and its shape (`n` candidates as `-1`).
+#[test]
+fn the_mglinerx_fusion_deployment_lists_the_tensors_the_client_sends() {
+    let fusion = Deployed::read("mglinerx-fusion-config.pbtxt", "prepare_mglinerx.sh");
+    assert_eq!(fusion.field("platform"), "onnxruntime_onnx");
+    assert_eq!(fusion.field("max_batch_size"), "0");
+    assert!(fusion
+        .prepare
+        .contains("config=mglinerx-fusion-config.pbtxt"));
+    // Each `{ name: "…" data_type: TYPE_… dims: […] }` of the inputs and the output.
+    let declared: Vec<(String, String, Vec<i64>)> = fusion
+        .config
+        .split("{ name: \"")
+        .skip(1)
+        .map(|tensor| {
+            let (name, rest) = tensor.split_once('"').unwrap();
+            let datatype = rest
+                .split_once("data_type: TYPE_")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            let dims = rest.split_once('[').unwrap().1.split_once(']').unwrap().0;
+            (
+                name.to_string(),
+                datatype.to_string(),
+                dims.split(',')
+                    .map(|dim| dim.trim().parse().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    let sent: Vec<(String, String, Vec<i64>)> =
+        inputs(&super::remote_mglinerx::tests::fusion_request(7))
+            .into_iter()
+            .map(|(name, datatype, shape)| {
+                assert_eq!(shape[0], 7, "{name}");
+                let dims = std::iter::once(-1)
+                    .chain(shape[1..].iter().map(|&dim| dim as i64))
+                    .collect();
+                (name, datatype, dims)
+            })
+            .collect();
+    let (outputs, declared_inputs): (Vec<_>, Vec<_>) = declared
+        .into_iter()
+        .partition(|(name, ..)| name == "scores");
+    assert_eq!(declared_inputs, sent);
+    assert_eq!(
+        outputs,
+        [("scores".to_string(), "FP32".to_string(), vec![-1])]
+    );
+}

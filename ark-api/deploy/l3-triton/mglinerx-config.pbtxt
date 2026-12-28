@@ -3,8 +3,9 @@ max_batch_size: 0
 version_policy { specific { versions: [1] } }
 instance_group [{ count: 1 kind: KIND_GPU gpus: [0] }]
 
-# One config for each mGLiNERx graph; Triton names the model after its directory
-# (prepare_mglinerx.sh): mglinerx_<revision>_shared, _bio_<expert> and
-# _fusion_<expert>. Without batching each input's shape is the graph's: the
-# client sends one window per request. Tensor names, dtypes and shapes come from
-# the ONNX graph.
+# The config of mGLiNERx's shared graph and of each expert's BIO graph
+# (prepare_mglinerx.sh; the fusion graphs have mglinerx-fusion-config.pbtxt);
+# Triton names the model after its directory: mglinerx_<revision>_shared and
+# _bio_<expert>. Without batching each input's shape is the graph's: the client
+# sends one window per request. Tensor names, dtypes and shapes come from the
+# ONNX graph.

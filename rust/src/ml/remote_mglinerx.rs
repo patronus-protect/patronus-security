@@ -225,10 +225,26 @@ impl InferResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ml::remote_unified::tests::one_request_server;
     use std::time::Duration;
+
+    /// The request the client sends to expert A's fusion graph for `count` candidates.
+    pub(crate) fn fusion_request(count: usize) -> serde_json::Value {
+        let model = triton_model(Graph::Fusion("A"));
+        let (endpoint, server) =
+            one_request_server(&model, "503 Service Unavailable", "{}", Duration::ZERO);
+        let candidates = Candidates {
+            keys: (0..count).map(|word| (word, word, 0)).collect(),
+            bio: Default::default(),
+            endpoints: vec![0.0; count * ENDPOINTS],
+            tags: vec![0; count],
+            features: vec![0.0; count * FEATURES],
+        };
+        assert!(remote(endpoint).fusion("A", &candidates).is_err());
+        server.join().unwrap()
+    }
 
     fn remote(endpoint: String) -> RemoteMglinerx {
         RemoteMglinerx {

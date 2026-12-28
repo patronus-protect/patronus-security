@@ -136,7 +136,10 @@ check each against its SHA-256 and stage each as its own model in
 | fusion graph of expert X (`onnx/fusion/X.onnx`) | `mglinerx_<revision>_fusion_X` |
 
 They run on Triton's ONNX Runtime backend, without batching: a worker sends
-one window per request. The worker still splits the text into words, tokenizes
+one window per request. The shared and BIO graphs use `mglinerx-config.pbtxt`;
+the fusion graphs use `mglinerx-fusion-config.pbtxt`, which lists their tensors,
+because Triton would otherwise take their first dimension (the candidates) for a
+batch dimension. The worker still splits the text into words, tokenizes
 it once, plans the windows and decodes the spans; it calls the shared graph for
 each window and the BIO and fusion graphs of each expert a label is routed to.
 
