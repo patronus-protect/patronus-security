@@ -1,5 +1,6 @@
 """The Privacy filter inside a running Open WebUI, against `fake_openai.py`; setup in `conftest.py`."""
 import json
+import os
 import urllib.error
 import urllib.request
 import uuid
@@ -63,6 +64,17 @@ def test_the_readme_example_passes_security_and_moderation(token):
     seen = model_inputs()
     assert "the deploy password is '[CREDENTIAL]'" in seen
     assert EMAIL not in seen and PASSWORD_TEXT not in seen
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_TEST_MODELS"), reason="downloads mGLiNERx: set PATRONUS_TEST_MODELS")
+@pytest.mark.parametrize("experts", ["", "A"])
+def test_names_are_masked_when_dynamic_labels_ask_for_them(token, experts):
+    set_valves(token, "patronus_privacy", mode="redact", dynamic_labels="person", dynamic_experts=experts)
+    try:
+        chat(token, f"Jane Doe lives in Springfield, mail {EMAIL}")
+        assert "[person] lives in Springfield, mail [EMAIL]" in model_inputs()
+    finally:
+        set_mode(token, "redact")
 
 
 def test_block_mode_stops_the_request_before_the_model(token):

@@ -45,6 +45,8 @@ Open the filter's **Valves** (gear icon):
 |---|---|---|
 | `mode` | `redact` | `redact` masks findings; `block` refuses the request with the kinds found; `monitor` lets the text through and only reports |
 | `pii` / `dlp` | on | personal data / secrets |
+| `dynamic_labels` | empty | what else to mask, in your own words; see [Step 4](#step-4-mask-names-addresses-and-more) |
+| `dynamic_experts`, `dynamic_threshold`, `dynamic_label_thresholds` | empty | used only with `dynamic_labels` |
 | `scan_output` | on | mask the saved chat once the answer is complete |
 | `replacement` | `[{label}]` | what a finding becomes; `{label}` is its kind |
 | `notify` | on | show a notice when something was found |
@@ -52,6 +54,27 @@ Open the filter's **Valves** (gear icon):
 | `timeout_ms` | `0` | longest time to check one text, in milliseconds; past it the request stops with an error. `0`: no limit |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
 | `priority` | `2` | order among filters, lowest first; run after Patronus Security (`0`) and Patronus Moderation (`1`) |
+
+## Step 4: Mask names, addresses and more
+
+The rules find data with a fixed shape, such as e-mail addresses. For names, addresses and other things
+without one, name them in the valve `dynamic_labels`, up to 30, in your own words:
+
+```text
+person, street address
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your server, and
+`Jane Doe` reaches the model as `[person]`.
+
+- `dynamic_experts`: specialists to load as well, `A` to `I` and `K`. Empty: the general model looks for
+  every label. An expert helps with labels in its [list](https://huggingface.co/patronus-studio/mGLiNERx):
+  `A` knows `person`, `F` knows `street address`.
+- `dynamic_threshold`: the lowest score that counts, 0 to 1; not set: Ark Core's default, 0.5. Lower finds more
+  and masks more by mistake. `dynamic_label_thresholds` sets it per label, as a JSON object:
+  `{"person": 0.7}`.
+
+Choose narrow labels: broad ones, such as `organization`, mask more than you may want.
 
 ## What the filter covers
 
@@ -89,9 +112,13 @@ pip install "patronus-ark-core>=0.2.2"
 
 ## Cost
 
-The filter runs the Ark Core rules only, no model: a short chat message takes well under a
-millisecond, and the filter loads no model files. Each text is scanned once; in a tool loop only
-new messages are scanned again.
+Without `dynamic_labels` the filter runs the Ark Core rules only, no model: a short chat message takes
+well under a millisecond, and the filter loads no model files. Each text is scanned once; in a tool loop
+only new messages are scanned again.
+
+With `dynamic_labels`, the first request downloads about 320 MB, plus about 6 MB per expert, and the model
+stays in memory while it is used. It reads every new text, so checks take longer; other requests wait
+until a text is done.
 
 ## Update
 
@@ -115,8 +142,8 @@ It downloads and installs nothing. Switch the `update_check` valve off for no ch
 ## Common errors
 
 - **`Patronus Privacy: the scanner_config valve …`** or **`Patronus Privacy could not use its
-  scanner_config: …`** on every chat: the valve is not a JSON object, or Core does not accept
-  one of its keys. Fix the value, or empty it to go back to the defaults.
+  scanner_config or dynamic valves: …`** on every chat: a valve cannot be read, or Core does not accept
+  its value. The message says which. Fix the value, or empty it to go back to the defaults.
 - **`No module named 'patronus_ark_core'`** when saving the function: pip installation is off
   (see *Offline servers*).
 - **Nothing is masked:** the filter is not active or not global, or a filter with a lower

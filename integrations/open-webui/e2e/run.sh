@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start Open WebUI with the Patronus filters and a fake model, then run the end-to-end tests.
 # Usage: run.sh WHEEL_DIR [IMAGE]
-#   PATRONUS_TEST_MODELS set to anything: with Wolf Defender Edge and Tiger Guard, which are downloaded.
+#   PATRONUS_TEST_MODELS set to anything: with Wolf Defender Edge, Tiger Guard and mGLiNERx, which are downloaded.
 #   WHEEL_DIR holds a Linux patronus-ark-core wheel; IMAGE defaults to the oldest supported version.
 set -euo pipefail
 WHEELS=$(cd "$1" && pwd)
