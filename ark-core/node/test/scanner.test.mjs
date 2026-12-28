@@ -78,7 +78,8 @@ test("dynamic PII finds entities through mGLiNERx and a scan narrows its labels"
     dynamic_pii: { labels: ["person", "street_address", "city"], experts: ["A"] },
   });
   const dir = join(root, "dynamic_pii/mglinerx/onnx/fp16");
-  assert.deepEqual(readdirSync(dir).sort(), ["A.onnx", "model.onnx"]);
+  // Preparing a graph moves its weights next to it (`<graph>.data`): only the graphs count.
+  assert.deepEqual(readdirSync(dir).filter((file) => file.endsWith(".onnx")).sort(), ["A.onnx", "model.onnx"]);
   const text = "Jane Doe lives at Example Street 12, Springfield.";
   const report = scanner.scan(text);
   assert.deepEqual(report.native.map((r) => r.category), ["dynamic-pii"]);
