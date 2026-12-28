@@ -246,7 +246,7 @@ impl SecurityGateway {
         }
         if let Some((bundle_dir, config)) = dynamic_pii {
             builds.push(Box::new(move || {
-                dynamic_pii::runtime(&bundle_dir, l3_models)
+                dynamic_pii::runtime(&bundle_dir, &config.loaded_experts(), l3_models)
                     .and_then(|mut runtime| {
                         runtime.warmup(&config)?;
                         Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
@@ -876,10 +876,6 @@ impl SecurityGateway {
         Ok(())
     }
 
-    /// Whether Wolf answers what `execution`'s cascade escalates for
-    /// injection: Wolf is behind L1 ([`Self::wolf_behind_l1`]) and
-    /// injection's L3 may run, as Core's scanner takes Wolf's cuts only
-    /// where Wolf runs.
     /// The gateway's dynamic PII config without the experts its own gates switch off
     /// (`mglinerx:<id>`): those are never downloaded or loaded.
     fn loaded_dynamic_pii(&self, execution: &crate::ScanExecution) -> crate::DynamicPiiConfig {
@@ -890,6 +886,10 @@ impl SecurityGateway {
         })
     }
 
+    /// Whether Wolf answers what `execution`'s cascade escalates for
+    /// injection: Wolf is behind L1 ([`Self::wolf_behind_l1`]) and
+    /// injection's L3 may run, as Core's scanner takes Wolf's cuts only
+    /// where Wolf runs.
     pub(super) fn wolf_runs(&self, execution: &crate::ScanExecution) -> bool {
         self.chunk_tokenizer.get().is_some()
             && execution.allows_level(SecurityLevel::L3)

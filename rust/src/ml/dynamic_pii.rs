@@ -10,10 +10,11 @@ use patronus_ark_core::{
 
 use super::{l3_settings::L3ModelSettings, remote_mglinerx::RemoteMglinerx};
 
-/// The files of the model directory `dir` lack one of [`mglinerx::FILES`].
-pub(crate) fn validate_path(dir: &Path) -> Result<(), String> {
-    match mglinerx::FILES
-        .iter()
+/// The model directory `dir` lacks one of the files that loading `experts` needs
+/// ([`mglinerx::files_for`]): the shared model and those experts' graphs.
+pub(crate) fn validate_path(dir: &Path, experts: &[String]) -> Result<(), String> {
+    match mglinerx::files_for(experts)
+        .into_iter()
         .find(|file| !dir.join(file).is_file())
     {
         Some(missing) => Err(format!(
@@ -24,14 +25,16 @@ pub(crate) fn validate_path(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The runtime of the model in `path` under the gateway's L3 `settings`: its idle TTL, and its
-/// graphs on Triton when `triton.mglinerx` names a server, else in process.
+/// The runtime of the model in `path`, which holds the files of `experts`, under the gateway's
+/// L3 `settings`: its idle TTL, and its graphs on Triton when `triton.mglinerx` names a server,
+/// else in process.
 pub(crate) fn runtime(
     path: impl AsRef<Path>,
+    experts: &[String],
     settings: &L3ModelSettings,
 ) -> Result<Runtime, Box<dyn std::error::Error>> {
     let dir = path.as_ref().to_path_buf();
-    validate_path(&dir)?;
+    validate_path(&dir, experts)?;
     let triton = settings.triton.mglinerx.clone();
     Ok(Runtime::new(
         dir,
@@ -55,11 +58,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_directory_without_every_model_file_is_refused() {
-        let dir = std::env::temp_dir().join(format!("ark-mglinerx-files-{}", std::process::id()));
+    fn a_directory_needs_the_files_of_the_loaded_experts_only() {
+        let dir = std::env::temp_dir().join(format!("ark-mglinerx-validate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let error = validate_path(&dir).unwrap_err();
+        let error = validate_path(&dir, &[]).unwrap_err();
         assert!(error.contains("experts.json"), "{error}");
+        for file in mglinerx::files_for(&[]) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        // The shared model alone is enough without experts, not for expert A.
+        validate_path(&dir, &[]).unwrap();
+        let error = validate_path(&dir, &["A".to_string()]).unwrap_err();
+        assert!(error.ends_with("A.onnx"), "{error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
