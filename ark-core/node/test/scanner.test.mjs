@@ -70,12 +70,14 @@ test("dynamic PII refuses a scan's own config while mGLiNERx is not loaded", () 
 });
 
 test("dynamic PII finds entities through mGLiNERx and a scan narrows its labels", needsModels, () => {
-  // Without pii and dlp, and with one expert: only its graphs are downloaded.
+  // Without pii and dlp, and with one expert: only its graphs are downloaded. A cache of its
+  // own, so files another test downloaded are not counted.
+  const root = join(models, "dynamic-pii-expert-a");
   const scanner = new Scanner({
-    categories: ["dynamic_pii"], download: "missing", cache_root: models,
+    categories: ["dynamic_pii"], download: "missing", cache_root: root,
     dynamic_pii: { labels: ["person", "street_address", "city"], experts: ["A"] },
   });
-  const dir = join(models, "dynamic_pii/mglinerx/onnx/fp16");
+  const dir = join(root, "dynamic_pii/mglinerx/onnx/fp16");
   assert.deepEqual(readdirSync(dir).sort(), ["A.onnx", "model.onnx"]);
   const text = "Jane Doe lives at Example Street 12, Springfield.";
   const report = scanner.scan(text);
