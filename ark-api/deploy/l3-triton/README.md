@@ -301,7 +301,10 @@ model, so update Triton first:
 alone, the layered NTDB engine (exit 0 on the CPU, the rest on Triton), mGLiNERx
 and Lion. Each must give the answers Ark gives in process on the CPU, and a
 model that is not ready, a timeout, an oversize batch and a wrong model name
-must fail with a clear error and recover. The tests
+must fail with a clear error and recover. An ark-api worker whose mGLiNERx runs
+on the server then answers a dynamic PII request with the labels and their
+routing, and an API key with `mglinerx:A: false` keeps expert A off
+(`smoke.py --dynamic-pii-l3`). The tests
 (`rust/tests/triton_e2e.rs`) run on demand only: they skip unless
 `ARK_TRITON_E2E_URL` is set, and CI never selects them.
 
