@@ -729,18 +729,14 @@ mod tests {
     #[ignore = "downloads the pinned mGLiNERx (FP16, every expert) into the model cache"]
     fn pinned_model_matches_the_reference_loader() {
         use serde_json::Value;
-        let root = crate::warmup::model_cache_root(None).unwrap();
-        let dir = MGLINERX
-            .prepare(
-                &root,
-                &FILES,
-                &crate::model_assets::PrepareOptions {
-                    download: crate::DownloadPolicy::Missing,
-                    generate: true,
-                    progress: None,
-                },
-            )
-            .unwrap();
+        let dir = crate::warmup::prepare_mglinerx_assets(
+            None,
+            &crate::WarmupOptions {
+                download: crate::DownloadPolicy::Missing,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
         let mut model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
         assert_eq!(model.loaded().collect::<Vec<_>>(), routing::EXPERT_IDS);

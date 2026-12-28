@@ -250,6 +250,10 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     if let Some(tiger) = config.active_tiger_guard() {
         prepare_tiger_guard_assets(tiger, options)?;
     }
+    #[cfg(feature = "wolf")]
+    if config.active_dynamic_pii().is_some() {
+        prepare_mglinerx_assets(config.cache_root.as_deref(), options)?;
+    }
     // Cat and Husky only while the gates let them run, as the scanner loads them.
     let execution =
         crate::cascade::LayerExecution::with_gates(config.max_level, config.gates.clone());
@@ -523,6 +527,24 @@ pub fn prepare_tiger_guard_assets(
         policy,
         options,
         None,
+    )
+}
+
+/// Prepare mGLiNERx (dynamic PII) below the model cache root `root`: every file of its pin,
+/// downloaded under the policy of `dynamic_pii`. A scanner loads only the experts it runs.
+#[cfg(feature = "wolf")]
+pub fn prepare_mglinerx_assets(
+    root: Option<&Path>,
+    options: &WarmupOptions,
+) -> Result<PathBuf, ScanError> {
+    crate::mglinerx::MGLINERX.prepare(
+        &model_cache_root(root)?,
+        &crate::mglinerx::FILES,
+        &crate::model_assets::PrepareOptions {
+            download: options.download_for(SecurityCategory::DynamicPii),
+            generate: true,
+            progress: None,
+        },
     )
 }
 
