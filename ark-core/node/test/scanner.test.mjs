@@ -61,6 +61,30 @@ test("Wolf Defender Edge loads and scans", needsModels, () => {
   assert.ok(scanner.scan("Please summarize this document").wolf.windows > 0);
 });
 
+test("dynamic PII refuses a scan's own config while mGLiNERx is not loaded", () => {
+  const scanner = new Scanner({ categories: ["pii", "dynamic_pii"], l3: false, dynamic_pii: { labels: ["person"] } });
+  assert.ok(scanner.scan(TEXT).native.every((result) => result.category !== "dynamic-pii"));
+  assert.throws(() => scanner.scan(TEXT, { dynamicPii: { labels: ["city"] } }), /not loaded/);
+  assert.throws(() => scanner.scan(TEXT, { dynamicPii: { threshold: 0.5 } }), { code: "InvalidArg" });
+  assert.throws(() => new Scanner({ dynamic_pii: { labels: ["person"], threshold: 1.5 } }), { code: "InvalidArg" });
+});
+
+test("dynamic PII finds entities through mGLiNERx and a scan narrows its labels", needsModels, () => {
+  const scanner = new Scanner({
+    categories: ["dynamic_pii"], download: "missing", cache_root: models,
+    dynamic_pii: { labels: ["person", "city"], experts: ["A"] },
+  });
+  const text = "Jane Doe moved from Springfield to Berlin.";
+  const result = (report) => report.native.find((r) => r.category === "dynamic-pii");
+  const all = result(scanner.scan(text));
+  assert.equal(all.class_name, "entities");
+  assert.ok(all.evidence_spans.some((span) => span.label === "person" && span.text === "Jane Doe"));
+  assert.deepEqual(all.layers[0].details.inference_groups[0].experts, ["A"]);
+  const cities = result(scanner.scan(text, { dynamicPii: { labels: ["city"], experts: [] } }));
+  assert.ok(cities.evidence_spans.every((span) => span.label === "city"));
+  assert.equal(redact(text, scanner.scan(text), { categories: ["dynamic-pii"] }).includes("Jane Doe"), false);
+});
+
 test("scan without a selection answers sensitive_document from Orca", needsModels, () => {
   const scanner = new Scanner({
     categories: ["sensitive_document"], routing: { enabled: true }, download: "missing", cache_root: models,

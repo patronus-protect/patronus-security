@@ -20,6 +20,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `conditional_labels`) and `assignments` (label → expert and tag). Each expert is also a
   `models` gate, `mglinerx:<id>`, so an API key can keep one off. The graphs can run in process
   or through a caller's runner, such as a Triton client.
+- **Names and addresses in Ark Core:** the Ark Core scanner now runs the `dynamic_pii` category
+  with mGLiNERx, configured exactly as in Ark (labels, thresholds, experts, assignments and the
+  conditional rules), in Rust, Python and Node. It loads only the experts you switch on and
+  unloads the model after `l3_ttl_secs` idle seconds (default 300). A single scan can bring its own
+  labels and thresholds: `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in
+  Python and `scan(text, { dynamicPii })` in Node. Ark now uses the same code from Ark Core.
 
 ### Changed
 

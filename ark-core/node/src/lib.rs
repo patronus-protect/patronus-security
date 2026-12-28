@@ -6,7 +6,8 @@ use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
-    parse_each, ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory, TEXT_CATEGORIES,
+    parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
+    SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
 use std::{
@@ -51,6 +52,12 @@ pub struct ScanOptions {
     pub timeout_ms: Option<u32>,
     /// The request's JSON metadata, which `metadata` conditions of the conditional gates read.
     pub metadata: Option<Value>,
+    /// This scan's dynamic PII labels, thresholds and experts, replacing the config's
+    /// `dynamic_pii` (keys as in Python); its experts must be ones the scanner loaded.
+    #[napi(
+        ts_type = "{ labels: string[]; threshold?: number; label_thresholds?: Record<string, number>; experts?: string[]; assignments?: Record<string, { expert: string; tag: string }>; conditional_labels?: Array<{ labels: string[]; when: { pipeline: string; classes: string[] } }>; conditional_experts?: Array<{ experts: string[]; when: { pipeline: string; classes: string[] } }> }"
+    )]
+    pub dynamic_pii: Option<Value>,
 }
 
 /// Options of `Scanner.shellVerdict`: the context the command runs in.
@@ -119,7 +126,13 @@ impl Scanner {
             categories: None,
             timeout_ms: None,
             metadata: None,
+            dynamic_pii: None,
         });
+        let dynamic_pii: Option<DynamicPiiRequestConfig> = options
+            .dynamic_pii
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(invalid)?;
         let categories: Option<Vec<SecurityCategory>> = options
             .categories
             .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
@@ -132,10 +145,11 @@ impl Scanner {
         };
         let report = self
             .lock()?
-            .scan_with_control(
+            .scan_with_dynamic_pii(
                 &text,
                 categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
                 options.metadata.as_ref(),
+                dynamic_pii,
                 &control,
             )
             .map_err(scan_error)?;

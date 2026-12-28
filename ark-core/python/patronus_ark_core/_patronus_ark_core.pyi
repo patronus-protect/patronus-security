@@ -1,5 +1,6 @@
 from .types import (
-    AssetReadiness, ModelPaths, NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellConfig, ShellFacts,
+    AssetReadiness, DynamicPiiRequest, ModelPaths, NativeCategory, NativeResult, ScanReport,
+    ScannerConfig, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict,
 )
 
@@ -20,9 +21,11 @@ class Scanner:
     def scan(
         self, text: str, *, categories: list[NativeCategory] | None = None,
         control: ScanControl | None = None, metadata: dict[str, object] | None = None,
+        dynamic_pii: DynamicPiiRequest | None = None,
     ) -> ScanReport:
         """`metadata`: the request's JSON metadata, which `metadata` conditions of the
-        conditional gates read."""
+        conditional gates read. `dynamic_pii`: this scan's dynamic PII labels, thresholds
+        and experts, replacing the config's."""
         ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,

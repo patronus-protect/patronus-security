@@ -23,7 +23,9 @@ from .types import (
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
     LayerResult, LabelScore, Stage, Decision, TopFeature, ShellModelVerdict, PolicyHit,
     ToolPolicyHit, Level, TritonConfig, RoutingConfig, Routing, RoutingLabels, RoutingProbabilities,
-    TextKind, L1Profile, L1Route, ProfileAction,
+    TextKind, L1Profile, L1Route, ProfileAction, DynamicPiiConfig, DynamicPiiRequest,
+    DynamicPiiAssignment, DynamicPiiConditionalLabels, DynamicPiiConditionalExperts,
+    DynamicPiiResultCondition,
 )
 
 if TYPE_CHECKING:
@@ -48,4 +50,6 @@ __all__ = [
     "LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
     "PolicyHit", "ToolPolicyHit", "Level", "TritonConfig", "RoutingConfig", "Routing", "RoutingLabels",
     "RoutingProbabilities", "TextKind", "L1Profile", "L1Route", "ProfileAction",
+    "DynamicPiiConfig", "DynamicPiiRequest", "DynamicPiiAssignment", "DynamicPiiConditionalLabels",
+    "DynamicPiiConditionalExperts", "DynamicPiiResultCondition",
 ]

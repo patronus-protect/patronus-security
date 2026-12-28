@@ -11,6 +11,11 @@ export interface ScanOptions {
   timeoutMs?: number
   /** The request's JSON metadata, which `metadata` conditions of the conditional gates read. */
   metadata?: any
+  /**
+   * This scan's dynamic PII labels, thresholds and experts, replacing the config's
+   * `dynamic_pii` (keys as in Python); its experts must be ones the scanner loaded.
+   */
+  dynamicPii?: { labels: string[]; threshold?: number; label_thresholds?: Record<string, number>; experts?: string[]; assignments?: Record<string, { expert: string; tag: string }>; conditional_labels?: Array<{ labels: string[]; when: { pipeline: string; classes: string[] } }>; conditional_experts?: Array<{ experts: string[]; when: { pipeline: string; classes: string[] } }> }
 }
 /** Options of `Scanner.shellVerdict`: the context the command runs in. */
 export interface ShellOptions {

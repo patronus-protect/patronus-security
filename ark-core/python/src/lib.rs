@@ -4,8 +4,8 @@ use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
-    parse_each, warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
-    ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
+    parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
+    Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
 };
 use pyo3::{
     exceptions::*,
@@ -148,8 +148,10 @@ impl Scanner {
     }
 
     /// `metadata`: the request's JSON metadata, which `metadata` conditions
-    /// of the conditional gates read.
-    #[pyo3(signature = (text, *, categories=None, control=None, metadata=None))]
+    /// of the conditional gates read. `dynamic_pii`: this scan's dynamic PII
+    /// labels, thresholds and experts, replacing the config's
+    /// (`Scanner::scan_with_dynamic_pii`).
+    #[pyo3(signature = (text, *, categories=None, control=None, metadata=None, dynamic_pii=None))]
     fn scan(
         &self,
         py: Python<'_>,
@@ -157,7 +159,10 @@ impl Scanner {
         categories: Option<&Bound<'_, PyAny>>,
         control: Option<&ScanControl>,
         metadata: Option<&Bound<'_, PyDict>>,
+        dynamic_pii: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyObject> {
+        let dynamic_pii: Option<DynamicPiiRequestConfig> =
+            self::config(py, dynamic_pii.map(|dynamic_pii| dynamic_pii.as_any()))?;
         let categories: Option<Vec<SecurityCategory>> = categories
             .map(|categories| self::config(py, Some(categories)))
             .transpose()?;
@@ -169,10 +174,11 @@ impl Scanner {
             control.check().map_err(scan_error)?;
             let mut scanner = self.lock()?;
             let report = scanner
-                .scan_with_control(
+                .scan_with_dynamic_pii(
                     &text,
                     categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
                     metadata.as_ref(),
+                    dynamic_pii,
                     &control,
                 )
                 .map_err(scan_error)?;
@@ -392,7 +398,8 @@ fn default_cache_root() -> Option<std::path::PathBuf> {
 
 /// Where `config`'s models live: `cache_root` (the model cache root; `None`
 /// without one) and the bundle directory or block file of each configured
-/// model (`wolf`, `tiger_guard`, `shell`, `tool`, and `routing` when it is on).
+/// model (`wolf`, `tiger_guard`, `shell`, `tool`, `routing` when it is on, and
+/// `mglinerx` when dynamic PII runs).
 #[pyfunction]
 #[pyo3(signature = (config=None))]
 fn model_paths(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<PyObject> {
@@ -419,6 +426,12 @@ fn model_paths(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<P
     }
     if resolved.routing.enabled {
         paths.set_item("routing", &resolved.routing.block_path)?;
+    }
+    #[cfg(feature = "wolf")]
+    if config.active_dynamic_pii().is_some() {
+        if let Ok(root) = warmup::model_cache_root(config.cache_root.as_deref()) {
+            paths.set_item("mglinerx", patronus_ark_core::mglinerx::MGLINERX.dir(&root))?;
+        }
     }
     Ok(paths.into_any().unbind())
 }
