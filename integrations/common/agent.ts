@@ -3,7 +3,7 @@
 // LM Studio Guard's checks (guard.ts), into each package's src/shared, so every package carries its own copy.
 import { randomInt } from "node:crypto";
 
-import { DEFAULTS, INJECTION_CUTS, parseScannerConfig, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
+import { DEFAULTS, INJECTION_CUTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
@@ -180,9 +180,27 @@ export interface Host {
 export interface Choices {
   /** The classes to check, as a list or comma-separated. */
   classes?: unknown;
+  /** Privacy only: what else to mask (see `Settings` in guard.ts), as lists or comma-separated. */
+  dynamicLabels?: unknown;
+  dynamicExperts?: unknown;
+  dynamicThreshold?: unknown;
+  /** An object of scores per label, or `person=0.7` entries. */
+  dynamicLabelThresholds?: unknown;
   injectionCuts?: unknown;
   wolf?: boolean;
   tigerGuard?: boolean;
+}
+
+/** A setting that is a list, or a text with commas between the entries; `undefined` when it is not set. */
+const listOf = (value: unknown): any[] | undefined =>
+  Array.isArray(value) ? value : typeof value === "string" && value.trim() ? value.split(",").map((entry) => entry.trim()).filter(Boolean) : undefined;
+
+/** What Privacy masks beyond its classes; throws if a score cannot be read. */
+function dynamicPii({ dynamicLabels, dynamicExperts, dynamicThreshold: threshold, dynamicLabelThresholds: scores }: Choices): Partial<Settings> {
+  return { dynamicLabels: listOf(dynamicLabels) ?? [], dynamicExperts: listOf(dynamicExperts) ?? [],
+    dynamicThreshold: parseThreshold(threshold),
+    dynamicLabelThresholds: scores && typeof scores === "object" && !Array.isArray(scores) ? scores as Record<string, number>
+      : parseLabelThresholds(listOf(scores) ?? []) };
 }
 
 /**
@@ -265,9 +283,10 @@ export class Checker<G extends { load(): unknown }> {
 
   /** A guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
   private build(host: Host): G {
-    const { classes, injectionCuts, wolf = true, tigerGuard = true } = this.choices();
-    const list = Array.isArray(classes) ? classes : typeof classes === "string" && classes ? classes.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
-    const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: host.cwd,
+    const choices = this.choices();
+    const { classes, injectionCuts, wolf = true, tigerGuard = true } = choices;
+    const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: listOf(classes) ?? DEFAULTS[LIST[this.check]],
+      ...(this.check === "privacy" ? dynamicPii(choices) : {}), shell: this.check === "security", cwd: host.cwd,
       wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts), routing: true,
       // Environment variables, as all packages of an agent share them.
       modelDir: process.env.PATRONUS_MODEL_DIR ?? "", scannerConfig: process.env.PATRONUS_SCANNER_CONFIG ?? "",

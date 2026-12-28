@@ -25,6 +25,29 @@ and the model is told to read the file again.
 
 Flag: `--patronus-privacy pii` masks personal data only (default `pii,dlp`: personal data and secrets).
 
+## Mask names, addresses and more
+
+The rules find data with a fixed shape, such as email addresses. For names, addresses and other things
+without one, say what to look for in your own words:
+
+```bash
+pi --patronus-dynamic-labels "person,street address"
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your CPU, and `Jane Doe` reaches the model
+as `[PERSON_kfqt]`.
+
+| Flag | |
+|---|---|
+| `--patronus-dynamic-labels` | What to mask, up to 30 labels. Default none: mGLiNERx is neither downloaded nor loaded |
+| `--patronus-dynamic-experts` | Specialists to load as well, `A` to `I` and `K`. Default none: the general model looks for every label. An expert helps with labels in its [list](https://huggingface.co/patronus-studio/mGLiNERx): `A` knows `person`, `F` knows `street address` |
+| `--patronus-dynamic-threshold` | The lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by mistake |
+| `--patronus-dynamic-label-thresholds` | The same per label, for example `"person=0.7,street address=0.6"` |
+
+Choose narrow labels: broad ones, such as `organization` or `location`, also mask names in your code and file
+paths. The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while
+it is used. It reads every new text, and Pi waits while it does: a long tool result can hold the screen.
+
 ## Compared with pi-warden, leakshield and pi-redact
 
 100 texts with a secret and 100 with personal data in Pi 1.11, and as many look-alikes that must stay
