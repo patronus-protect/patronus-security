@@ -24,6 +24,7 @@ from .types import (
     AssetProgress,
     AssetReadiness,
     Completion,
+    DynamicPiiConditionalExperts,
     DynamicPiiConditionalLabels,
     DynamicPiiRequest,
     DynamicPiiResultCondition,
@@ -42,7 +43,7 @@ __all__ = [
     "SecurityGateway", "GatewayConfig", "GatewayCategory", "ExtensionConfig", "normalize_text",
     "AssetProgress",
     "AssetReadiness",
-    "Completion", "DynamicPiiConditionalLabels",
+    "Completion", "DynamicPiiConditionalExperts", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
     "SecurityProgress", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
@@ -214,11 +215,11 @@ class SecurityGateway:
             location the cache stays in memory), `l3_ttl_secs` (idle seconds
             before an L3 session is evicted, `-1` keeps it loaded; unset:
             `PATRONUS_L3_TTL_SECS`, default 300), `l3_precision` (`quantized`
-            or `fp16`, the graph of Ark's own L3 models and GLiNER; unset:
-            `PATRONUS_L3_PRECISION`), `l3_threads` (threads that run L3 jobs,
-            default 1) and `triton` (`gliner` and `unified`,
-            each `url` and `timeout_ms` of a Triton server; unset keys read
-            the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
+            or `fp16`, the graph of Ark's own L3 models; mGLiNERx always runs
+            FP16; unset: `PATRONUS_L3_PRECISION`), `l3_threads` (threads that
+            run L3 jobs, default 1) and `triton` (`unified`: `url` and
+            `timeout_ms` of Lion Warden's Triton server; unset keys read the
+            `PATRONUS_UNIFIED_TRITON_*` variables). Wolf's Triton server is
             `wolf.triton`. `extensions` lists signed extensions (`repo`,
             `revision`, `options`) that warmup fetches, verifies and loads;
             `licence_file` is the signed licence that must cover each of them.
@@ -271,7 +272,7 @@ class SecurityGateway:
         L2/L3 scanners are initialized only when their required assets are
         already cached or, with `download: "missing"`, can be downloaded.
         `warmup()` also loads the configured L3 sessions (the dedicated
-        models, or Lion Warden under `multi`, plus GLiNER and Tiger Guard) and
+        models, or Lion Warden under `multi`, plus mGLiNERx and Tiger Guard) and
         runs one warm-up inference. Wolf behind a layered-exit NTDB package
         loads on its first L3 job instead. A session unloaded after
         `PATRONUS_L3_TTL_SECS` of idleness or by `stop_l3_models()` loads again

@@ -8,10 +8,9 @@ use std::time::Instant;
 
 use crate::{
     assets,
-    gliner_onnx_engine::GlinerEngine,
     ml::{
         dynamic_pii::DynamicPiiRuntime,
-        l3_settings::{L3ModelSettings, GLINER_TRITON},
+        l3_settings::L3ModelSettings,
         ntdb_executor::{manifest::PackageManifest, NtdbExecutor, NtdbPackageSpec},
         onnx::LazyOnnxTextClassifier,
         unified_onnx::LazyUnifiedOnnxClassifier,
@@ -537,23 +536,13 @@ impl SecurityGateway {
                 if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
-                if self.l3_models.triton.gliner.enabled(&GLINER_TRITON) {
-                    // Tokenization stays on the Worker; inference weights live on L4.
-                    GlinerEngine::validate_path_with(
-                        &assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
-                        &self.l3_models,
-                    )?;
-                } else {
-                    assets::DYNAMIC_PII_ASSET.prepare_at(
-                        &base_dir,
-                        download_policy(
-                            allow_download && self.should_download_assets_for(*category),
-                        ),
-                        allow_download,
-                        progress,
-                        self.l3_models.fp16(),
-                    )?;
-                }
+                assets::DYNAMIC_PII_ASSET.prepare_at(
+                    &base_dir,
+                    download_policy(allow_download && self.should_download_assets_for(*category)),
+                    allow_download,
+                    progress,
+                    self.l3_models.fp16(),
+                )?;
                 continue;
             }
 

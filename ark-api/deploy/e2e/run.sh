@@ -10,7 +10,7 @@ E2E_DIR=$(mktemp -d)
 ORCA_BLOCK=$(cd "$DEPLOY/../.." && pwd)/ark-core/tests/fixtures/orca_synthetic.safetensors
 export E2E_DIR ORCA_BLOCK ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
 # compose.yaml requires these; the overlay publishes only loopback and runs no L3.
-export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid PATRONUS_GLINER_TRITON_URL=http://l3.invalid
+export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid
 compose=(docker compose -p ark-e2e -f "$DEPLOY/compose.yaml" -f "$HERE/compose.yaml" --profile local-redis)
 cleanup() {
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -35,7 +35,8 @@ auth:
     # Key A without admin: true, for the /admin/reload check.
     - {name: e2e-non-admin, key_hash: "sha256:$(digest "$key_a")"}
 pipeline:
-  categories: [pii, dlp, injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration]
+  # dynamic-pii is L3-only: at max_level l1 its request blocks are checked, and mGLiNERx not loaded.
+  categories: [pii, dlp, injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration, dynamic-pii]
   max_level: l1
   # An empty model directory: a model the L1-only pipeline wanted would fail the start.
   cache_root: /tmp/no-models

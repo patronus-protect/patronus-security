@@ -1431,7 +1431,7 @@ impl SecurityGateway {
             ..crate::DynamicPiiConfig::default()
         })
         .expect("test dynamic-pii config must be valid");
-        // GLiNER runs only on the fake L3's `test_l3` answer of injection.
+        // mGLiNERx runs only on the fake L3's `test_l3` answer of injection.
         let gate: patronus_ark_core::cascade::ConditionalPipelineGate =
             serde_json::from_value(serde_json::json!({
                 "level": "l3", "pipeline": "dynamic-pii",
@@ -1801,7 +1801,7 @@ pub fn scan_report(
     }
 }
 
-/// Whether dynamic PII's GLiNER L3 may run under `execution`: L3 allowed, the
+/// Whether dynamic PII's mGLiNERx L3 may run under `execution`: L3 allowed, the
 /// `l3_categories` ceiling allows `dynamic-pii` and its model gate is on. Its
 /// conditional gates are evaluated when its job starts, after the pipelines
 /// they read answered (the L3 worker's `resolve_dynamic_pii`).
@@ -3256,7 +3256,7 @@ mod tests {
     }
 
     /// The deployed worker config plans L3 jobs only for Wolf (`injection`)
-    /// and GLiNER (`dynamic-pii`): its `l3_categories` keeps unsafe_action,
+    /// and mGLiNERx (`dynamic-pii`): its `l3_categories` keeps unsafe_action,
     /// the unified threat head, and every other category from L3, without a
     /// conditional gate.
     #[test]

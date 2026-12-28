@@ -2,13 +2,12 @@
 
 An Ark worker can leave its L3 models to an NVIDIA Triton server. The worker
 still tokenizes, cuts windows, applies thresholds and decides; only the models
-run on Triton. This directory deploys four of them:
+run on Triton. This directory deploys three of them:
 
 | Model | Worker setting | Section |
 |---|---|---|
 | Wolf Defender Small (L3 of `injection`) | `PATRONUS_WOLF_TRITON_URL` | [Dedicated Wolf Small](#dedicated-wolf-small-alongside-lion) |
 | The layered NTDB engine (L3 of a layered-exit injection package) | `PATRONUS_WOLF_TRITON_URL` | [Layered NTDB engine](#layered-ntdb-engine) |
-| GLiNER (`dynamic-pii`) | `PATRONUS_GLINER_TRITON_URL` | [Dynamic PII GLiNER](#dynamic-pii-gliner-on-the-same-l4) |
 | Lion Warden (the unified model) | `PATRONUS_UNIFIED_TRITON_URL` | [Ark workers](#ark-workers) |
 
 Updating from an earlier release: see
@@ -55,7 +54,7 @@ wait (each `PATRONUS_*_TRITON_TIMEOUT_MS` takes 1 to 30000), so Triton never
 rejects a request whose client is still waiting. A full batch of 2048-token
 windows takes about 1.5 s on an NVIDIA L4, so requests of several workers queue
 behind each other. A client that waits for less stops waiting itself; Triton
-still runs the request it gave up on. GLiNER's model has no queue of its own.
+still runs the request it gave up on.
 After a Triton restart the next request opens a new connection; requests fail
 while a model is not ready yet and answer again once it is, with no worker
 restart. Keep the Triton endpoint private because the HTTP service has no application
@@ -120,21 +119,13 @@ Both points measured (`best_f1`, `best_latency_in_f1`) give these numbers. On
 the CPU the Triton model matches the in-process engine to float32 rounding; on
 the GPU the differences are those of the GPU's arithmetic.
 
-## Dynamic PII GLiNER on the same L4
+## Dynamic PII on the worker's CPU
 
-The dedicated dynamic PII L3 model is the pinned GLiNER small v2.5 edge export
-`6cfcbd93d7fc6f5e1658f80afa38f73891b91693`. Run `prepare_gliner.sh` on
-the GPU host to stage its FP16 graph in `gliner-models/`. It runs through
-Triton's ONNX Runtime CUDA backend. Verify its logits and entity spans against
-the pinned ONNX source before adding it to the live model repository. The
-Worker keeps only GLiNER tokenizer/configuration files for text preparation
-and span decoding; the image excludes its ONNX graph.
-
-Set `PATRONUS_GLINER_TRITON_URL=http://<triton-wireguard-address>:8090` on the
-Worker. Startup performs real dynamic PII warmup inference on Triton. Remote
-responses must identify the pinned model and version 1 and return finite FP32
-logits of the expected shape. There is no local CPU fallback in the IONOS image.
-`PATRONUS_GLINER_TRITON_TIMEOUT_MS` defaults to 3000 ms.
+Dynamic PII (`dynamic-pii`) runs mGLiNERx in process on the worker's CPU, from
+the FP16 graphs the image keeps; it has no Triton model. Earlier releases ran
+GLiNER here: remove `gliner-models/` and the `gliner` repository from the
+Triton host, and `PATRONUS_GLINER_TRITON_URL` from the workers (a config with
+`triton.gliner` is refused).
 
 Lion Warden uses the same pinned revision and seven heads already configured by
 Ark: `77888f617584758f904faefd6f38d4cf926f6d5d`. The remote adapter changes model
@@ -277,8 +268,8 @@ model, so update Triton first:
 ## End-to-end tests against a real Triton server
 
 `e2e.sh` checks every Triton path of Ark against a real Triton server: Wolf
-alone, the layered NTDB engine (exit 0 on the CPU, the rest on Triton), GLiNER
-and Lion. Each must give the answers Ark gives in process on the CPU, and a
+alone, the layered NTDB engine (exit 0 on the CPU, the rest on Triton) and
+Lion. Each must give the answers Ark gives in process on the CPU, and a
 model that is not ready, a timeout, an oversize batch and a wrong model name
 must fail with a clear error and recover. The tests
 (`rust/tests/triton_e2e.rs`) run on demand only: they skip unless
@@ -286,8 +277,9 @@ must fail with a clear error and recover. The tests
 
 1. Use a Linux host with Docker, a Rust toolchain, Python 3 with venv and
    curl. For the GPU run, the host also needs an NVIDIA GPU and the NVIDIA
-   container toolkit. On CPUs, Triton holds four models and peaked at about
-   18 GB, next to the test process; a 32 GB host is enough.
+   container toolkit. On CPUs, Triton peaked at about 18 GB with four models
+   (GLiNER, removed since, among them), next to the test process; a 32 GB host
+   is enough.
 2. Have the layered-exit NTDB package whose engine you want to test in a
    directory, for example `~/package` (with its `manifest.json`).
 3. From the repository root, run:
@@ -301,8 +293,8 @@ must fail with a clear error and recover. The tests
    CPUs. Set `TRITON_DEVICE=cpu` or `TRITON_DEVICE=gpu` to choose yourself.
 4. The script:
    1. builds the tests and `layered_triton_export`;
-   2. downloads Wolf (fp32), GLiNER and Lion into Ark's model cache;
-   3. runs `prepare.sh`, `prepare_wolf.sh` and `prepare_gliner.sh`
+   2. downloads Wolf (fp32) and Lion into Ark's model cache;
+   3. runs `prepare.sh` and `prepare_wolf.sh`
       (with `TRITON_DEVICE=cpu` they stage the same pinned ONNX graphs for
       ONNX Runtime instead of building plans), and exports the engine model;
    4. starts the pinned Triton image on `127.0.0.1:8090`, with the repository
@@ -314,10 +306,10 @@ must fail with a clear error and recover. The tests
 5. When it ends with `== passed`, every check held. The results directory
    holds `tests.log`, one JSON line per test in `results.jsonl`,
    `verify_wolf.jsonl`, Triton's model list (`models.json`) and its log
-   (`triton.log`). A CPU run on a 16-core build host prints, for example:
+   (`triton.log`). A CPU run on a 16-core build host, made while the tests also
+   covered GLiNER on Triton (removed since, so its line is left out), printed:
 
    ```text
-   test gliner_on_triton_answers_as_in_process ... {"test":"gliner","texts":40,"candidates":175,"one_side_near_threshold":0,"max_score_diff":0.0006369948387145996,"triton_requests":40}
    test lion_on_triton_answers_as_in_process ... {"test":"lion","texts":34,"triton_requests":3,"max_label_score_diff":0.0013567209243774414}
    test the_layered_engine_on_triton_answers_as_in_process ... {"test":"layered_engine","point":"best_f1","texts":52,"escalated":47,"chunk_exit_layers":{"4":8,"10":3,"16":66},"triton_requests":48,"max_class_value_diff":0.0000476837158203125,"max_document_probability_diff":4.841148371070858e-7,"verdict_flips_near_threshold":0}
    test wolf_alone_on_triton_answers_as_in_process ... {"test":"wolf_alone","texts":52,"windows":82,"triton_requests":53,"max_document_logit_diff":0.00002193450927734375,"max_probability_diff":1.7965558263277615e-8,"verdict_flips_near_threshold":0}
@@ -326,8 +318,8 @@ must fail with a clear error and recover. The tests
 
    On an NVIDIA L4 (TensorRT plans for Wolf and Lion) the same run passed in
    456 s. The largest differences there were 2.8e-5 in Wolf's probability, 0.061
-   in an engine class value (every chunk at the same exit layer), 4.3e-3 in a
-   GLiNER score and 7.3e-3 in a Lion label score.
+   in an engine class value (every chunk at the same exit layer) and 7.3e-3 in a
+   Lion label score.
 
    A not-ready model fails like this until it is loaded again:
 
@@ -351,12 +343,11 @@ What the tests require:
 |---|---|---|
 | Wolf alone | windows per text; verdict; one request per batch of 16 windows | probability 5e-3 / 1e-2; logit 0.02 / 0.25 |
 | Layered engine (`best_f1`, `best_latency_in_f1`) | exit layer of every chunk; document verdict; one request per batch | class value 0.02 / 0.25; probability 5e-3 / 1e-2 |
-| GLiNER | span candidates (label and bytes) above 0.3; one request per text | score 5e-3 / 1e-2 |
 | Lion | class of every head; one request per 16 texts | label score 5e-3 / 1e-2 |
 
 A verdict, class or candidate may differ only where the in-process value lies
 within the tolerance of its threshold. On CPUs the difference is float
-rounding (the fp16 graphs of GLiNER and Lion move in steps of about 1e-3). On a
+rounding (Lion's fp16 graph moves in steps of about 1e-3). On a
 GPU, TensorRT and the CUDA kernels round differently.
 
 A chunk may leave the engine at another exit only where its in-process promoter

@@ -119,15 +119,23 @@ class DynamicPiiConditionalLabels(TypedDict):
     when: DynamicPiiResultCondition
 
 
+class DynamicPiiConditionalExperts(TypedDict):
+    experts: list[str]
+    when: DynamicPiiResultCondition
+
+
 class DynamicPiiRequest(TypedDict):
-    """`enqueue(dynamic_pii=...)`: the `dynamic-pii` labels and thresholds of
-    one request, replacing the gateway's (`labels` at most 30). Input limits,
-    chunking and timeouts stay the gateway's."""
+    """`enqueue(dynamic_pii=...)`: the `dynamic-pii` labels, thresholds (0.5 to 1)
+    and mGLiNERx experts of one request, replacing the gateway's (`labels` at
+    most 30; `experts` unset runs every expert, `conditional_experts` needs
+    `experts`). Input limits, chunking and timeouts stay the gateway's."""
 
     labels: list[str]
     threshold: NotRequired[float]
     label_thresholds: NotRequired[dict[str, float]]
     conditional_labels: NotRequired[list[DynamicPiiConditionalLabels]]
+    experts: NotRequired[list[str]]
+    conditional_experts: NotRequired[list[DynamicPiiConditionalExperts]]
 
 
 class ScanCeiling(TypedDict, total=False):

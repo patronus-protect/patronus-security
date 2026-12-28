@@ -10,7 +10,6 @@ use patronus_ark_core::wolf::{wolf_triton_model, WolfModel, TRITON_MAX_ROWS};
 use serde_json::Value;
 
 use super::{remote_unified::triton_model, tokenizer::MODEL_TOKENS};
-use crate::gliner_onnx_engine::TRITON_MODEL as GLINER_MODEL;
 
 /// One model of the deployment: its `config.pbtxt` and the script that stages it.
 struct Deployed {
@@ -141,19 +140,4 @@ fn the_lion_deployment_serves_what_the_unified_client_sends() {
     assert_eq!(lion.shapes("--minShapes"), sent(1));
     assert_eq!(lion.shapes("--maxShapes"), sent(TRITON_MAX_ROWS));
     assert!(sent(1).iter().all(|(_, [_, width])| *width == MODEL_TOKENS));
-}
-
-#[test]
-fn the_gliner_deployment_serves_what_the_gliner_client_sends() {
-    let gliner = Deployed::read("gliner-config.pbtxt", "prepare_gliner.sh");
-    // Without batching Triton takes each input's shape as the graph's, batch dimension
-    // included: the client sends one text per request.
-    gliner.assert_serves(GLINER_MODEL, 0);
-    assert_eq!(gliner.field("platform"), "onnxruntime_onnx");
-    let sent = inputs(&crate::gliner_onnx_engine::tests::request());
-    assert!(!sent.is_empty());
-    for (name, datatype, shape) in sent {
-        assert_eq!(shape.first(), Some(&1), "{name}");
-        assert!(matches!(datatype.as_str(), "INT64" | "BOOL"), "{name}");
-    }
 }

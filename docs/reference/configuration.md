@@ -53,10 +53,10 @@ does not read back.
 | `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python; in an HTTP API worker one per CPU core the process may use, at most 16. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
-| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
-| `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models and GLiNER: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
-| `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, GLiNER and a layered-exit package run one job at a time each. | no | yes |
-| `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, mGLiNERx) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
+| `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`; mGLiNERx (`dynamic-pii`) has only FP16 graphs and always loads them. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
+| `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, mGLiNERx and a layered-exit package run one job at a time each. | no | yes |
+| `triton` | dict | The Triton server of Lion Warden (`unified`): `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_UNIFIED_TRITON_*` variable. The removed key `gliner` is refused: mGLiNERx runs in process. | no | yes |
 | `extensions` | list of dicts | [Extensions](#extensions) that warmup fetches from a pinned Hugging Face repository, verifies and loads: each `repo` (`owner/name`), `revision` (commit, tag or branch) and `options` (passed to the extension unread). Default: none. | no | yes |
 | `licence_file` | path | The signed licence that must cover each of `extensions` ([Extensions](#extensions)). Required with extensions. Default: none. | no | yes |
 
@@ -319,7 +319,7 @@ in different units:
 | `wolf.execution` / `tiger_guard.execution`: `window_tokens`, `overlap_tokens` | Wolf and Tiger Guard (L3); a layered-exit NTDB package on Wolf too | tokens of the model's tokenizer; `window_tokens` includes BOS/EOS, `overlap_tokens` counts content tokens | the bundle's published windows (Wolf: 2048 / 64); `overlap_tokens` below `window_tokens - 2` |
 | `cascade.long_text`: `l1_window_tokens`, `l1_overlap_tokens`, `l3_window_tokens` | the [cascade](#cascade-keys)'s L1 models and the window its L3 reads | estimated tokens of 4 bytes each (no tokenizer runs on L1) | `128` / `64` / `512` |
 | request `chunk_overlap_tokens` | the 256-token chunks the NTDB L2 classifiers read (and an L3-only scan of them); not Wolf's or Tiger Guard's windows | tokens of the tokenizer | `0`, at most `64` |
-| `dynamic_pii`: `chunk_size_words`, `chunk_overlap_words` | GLiNER (`dynamic-pii`) | words | `256` / `32`; size 1 to 768 and at most the bundle's `max_len` |
+| `dynamic_pii`: `chunk_size_words`, `chunk_overlap_words` | mGLiNERx (`dynamic-pii`) | words | `256` / `32`; size 1 to 768; a window also ends at the model's 8,192 tokens |
 
 ### Prepare model files ahead of time
 
@@ -414,14 +414,14 @@ a request may wait, not Triton.
 behavior: every configured category may use L3. A category excluded from this list
 still runs its L1 and NTDB L2 stages where available; its promoted L3 work is skipped
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
-request-local GLiNER scans.
+request-local mGLiNERx scans.
 
 An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
 [Request gates and key ceilings](#request-gates-and-key-ceilings).
 
 For example, a worker with `l3_strategy: dedicated` and
 `l3_categories: [injection, dynamic-pii]` works like this: Wolf Defender Small handles injection
-L3, GLiNER remains available on request, and the other model-backed categories
+L3, mGLiNERx remains available on request, and the other model-backed categories
 keep their NTDB L2 results without loading their dedicated L3 models.
 
 ## Runtime setters
@@ -436,7 +436,7 @@ other key is set only in the config.
 | `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Deprecated: set the config's [`ntdb_operating_point`](#ntdb-operating-point), or a request's for one request. |
 | `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
 | `set_queue_worker_count` | a count, `0` counts as `1` | Deprecated: set the config's `queue_workers`. Takes effect only before the first queued request. |
-| `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
+| `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the mGLiNERx pipeline; read back as `dynamic_pii_config`. |
 | `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
 | `reload_tool` | Core's `tool` keys | Replace the `tool_call` user policies for the same block; read back as `tool_config`. A refused config changes nothing. |
 
@@ -1003,7 +1003,7 @@ is the result `injection` at level `L1`, from the rules or the injection L1 mode
 `attack` follows; the L1 detection cancels the other categories' L3 work just as an L3 attack
 does. An L1 result L1 hands on to L2 or L3 cancels nothing. The
 gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
-`dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
+`dynamic-pii` is left to its own gate, so a gate that runs mGLiNERx on an injection attack still
 runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
 `gates`, a request's `gates` and the Python `execution_gates`. `conditional: []` turns them off,
 and any other `conditional` replaces them; to keep them, list them next to your own gates, e.g.
@@ -1150,6 +1150,11 @@ dynamic_pii_config = {
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "classes": ["attack"]}},
     ],
+    "experts": ["A", "K"],
+    "conditional_experts": [
+        {"experts": ["D"],
+         "when": {"pipeline": "sensitive_document", "classes": ["legal"]}},
+    ],
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
     "max_text_bytes": 1_048_576,
@@ -1162,10 +1167,12 @@ dynamic_pii_config = {
 
 | Key | Meaning |
 | --- | --- |
-| `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
-| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
+| `labels` | Entity labels mGLiNERx extracts, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. Each is at least `0.5`: mGLiNERx keeps no mention below its decision threshold 0.5, so a lower value is refused. |
+| `experts` | The mGLiNERx experts that may run (default: unset, every expert). A label is scored by the first expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name; a label no running expert has is scored by the shared span head alone. `[]` runs the shared head alone. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
+| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it. Needs `experts`: with every expert running there is nothing to add. A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768; a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
 | `max_text_bytes` | Hard input size limit. |
 | `timeout_ms` | Minimum inference timeout for the pipeline. |
 | `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
@@ -1173,7 +1180,7 @@ dynamic_pii_config = {
 | `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
 
 Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
-GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:
+mGLiNERx waits for the pipelines that gate reads. For example, run it only on an injection attack:
 
 ```python
 "conditional": [{
@@ -1190,7 +1197,7 @@ The cascade decides a text the injection rules detect at L1: its L1 decision is 
 `injection` at level `L1` (the rule result itself carries the rule family as class, for example
 `instruction_override`), and no L2 or L3 `attack` follows. So the gate reads both: an `attack` at
 L2 or L3, or L1's `injection` detection. A gate on
-`"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
+`"classes": ["attack"]` alone runs mGLiNERx only on attacks L1 leaves to L2 or L3.
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
 becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two
@@ -1198,11 +1205,11 @@ differences:
 
 - `if_result_in` read the source pipeline's final answer (L3's once L3 answered). A `result`
   condition without `level` holds on a match at any level, so with the gate above an L2 `attack`
-  runs GLiNER even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
+  runs mGLiNERx even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
 - Setting `conditional` replaces Ark's default conditional gates (see
   [Conditional gates](#conditional-gates)); list them next to yours to keep them.
 
-Configured GLiNER labels are subject to the model and threshold you choose; this API makes no
+Configured mGLiNERx labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,
 card) stay native L1 heuristics. See
 [`gliner_category_map.py`](https://github.com/patronus-protect/patronus-security/blob/main/python/patronus_ark/gliner_category_map.py).
@@ -1213,7 +1220,7 @@ authoritative complete result follows after the remaining chunks finish. Dynamic
 exact, context-bound chunk candidates; cross-text entity-cache matches do not become evidence.
 
 The base `labels` are always inferred as one stable label group across the complete input. Each
-matching `conditional_labels` entry is a separate GLiNER call scoped to the chunks carrying that
+matching `conditional_labels` entry is a separate mGLiNERx call scoped to the chunks carrying that
 source pipeline's terminal class. Dynamic PII waits for a referenced source pipeline to finish
 (including an L2 result that does not promote), so an interim L2 class cannot activate a
 contextual label group that the final source result rejects.
@@ -1268,11 +1275,10 @@ variables keep working and two gateways in one process can use different values.
 | Config key | Variable |
 | --- | --- |
 | `l3_ttl_secs` | `PATRONUS_L3_TTL_SECS` |
-| `l3_precision` (Ark's own L3 models and GLiNER) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
+| `l3_precision` (Ark's own L3 models) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
 | `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` (deprecated: logs a warning once) |
 | `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions` | `PATRONUS_WOLF_MAX_SESSIONS` |
 | `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
-| `triton.gliner.url`, `triton.gliner.timeout_ms` | `PATRONUS_GLINER_TRITON_URL`, `PATRONUS_GLINER_TRITON_TIMEOUT_MS` |
 | `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
 
 ### All variables
@@ -1283,15 +1289,13 @@ variables keep working and two gateways in one process can use different values.
 | `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Config key `l3_ttl_secs`. Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
+| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models where a bundle has them (mGLiNERx always runs FP16). Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
 | `PATRONUS_WOLF_MAX_SESSIONS` | unset | Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`), which wins when set. Most in-process sessions of one Wolf model, a positive integer. On the CPU, Wolf runs the windows of one document, and documents scanned at once, on up to the CPU cores divided by `onnx_runtime.intra_threads` sessions (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
 | `PATRONUS_WOLF_TRITON_URL` | unset | Config key `wolf.triton.url`. HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of an ONNX Runtime plugin execution provider library (the Patronus Runtime Engine) that Wolf and Adaptive Inference segments run on the CPU with; needs ONNX Runtime 1.31 or newer, see [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |
 | `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the Patronus Runtime Engine keeps for its next run, per thread that scans. When the variable is unset, Ark sets it before it loads the engine, which reads it only from the environment; `0` frees the memory after every run. See [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Config key `wolf.triton.timeout_ms`. Timeout of one Wolf request to Triton, 1 to 30000. |
-| `PATRONUS_GLINER_TRITON_URL` | unset | Config key `triton.gliner.url`. HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
-| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.gliner.timeout_ms`. Timeout of one GLiNER request to Triton, 1 to 30000. |
 | `PATRONUS_UNIFIED_TRITON_URL` | unset | Config key `triton.unified.url`. HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
 | `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Config key `triton.unified.timeout_ms`. Timeout of one Lion Warden request to Triton, 1 to 30000. |
 | `PATRONUS_PHASE_METRICS` | unset | When set (to any value), logs time and memory per scan phase to stderr (diagnostic); the Python binding then also logs the time of each scan and its result conversion. `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |

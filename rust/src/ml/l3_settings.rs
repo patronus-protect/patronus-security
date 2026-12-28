@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a gateway's config sets for Ark's own L3 models and GLiNER: the idle TTL of their
-//! sessions (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton servers of
-//! GLiNER and Lion Warden (`triton`). Each unset key reads its process-wide variable, so the
+//! What a gateway's config sets for Ark's own L3 models: the idle TTL of their sessions
+//! (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton server of Lion Warden
+//! (`triton`). Each unset key reads its process-wide variable, so the
 //! variables keep working and two gateways in one process can differ.
 use std::time::Duration;
 
 use patronus_ark_core::wolf::TritonVars;
 
 use crate::{L3Precision, L3TritonConfig};
-
-/// GLiNER's Triton server (`triton.gliner`).
-pub(crate) const GLINER_TRITON: TritonVars = TritonVars {
-    key: "triton.gliner",
-    url: "PATRONUS_GLINER_TRITON_URL",
-    timeout_ms: "PATRONUS_GLINER_TRITON_TIMEOUT_MS",
-    default_timeout_ms: 3_000,
-};
 
 /// Lion Warden's Triton server (`triton.unified`).
 pub(crate) const UNIFIED_TRITON: TritonVars = TritonVars {
@@ -86,8 +78,7 @@ mod tests {
                 .env("PATRONUS_TEST_L3_SETTINGS", "1")
                 .env("PATRONUS_L3_TTL_SECS", "45")
                 .env("PATRONUS_L3_PRECISION", "fp16")
-                .env("PATRONUS_GLINER_TRITON_URL", "http://gliner.test")
-                .env_remove("PATRONUS_UNIFIED_TRITON_URL")
+                .env("PATRONUS_UNIFIED_TRITON_URL", "http://unified.test")
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -96,19 +87,16 @@ mod tests {
         let unset = L3ModelSettings::default();
         assert_eq!(unset.ttl(), Ok(Duration::from_secs(45)));
         assert!(unset.fp16());
-        assert!(unset.triton.gliner.enabled(&GLINER_TRITON));
-        assert!(!unset.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(unset.triton.unified.enabled(&UNIFIED_TRITON));
 
         let mut set = L3ModelSettings {
             ttl_secs: Some(10),
             precision: Some(L3Precision::Quantized),
             ..Default::default()
         };
-        set.triton.gliner.url = Some(String::new());
-        set.triton.unified.url = Some("http://unified.test".into());
+        set.triton.unified.url = Some(String::new());
         assert_eq!(set.ttl(), Ok(Duration::from_secs(10)));
         assert!(!set.fp16());
-        assert!(!set.triton.gliner.enabled(&GLINER_TRITON));
-        assert!(set.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(!set.triton.unified.enabled(&UNIFIED_TRITON));
     }
 }

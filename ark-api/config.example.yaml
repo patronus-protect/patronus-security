@@ -117,7 +117,7 @@ pipeline:
   # request's `gates`: without a `conditional` key they hold the defaults,
   # `conditional: []` turns them off, and any other `conditional` replaces
   # them (list them next to yours to keep them; docs/reference/configuration.md
-  # shows them). A conditional gate on `dynamic-pii` decides whether GLiNER
+  # shows them). A conditional gate on `dynamic-pii` decides whether mGLiNERx
   # runs (it replaces the old `dynamic_pii.execution_gate`); the defaults leave
   # GLiNER to it, e.g. GLiNER only on an L3 injection attack:
   #   conditional:

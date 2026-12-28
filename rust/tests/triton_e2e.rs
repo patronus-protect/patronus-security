@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Ark against a real Triton server: Wolf alone, the layered NTDB engine, GLiNER and Lion give
+//! Ark against a real Triton server: Wolf alone, the layered NTDB engine and Lion give
 //! on Triton the answers they give in process on the CPU, and a model that is not ready, a
 //! timeout, an oversize batch and a wrong model name fail clearly and recover.
 //!
@@ -18,8 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use patronus_ark::assets::{DYNAMIC_PII_ASSET, UNIFIED_L3_ASSET};
-use patronus_ark::gliner_onnx_engine::{Entity, GlinerEngine, TRITON_MODEL as GLINER_MODEL};
+use patronus_ark::assets::UNIFIED_L3_ASSET;
 use patronus_ark::ml::layered::encoder::TokenBatch;
 use patronus_ark::ml::layered::engine::{read_manifest, LayeredExit0, LayeredExitEngine};
 use patronus_ark::ml::layered::remote::engine_model_name;
@@ -45,8 +44,8 @@ struct Tolerance {
 }
 
 /// Triton on CPUs runs the same graphs on ONNX Runtime as Ark in process: float rounding only,
-/// of float32 (Wolf, the engine) and float16 graphs (GLiNER, Lion) on another ONNX Runtime
-/// build. The fp16 graphs' scores move in steps of about 1e-3 there.
+/// of float32 (Wolf, the engine) and float16 graph (Lion) on another ONNX Runtime
+/// build. The fp16 graph's scores move in steps of about 1e-3 there.
 const CPU: Tolerance = Tolerance {
     probability: 5e-3,
     logit: 2e-2,
@@ -66,8 +65,6 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 const WOLF_URL: &str = "PATRONUS_WOLF_TRITON_URL";
 const WOLF_TIMEOUT: &str = "PATRONUS_WOLF_TRITON_TIMEOUT_MS";
-const GLINER_URL: &str = "PATRONUS_GLINER_TRITON_URL";
-const GLINER_TIMEOUT: &str = "PATRONUS_GLINER_TRITON_TIMEOUT_MS";
 const LION_URL: &str = "PATRONUS_UNIFIED_TRITON_URL";
 const LION_TIMEOUT: &str = "PATRONUS_UNIFIED_TRITON_TIMEOUT_MS";
 
@@ -94,17 +91,10 @@ fn server() -> Option<Server> {
         return None;
     };
     let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    for var in [
-        WOLF_URL,
-        WOLF_TIMEOUT,
-        GLINER_URL,
-        GLINER_TIMEOUT,
-        LION_URL,
-        LION_TIMEOUT,
-    ] {
+    for var in [WOLF_URL, WOLF_TIMEOUT, LION_URL, LION_TIMEOUT] {
         std::env::remove_var(var);
     }
-    // The L3 graphs Ark's worker image runs, and Triton serves: GLiNER's and Lion's fp16.
+    // The L3 graphs Ark's worker image runs, and Triton serves: Lion's fp16.
     std::env::set_var("PATRONUS_L3_PRECISION", "fp16");
     let (tolerance, slow_rows) = match std::env::var("ARK_TRITON_E2E_DEVICE").as_deref() {
         Ok("gpu") => (GPU, TRITON_MAX_ROWS),
@@ -148,9 +138,8 @@ fn wolf_model() -> String {
     wolf_triton_model(wolf().model.spec(), "fp32")
 }
 
-/// The bundles of Wolf, GLiNER and Lion in the model cache, downloaded when missing.
+/// The bundles of Wolf and Lion in the model cache, downloaded when missing.
 struct Models {
-    gliner: PathBuf,
     lion: PathBuf,
 }
 
@@ -162,9 +151,6 @@ fn models() -> Models {
     prepare_wolf_assets(&wolf(), &options).unwrap();
     let root = model_cache_root(None).unwrap();
     Models {
-        gliner: DYNAMIC_PII_ASSET
-            .prepare(&root, DownloadPolicy::Missing, true, None)
-            .unwrap(),
         lion: UNIFIED_L3_ASSET
             .prepare(&root, DownloadPolicy::Missing, true, None)
             .unwrap(),
@@ -258,7 +244,6 @@ fn verdict_flips(
 fn models_are_prepared() {
     let Some(_server) = server() else { return };
     let models = models();
-    assert!(models.gliner.join("spm.model").is_file());
     assert!(models.lion.join("config.json").is_file());
     println!("wolf bundle: {}", wolf().dir(None).unwrap().display());
 }
@@ -522,90 +507,6 @@ fn the_layered_engine_on_triton_answers_as_in_process() {
     std::fs::remove_dir_all(&shifted_dir).unwrap();
 }
 
-const GLINER_LABELS: [&str; 7] = [
-    "person",
-    "email",
-    "phone number",
-    "address",
-    "organization",
-    "date",
-    "location",
-];
-
-/// GLiNER's span candidates of `text` above `threshold`, by label and byte span.
-fn candidates(
-    engine: &mut GlinerEngine,
-    text: &str,
-    threshold: f32,
-) -> std::collections::BTreeMap<(String, usize, usize), f32> {
-    let labels: Vec<String> = GLINER_LABELS
-        .iter()
-        .map(|label| label.to_string())
-        .collect();
-    engine
-        .extract_entity_candidates(text, &labels, threshold)
-        .unwrap()
-        .into_iter()
-        .map(
-            |Entity {
-                 label,
-                 start_byte,
-                 end_byte,
-                 score,
-                 ..
-             }| ((label, start_byte, end_byte), score),
-        )
-        .collect()
-}
-
-/// GLiNER on Triton finds the span candidates GLiNER finds in process, with their scores.
-#[test]
-fn gliner_on_triton_answers_as_in_process() {
-    let Some(server) = server() else { return };
-    let models = models();
-    let mut local = GlinerEngine::from_path(&models.gliner).unwrap();
-    let mut remote = with_env(&[(GLINER_URL, &server.url), (GLINER_TIMEOUT, SLOW)], || {
-        GlinerEngine::from_path(&models.gliner)
-    })
-    .unwrap();
-    let model = GLINER_MODEL;
-    let before = requests(&server.url, model);
-    let threshold = 0.3;
-    let texts = benchmark("dynamic_pii.jsonl", 40);
-    let (mut spans, mut near, mut max_score) = (0, 0, 0.0_f64);
-    for (index, text) in texts.iter().enumerate() {
-        let expected = candidates(&mut local, text, threshold);
-        let actual = candidates(&mut remote, text, threshold);
-        for key in expected.keys().chain(actual.keys()) {
-            match (expected.get(key), actual.get(key)) {
-                (Some(e), Some(a)) => {
-                    spans += 1;
-                    max_score = max_score.max(f64::from((a - e).abs()));
-                }
-                // Found on one side only: its score lies at the threshold.
-                (Some(score), None) | (None, Some(score)) => {
-                    near += 1;
-                    assert!(
-                        f64::from(score - threshold).abs() <= server.tolerance.probability,
-                        "text {index}: {key:?} at {score} on one side only"
-                    );
-                }
-                (None, None) => unreachable!(),
-            }
-        }
-    }
-    let calls = requests(&server.url, model) - before;
-    println!(
-        "{}",
-        json!({"test": "gliner", "texts": texts.len(), "candidates": spans / 2,
-               "one_side_near_threshold": near, "max_score_diff": max_score,
-               "triton_requests": calls})
-    );
-    assert!(spans > 0, "no candidate found");
-    assert_eq!(calls, texts.len() as u64, "one Triton request per text");
-    assert!(max_score <= server.tolerance.probability, "{max_score}");
-}
-
 /// Asserts Lion's heads on Triton (`actual`) give the in-process classes and label scores.
 fn assert_same_heads(
     tolerance: Tolerance,
@@ -849,19 +750,13 @@ fn triton_failures_are_clear_and_recover() {
             Some((text, signal))
         })
         .expect("a text that reaches L3");
-    let mut gliner = with_env(&[(GLINER_URL, url), (GLINER_TIMEOUT, SLOW)], || {
-        GlinerEngine::from_path(&models.gliner)
-    })
-    .unwrap();
     let mut lion = with_env(&[(LION_URL, url), (LION_TIMEOUT, SLOW)], || {
         LazyUnifiedOnnxClassifier::from_dir(&models.lion)
     })
     .unwrap();
-    let pii = benchmark("dynamic_pii.jsonl", 1).remove(0);
     let lion_texts = vec![text.clone()];
     let answers = |runner: &mut WolfRunner,
                    engine: &mut LayeredExitEngine,
-                   gliner: &mut GlinerEngine,
                    lion: &mut LazyUnifiedOnnxClassifier| {
         [
             runner
@@ -872,31 +767,25 @@ fn triton_failures_are_clear_and_recover() {
                 .run_l3(&windowing, &signal, "best_f1", &control, None)
                 .map(|run| run.document.probability.to_string())
                 .map_err(|error| error.to_string()),
-            gliner
-                .extract_entity_candidates(&pii, &[GLINER_LABELS[0].to_string()], 0.3)
-                .map(|entities| entities.len().to_string())
-                .map_err(|error| error.to_string()),
             lion.infer_batch(&lion_texts, backend, Default::default())
                 .map(|rows| format!("{:?}", rows[0].heads["injection"].class_name))
                 .map_err(|error| error.to_string()),
         ]
     };
-    let before =
-        answers(&mut runner, &mut engine, &mut gliner, &mut lion).map(|answer| answer.unwrap());
+    let before = answers(&mut runner, &mut engine, &mut lion).map(|answer| answer.unwrap());
     let engine_model =
         engine_model_name(&package, &read_manifest(&package).unwrap(), &wolf).unwrap();
     let lion_model = lion_model();
     let served = [
         wolf_model.as_str(),
         engine_model.as_str(),
-        GLINER_MODEL,
         lion_model.as_str(),
     ];
     for model in served {
         repository(url, model, "unload");
     }
     wait_until(|| served.iter().all(|model| !ready(url, model)));
-    let down = answers(&mut runner, &mut engine, &mut gliner, &mut lion);
+    let down = answers(&mut runner, &mut engine, &mut lion);
     for (model, answer) in served.iter().zip(&down) {
         let error = answer.as_ref().unwrap_err().to_string();
         assert!(error.contains(model), "{model}: {error}");
@@ -917,8 +806,7 @@ fn triton_failures_are_clear_and_recover() {
         repository(url, model, "load");
     }
     wait_until(|| served.iter().all(|model| ready(url, model)));
-    let again =
-        answers(&mut runner, &mut engine, &mut gliner, &mut lion).map(|answer| answer.unwrap());
+    let again = answers(&mut runner, &mut engine, &mut lion).map(|answer| answer.unwrap());
     assert_eq!(again, before, "the same answers once the models are back");
     println!("{}", json!({"test": "failures", "errors": report}));
 }

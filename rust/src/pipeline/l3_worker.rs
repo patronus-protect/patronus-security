@@ -932,7 +932,7 @@ fn timeout_result(job: &L3WorkerJob, reason: &str, queued_ms: f64) -> SecuritySc
 }
 
 /// Whether a job runs on the shared `multi` model: under that strategy, except
-/// Dynamic PII (GLiNER), Tiger Guard and the L3 of a layered-exit package after its L2
+/// Dynamic PII (mGLiNERx), Tiger Guard and the L3 of a layered-exit package after its L2
 /// escalated (`layered`, on Wolf), which run their own models.
 fn runs_unified(
     execution: &crate::ScanExecution,
@@ -1610,7 +1610,7 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
             .dynamic_pii_config
             .as_ref()
             .expect("pending dynamic-pii job is missing config");
-        // GLiNER waits for the pipelines its label rules and its gates read.
+        // mGLiNERx waits for the pipelines its label rules and its gates read.
         let cancelled = request.cancelled_jobs.contains(&job_id);
         let dependencies = config.dependency_pipelines();
         let gate_reads = |pipeline: &str| {
@@ -1658,7 +1658,7 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
                 Some(pending.job)
             }
             None => {
-                // Cancelled, gated off, or no rule activates GLiNER: with a
+                // Cancelled, gated off, or no rule activates mGLiNERx: with a
                 // cascade, the module ends as if its L3 had not answered.
                 request.pending_l3_job_ids.remove(&job_id);
                 let publish = cancelled || request.pending_modules.contains_key(&job_id);
@@ -2610,7 +2610,7 @@ mod tests {
         )));
     }
 
-    /// GLiNER waits for the L3 answer of a pipeline its gate reads, then
+    /// mGLiNERx waits for the L3 answer of a pipeline its gate reads, then
     /// starts only if the gate allows it.
     #[test]
     fn dynamic_pii_waits_for_the_pipelines_its_gate_reads() {
@@ -2917,7 +2917,7 @@ mod tests {
 
     /// The `execution_gate` migration: `if_result_in` read the final answer,
     /// a `result` condition reads every level unless it names one. With an
-    /// L2 attack that L3 finds benign, GLiNER runs under a gate without
+    /// L2 attack that L3 finds benign, mGLiNERx runs under a gate without
     /// `level` and is skipped under one with `level: l3`.
     #[test]
     fn a_dynamic_pii_gate_without_level_reads_l2_answers_too() {

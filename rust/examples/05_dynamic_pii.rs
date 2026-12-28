@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Dynamic PII (GLiNER) with runtime labels, a result gate, and evidence spans.
+//! Dynamic PII (mGLiNERx) with runtime labels, a result gate, and evidence spans.
 //!
-//! `dynamic-pii` is an L3-only GLiNER pipeline. You choose the entity labels at
+//! `dynamic-pii` is an L3-only mGLiNERx pipeline. You choose the entity labels at
 //! runtime, gate it on another pipeline's result with a conditional gate, and
 //! get first-class evidence
 //! spans with byte and char offsets.
 //!
-//! Needs GLiNER assets. Run: `cargo run --example 05_dynamic_pii`
+//! Downloads the mGLiNERx assets when missing. Run: `cargo run --example 05_dynamic_pii`
 
 use patronus_ark::GatewayConfig;
 use patronus_ark::ScanRequest;
@@ -28,7 +28,7 @@ fn main() {
             SecurityCategory::Injection,
             SecurityCategory::DynamicPii,
         ]);
-        // Run GLiNER only when injection flags the text; it then waits for the
+        // Run mGLiNERx only when injection flags the text; it then waits for the
         // injection result. An L1 rule detection decides injection at L1 and
         // carries its rule family as class (no L2 or L3 `attack` follows), so
         // the gate reads L1 too: an `attack` at L2 or L3, or an L1 result

@@ -653,7 +653,7 @@ pub struct SecurityGatewayCore {
     /// Request-independent configuration for the L3-only dynamic entity pipeline.
     dynamic_pii_config: Mutex<DynamicPiiConfig>,
     /// `l3_ttl_secs`, `l3_precision` and `triton`: what warmup loads Ark's own L3 models
-    /// and GLiNER with.
+    /// and mGLiNERx with.
     l3_models: crate::ml::l3_settings::L3ModelSettings,
     /// Core's `shell`: Cat's block (its path, unset: below the cache root,
     /// and the sha256 warmup accepts), user policies and allowlist;

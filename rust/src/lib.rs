@@ -10,7 +10,6 @@ mod config;
 pub mod dynamic_pii;
 pub mod extensions;
 #[doc(hidden)]
-pub mod gliner_onnx_engine;
 #[cfg(feature = "test-util")]
 #[doc(hidden)]
 pub mod golden_recipes;

@@ -212,6 +212,8 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
     _, repo, revision, destination = _model_spec(block)
     if "files: &[" in block:
         files_block = block.split("files: &[", 1)[1].split("],", 1)[0]
+    elif "mglinerx::FILES" in block:
+        files_block = _mglinerx_files_block()
     else:
         # A `&[&str]` constant of `ark-core/src/warmup.rs`.
         name = _field(block, "files").removeprefix("patronus_ark_core::warmup::")
@@ -232,8 +234,20 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
     ]
 
 
-# The fp16 graphs of a bundle; one is loaded only with `PATRONUS_L3_PRECISION=fp16`.
-BUNDLE_FP16_GRAPHS = ("onnx/onnx_fp16/model_fp16.onnx", "onnx/fp16/model_fp16.onnx")
+MGLINERX_ENGINE = ROOT / "ark-core/src/mglinerx/engine.rs"
+
+
+def _mglinerx_files_block() -> str:
+    """Core's `mglinerx::FILES`, its `&str` constants written out as literals."""
+    source = MGLINERX_ENGINE.read_text()
+    block = source.split("pub const FILES: [&str; ", 1)[1].split("= [", 1)[1].split("];", 1)[0]
+    for constant, literal in re.findall(r'^const (\w+): &str = ("[^"\n]+");', source, re.M):
+        block = re.sub(rf"\b{constant}\b", literal, block)
+    return block
+
+
+# The fp16 graph of a bundle; it is loaded only with `PATRONUS_L3_PRECISION=fp16`.
+BUNDLE_FP16_GRAPHS = ("onnx/onnx_fp16/model_fp16.onnx",)
 
 
 def default_bundle_files(files: list[str]) -> list[str]:
@@ -398,7 +412,9 @@ def _spec_arguments(block: str) -> list[str]:
     """The resolved arguments of a block's `ModelSpec::new(...)`, or of the Core
     `model_assets::<NAME>` spec it names (`ModelSpec::new` or `ntdb_package`)."""
     core = re.search(r"model_assets::([A-Z0-9_]+)", block)
-    if core and "ModelSpec::new(" not in block:
+    if "mglinerx::MGLINERX" in block:
+        block = MGLINERX_ENGINE.read_text().split("pub const MGLINERX: ModelSpec =", 1)[1].split(";", 1)[0]
+    elif core and "ModelSpec::new(" not in block:
         registry = CORE_MODEL_ASSETS.read_text()
         block = registry.split(f"pub const {core.group(1)}: ModelSpec =", 1)[1].split(";", 1)[0]
     call = re.search(r"(?:ModelSpec::new|ntdb_package)\(", block)
@@ -1144,23 +1160,23 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "- `download: never` disables network downloads even when `download_categories` is set.",
         "- Existing cached assets are still used in offline mode.",
         "- `prepare_assets()` downloads and verifies configured model assets without initializing model runtimes.",
-        "- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, GLiNER) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.",
+        "- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, mGLiNERx) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.",
         "- `asset_readiness()` verifies the local cache without downloading or warming models.",
         "- `warmup_from_local_assets()` initializes configured runtimes strictly from the local cache and has no download path.",
         "- `warmup()` remains the combined compatibility operation: asset preparation followed by offline runtime warmup.",
         "- If required assets are missing and downloads are disabled for that category, asset preparation fails; native scanners still run where available.",
         "- Failed downloads for required assets return an error from `prepare_assets()` and therefore from compatibility `warmup()`.",
-        "- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode, including Dynamic PII/GLiNER. Other values change only Wolf (see below); the other L3 models and GLiNER keep their quantized graph and Ark logs a warning once.",
+        "- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode. Other values change only Wolf (see below); the other L3 models keep their quantized graph and Ark logs a warning once. Dynamic PII's mGLiNERx has only FP16 graphs and always loads them.",
         "- PII is native L1-only and has no model assets.",
-        "- `dynamic-pii` is L3-only and requires the revision-pinned `gliner_small-v2.5-edge` bundle below the regular `cache_root` asset root.",
+        "- `dynamic-pii` is L3-only and requires the revision-pinned `mGLiNERx` bundle (the shared FP16 graph and every expert's two graphs) below the regular `cache_root` asset root.",
         "- L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident. Any other value that is not whole seconds is a config error.",
         "- Set `HF_TOKEN` when a model repository requires authenticated or rate-limited Hugging Face access.",
         "",
         "## L3 Strategy",
         "",
-        "`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; GLiNER remains separate in both strategies.",
+        "`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; mGLiNERx (dynamic PII) remains separate in both strategies.",
         "",
-        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
+        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII loads the FP16 graphs of its separate mGLiNERx bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
         "",
         "The unified, routing and threat L3 bundles ship the same mmBERT `tokenizer.json` byte for byte. Patronus Ark downloads it once into `shared/tokenizer/` below the model cache, checks it against its pinned BLAKE3 digest and links it into each bundle directory, so the cache paths below stay valid. The sensitive document bundle keeps its own copy because its file sets a different maximum length.",
         "",

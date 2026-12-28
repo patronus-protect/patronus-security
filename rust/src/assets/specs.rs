@@ -24,18 +24,8 @@ pub struct PipelineModelAssetSpec {
 
 pub const DYNAMIC_PII_ASSET: PipelineModelAssetSpec = PipelineModelAssetSpec {
     category: SecurityCategory::DynamicPii,
-    spec: model_assets::GLINER_SMALL,
-    files: &[
-        "gliner_config.json",
-        "gliner_onnx_config.json",
-        "model_int4_embeddings_int8.onnx",
-        "onnx/fp16/model_fp16.onnx",
-        "quantization_manifest.json",
-        "special_tokens_map.json",
-        "spm.model",
-        "tokenizer.json",
-        "tokenizer_config.json",
-    ],
+    spec: patronus_ark_core::mglinerx::MGLINERX,
+    files: &patronus_ark_core::mglinerx::FILES,
 };
 
 pub const UNIFIED_L3_ASSET: PipelineModelAssetSpec = PipelineModelAssetSpec {
@@ -67,22 +57,16 @@ impl PipelineModelAssetSpec {
     /// The bundle files a gateway loads: the fp16 graph replaces the quantized one when
     /// `fp16` (its `l3_precision`) and the bundle has one.
     pub(crate) fn files_at(&self, fp16: bool) -> Vec<&'static str> {
-        let fp16_path = if self.files.contains(&"onnx/onnx_fp16/model_fp16.onnx") {
-            Some("onnx/onnx_fp16/model_fp16.onnx")
-        } else if self.files.contains(&"onnx/fp16/model_fp16.onnx") {
-            Some("onnx/fp16/model_fp16.onnx")
-        } else {
-            None
-        };
+        const FP16: &str = "onnx/onnx_fp16/model_fp16.onnx";
+        let has_fp16 = self.files.contains(&FP16);
         self.files
             .iter()
             .copied()
             .filter(|path| {
-                if fp16 && fp16_path.is_some() {
+                if fp16 && has_fp16 {
                     *path != "onnx/int8_int4_embeddings/model.onnx"
-                        && *path != "model_int4_embeddings_int8.onnx"
                 } else {
-                    Some(*path) != fp16_path
+                    *path != FP16
                 }
             })
             .collect()
@@ -123,7 +107,7 @@ impl PipelineModelAssetSpec {
     }
 }
 
-/// Whether the non-Wolf L3 models and GLiNER load their fp16 graph: only for
+/// Whether the non-Wolf L3 models load their fp16 graph (mGLiNERx always runs FP16): only for
 /// `PATRONUS_L3_PRECISION=fp16`. Any other value except `auto` changes only
 /// Wolf, which is logged once per process.
 pub(crate) fn prefer_fp16_l3() -> bool {
@@ -134,15 +118,15 @@ pub(crate) fn prefer_fp16_l3() -> bool {
         static WARNED: std::sync::Once = std::sync::Once::new();
         WARNED.call_once(|| {
             log::warn!(
-                "{PRECISION_ENV}={value} applies only to Wolf; the other L3 models and \
-                 GLiNER support only fp16 and keep their quantized graphs"
+                "{PRECISION_ENV}={value} applies only to Wolf; the other L3 models \
+                 support only fp16 and keep their quantized graphs"
             );
         });
     }
     value.eq_ignore_ascii_case("fp16")
 }
 
-/// `true` for a `PATRONUS_L3_PRECISION` value the non-Wolf L3 models and GLiNER
+/// `true` for a `PATRONUS_L3_PRECISION` value the non-Wolf L3 models
 /// ignore: everything but `fp16` and `auto`.
 fn wolf_only_precision(value: &str) -> bool {
     !value.eq_ignore_ascii_case("fp16") && WolfPrecision::parse(value) != Some(WolfPrecision::Auto)

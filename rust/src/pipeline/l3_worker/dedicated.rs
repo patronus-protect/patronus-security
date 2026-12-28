@@ -224,6 +224,7 @@ fn run_dynamic_pii_job(
                 "kind": if group.rule_index.is_some() { "conditional" } else { "base" },
                 "rule_index": group.rule_index,
                 "labels": group.config.labels,
+                "experts": group.config.experts,
                 "ranges": group.ranges.as_ref().map(|ranges| {
                     ranges.iter().map(|range| serde_json::json!({
                         "start_byte": range.start_byte,

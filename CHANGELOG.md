@@ -21,6 +21,24 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `models` gate, `mglinerx:<id>`, so an API key can keep one off. The graphs can run in process
   or through a caller's runner, such as a Triton client.
 
+### Changed
+
+- **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
+  data with mGLiNERx instead of GLiNER small v2.5 (edge). It always runs on the worker's CPU in
+  FP16 and downloads about 360 MiB (`patronus-studio/mGLiNERx`, cache folder
+  `dynamic_pii/mglinerx`); its result `model` and its gate and policy name are `mglinerx`. Request
+  and gateway configs take `experts` and `conditional_experts`, and each inference group in the
+  result details lists the experts it ran. The old GLiNER per-label thresholds of the benchmark
+  scripts were tuned for the old model.
+
+### Removed
+
+- **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
+  `prepare_gliner.sh`) and the `triton.gliner` key with `PATRONUS_GLINER_TRITON_URL` and
+  `PATRONUS_GLINER_TRITON_TIMEOUT_MS` are gone. A config that still sets `triton.gliner` is
+  refused with a message; remove the key and the variables. The internal GLiNER benchmark
+  examples and the GLiNER export script are removed too.
+
 ## [0.2.2] - 2026-12-25
 
 This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less

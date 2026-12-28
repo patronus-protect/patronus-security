@@ -33,15 +33,14 @@ cd "${repo}"
 cargo build --release --locked -p patronus-ark --example layered_triton_export
 "${cargo_test[@]}" --no-run
 
-# 2. Wolf (fp32), GLiNER and Lion in Ark's model cache, downloaded when missing.
+# 2. Wolf (fp32) and Lion in Ark's model cache, downloaded when missing.
 wolf_bundle="$("${cargo_test[@]}" -- --exact models_are_prepared --nocapture \
   | sed -n 's/^wolf bundle: //p')"
 test -d "${wolf_bundle}"
 
-# 3. The model repository: Lion, Wolf alone, GLiNER and the package's engine.
+# 3. The model repository: Lion, Wolf alone and the package's engine.
 bash "${here}/prepare.sh"
 bash "${here}/prepare_wolf.sh"
-bash "${here}/prepare_gliner.sh"
 rm -rf "${here}/layered-models"
 cargo run --release --locked -p patronus-ark --example layered_triton_export -- \
   "${wolf_bundle}" fp32 "${package}" "${here}/layered-models" "${device}"
@@ -60,11 +59,10 @@ trap stop EXIT
 docker run -d --name "${container}" "${gpus[@]}" --network host --shm-size 1g \
   -v "${here}/models:/repository/lion:ro" \
   -v "${here}/wolf-models:/repository/wolf:ro" \
-  -v "${here}/gliner-models:/repository/gliner:ro" \
   -v "${here}/layered-models:/repository/engine:ro" \
   "${triton_image}" tritonserver \
   --model-repository=/repository/lion --model-repository=/repository/wolf \
-  --model-repository=/repository/gliner --model-repository=/repository/engine \
+  --model-repository=/repository/engine \
   --http-address=127.0.0.1 --http-port="${port}" --allow-grpc=false \
   --metrics-address=127.0.0.1 --metrics-port="$((port + 2))" \
   --exit-on-error=true --strict-readiness=true \

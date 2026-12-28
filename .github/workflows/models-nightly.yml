@@ -82,10 +82,13 @@ jobs:
       - name: Injection L2 and L3 download
         if: ${{ !cancelled() }}
         run: cargo test -p patronus-ark --test hf_e2e -- --ignored hf_injection_promotion_runs_on_the_pinned_assets
-      - name: L3 examples without GLiNER
+      - name: Dynamic PII (mGLiNERx) through the gateway and the L3 worker
+        if: ${{ !cancelled() }}
+        run: cargo test -p patronus-ark --test dynamic_pii -- --ignored --test-threads=1
+      - name: L3 examples
         if: ${{ !cancelled() }}
         run: |
-          for example in 03_l2_l3_promotion 06_multi_l3_speedup 08_l3_pipeline_policies 14_shell_command; do
+          for example in 03_l2_l3_promotion 05_dynamic_pii 06_multi_l3_speedup 08_l3_pipeline_policies 14_shell_command; do
             echo "::group::$example"
             cargo run --release -p patronus-ark --example "$example"
             echo "::endgroup::"

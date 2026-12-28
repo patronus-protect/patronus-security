@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//! Ark's dynamic PII L3: Ark Core's mGLiNERx ([`Mglinerx`]) on each inference group, with the
+//! group's labels, experts and text ranges, an exact cache per window and the label
+//! thresholds.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use regex::Regex;
+use patronus_ark_core::{
+    mglinerx::{self, Entity, Mglinerx},
+    ExecutionBackend, OnnxRuntimeOptions,
+};
 
 use crate::{
     cache::PiiChunkCache,
     dynamic_pii::{DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan},
-    gliner_onnx_engine::{Entity, GlinerEngine},
 };
 
 use super::l3_settings::L3ModelSettings;
 
 pub(crate) struct DynamicPiiRuntime {
     model_dir: PathBuf,
-    engine: Option<GlinerEngine>,
-    /// The bundle's `max_len`: the most words one GLiNER inference reads.
-    max_words: usize,
-    splitter: Regex,
-    /// The gateway's `l3_precision` and `triton.gliner`, for each load of the engine.
-    settings: L3ModelSettings,
+    engine: Option<Mglinerx>,
     ttl: Duration,
     last_used: Option<Instant>,
 }
@@ -35,19 +35,30 @@ pub(crate) struct DynamicPiiOutput {
     pub inference_calls: usize,
 }
 
+/// The files of the model directory `dir` lack one of [`mglinerx::FILES`].
+pub(crate) fn validate_path(dir: &Path) -> Result<(), String> {
+    match mglinerx::FILES
+        .iter()
+        .find(|file| !dir.join(file).is_file())
+    {
+        Some(missing) => Err(format!(
+            "missing mGLiNERx asset {}",
+            dir.join(missing).display()
+        )),
+        None => Ok(()),
+    }
+}
+
 impl DynamicPiiRuntime {
     pub(crate) fn from_path(
         path: impl AsRef<Path>,
         settings: &L3ModelSettings,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let model_dir = path.as_ref().to_path_buf();
-        let max_words = GlinerEngine::validate_path_with(&model_dir, settings)?;
+        validate_path(&model_dir)?;
         Ok(Self {
             model_dir,
             engine: None,
-            max_words,
-            splitter: Regex::new(r"\w+(?:[-_]\w+)*|\S")?,
-            settings: settings.clone(),
             ttl: settings.ttl()?,
             last_used: None,
         })
@@ -57,14 +68,12 @@ impl DynamicPiiRuntime {
         &mut self,
         config: &DynamicPiiConfig,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        check_chunk_size(config, self.max_words)?;
-        self.initialize_engine()?;
-        let engine = self.engine.as_mut().expect("GLiNER engine was initialized");
+        let engine = self.engine()?;
         for group in config.warmup_group_configs() {
-            engine.extract_entity_candidates(
+            engine.predict(
                 "Patronus security runtime warmup.",
                 &group.inference_labels(),
-                group.inference_threshold(),
+                group.experts.as_deref(),
             )?;
         }
         self.last_used = Some(Instant::now());
@@ -89,93 +98,96 @@ impl DynamicPiiRuntime {
             .into());
         }
         let started = Instant::now();
-        self.initialize_engine()?;
-        self.last_used = Some(Instant::now());
-        let calls = planned_inference_calls(&self.splitter, text, groups, self.max_words)?;
-        let inference_calls = calls.len();
-        let engine = self.engine.as_mut().expect("GLiNER engine was initialized");
+        let model_path = self.model_dir.clone();
+        let engine = self.engine()?;
         let mut candidates = Vec::new();
-        let mut chunk_cache_hits = 0usize;
-        for call in calls {
-            let chunk_text = &text[call.range.clone()];
-            let labels = call.config.inference_labels();
-            let inference_threshold = call.config.inference_threshold();
-            let chunk_entities = if let Some(entities) = chunk_cache.get(
-                crate::assets::DYNAMIC_PII_ASSET.spec.revision,
-                chunk_text,
-                &labels,
-                inference_threshold,
-            ) {
-                chunk_cache_hits += 1;
-                entities
-            } else {
-                let entities =
-                    engine.extract_entity_candidates(chunk_text, &labels, inference_threshold)?;
-                chunk_cache.put(
-                    crate::assets::DYNAMIC_PII_ASSET.spec.revision,
-                    chunk_text,
+        let (mut chunk_cache_hits, mut inference_calls) = (0, 0);
+        for group in groups {
+            let group_config = &group.config;
+            let labels = group_config.inference_labels();
+            let experts = group_config.experts.as_deref();
+            for range in group_ranges(group, text)? {
+                let scoped = &text[range.clone()];
+                for window in engine.windows(
+                    scoped,
                     &labels,
-                    inference_threshold,
-                    &entities,
-                );
-                entities
-            };
-            for mut entity in chunk_entities {
-                let canonical_label = call
-                    .config
-                    .canonical_label_for(&entity.label)
-                    .ok_or_else(|| format!("GLiNER returned unknown label {:?}", entity.label))?;
-                if entity.score < call.config.threshold_for(canonical_label) {
-                    continue;
+                    group_config.chunk_size_words,
+                    group_config.chunk_overlap_words,
+                )? {
+                    inference_calls += 1;
+                    let window_text = &scoped[window.clone()];
+                    let entities = match chunk_cache.get(
+                        mglinerx::MGLINERX.revision,
+                        window_text,
+                        &labels,
+                        experts,
+                    ) {
+                        Some(entities) => {
+                            chunk_cache_hits += 1;
+                            entities
+                        }
+                        None => {
+                            let entities = engine.predict(window_text, &labels, experts)?;
+                            chunk_cache.put(
+                                mglinerx::MGLINERX.revision,
+                                window_text,
+                                &labels,
+                                experts,
+                                &entities,
+                            );
+                            entities
+                        }
+                    };
+                    let offset = range.start + window.start;
+                    for entity in entities {
+                        let label =
+                            group_config
+                                .canonical_label_for(&entity.label)
+                                .ok_or_else(|| {
+                                    format!("mGLiNERx returned unknown label {:?}", entity.label)
+                                })?;
+                        if entity.score < group_config.threshold_for(label) {
+                            continue;
+                        }
+                        let entity = Entity {
+                            start: entity.start + offset,
+                            end: entity.end + offset,
+                            label: label.to_string(),
+                            score: entity.score,
+                        };
+                        on_entity(&evidence(text, &entity));
+                        candidates.push(entity);
+                    }
                 }
-                entity.label = canonical_label.to_string();
-                entity.start_byte += call.range.start;
-                entity.end_byte += call.range.start;
-                entity.start_char = text[..entity.start_byte].chars().count();
-                entity.end_char = text[..entity.end_byte].chars().count();
-                entity.text = text[entity.start_byte..entity.end_byte].to_string();
-                on_entity(&EvidenceSpan {
-                    label: entity.label.clone(),
-                    text: entity.text.clone(),
-                    score: f64::from(entity.score),
-                    start_byte: entity.start_byte,
-                    end_byte: entity.end_byte,
-                    start_char: entity.start_char,
-                    end_char: entity.end_char,
-                });
-                candidates.push(entity);
             }
         }
-        let evidence_spans = merge_flat_entities(candidates)
-            .into_iter()
-            .map(|entity| EvidenceSpan {
-                label: entity.label,
-                text: entity.text,
-                score: f64::from(entity.score),
-                start_byte: entity.start_byte,
-                end_byte: entity.end_byte,
-                start_char: entity.start_char,
-                end_char: entity.end_char,
-            })
+        let evidence_spans = mglinerx::flat(candidates)
+            .iter()
+            .map(|entity| evidence(text, entity))
             .collect();
         self.last_used = Some(Instant::now());
         Ok(DynamicPiiOutput {
             evidence_spans,
             duration_ms: started.elapsed().as_secs_f64() * 1_000.0,
-            model_path: self.model_dir.clone(),
+            model_path,
             chunk_cache_hits,
             inference_calls,
         })
     }
 
-    fn initialize_engine(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    fn engine(&mut self) -> Result<&mut Mglinerx, Box<dyn std::error::Error>> {
+        self.last_used = Some(Instant::now());
         if self.engine.is_none() {
-            self.engine = Some(GlinerEngine::with_settings(
+            self.engine = Some(Mglinerx::open(
                 &self.model_dir,
-                &self.settings,
+                ExecutionBackend::Auto,
+                OnnxRuntimeOptions::default(),
             )?);
         }
-        Ok(())
+        Ok(self
+            .engine
+            .as_mut()
+            .expect("the mGLiNERx engine was just loaded"))
     }
 
     pub(crate) fn evict_expired(&mut self) {
@@ -193,199 +205,112 @@ impl DynamicPiiRuntime {
     }
 }
 
-struct DynamicPiiInferenceCall<'a> {
-    config: &'a DynamicPiiConfig,
-    range: std::ops::Range<usize>,
+/// The evidence of a mention of `text`, with its char offsets.
+fn evidence(text: &str, entity: &Entity) -> EvidenceSpan {
+    let start_char = text[..entity.start].chars().count();
+    EvidenceSpan {
+        label: entity.label.clone(),
+        text: text[entity.start..entity.end].to_string(),
+        score: f64::from(entity.score),
+        start_byte: entity.start,
+        end_byte: entity.end,
+        start_char,
+        end_char: start_char + text[entity.start..entity.end].chars().count(),
+    }
 }
 
-fn planned_inference_calls<'a>(
-    splitter: &Regex,
+/// The byte ranges `group` scans: the whole text, or its ranges, empty ones skipped.
+fn group_ranges(
+    group: &DynamicPiiInferenceGroup,
     text: &str,
-    groups: &'a [DynamicPiiInferenceGroup],
-    max_words: usize,
-) -> Result<Vec<DynamicPiiInferenceCall<'a>>, Box<dyn std::error::Error>> {
-    let mut calls = Vec::new();
-    for group in groups {
-        check_chunk_size(&group.config, max_words)?;
-        let ranges = group.ranges.clone().unwrap_or_else(|| {
-            vec![crate::dynamic_pii::DynamicPiiTextRange {
-                start_byte: 0,
-                end_byte: text.len(),
-            }]
-        });
-        for range in ranges {
-            if range.start_byte == range.end_byte {
-                continue;
-            }
-            if range.start_byte > range.end_byte
-                || range.end_byte > text.len()
-                || !text.is_char_boundary(range.start_byte)
-                || !text.is_char_boundary(range.end_byte)
-            {
-                return Err(format!(
-                    "dynamic-pii group range {}..{} is not valid for {} input bytes",
-                    range.start_byte,
-                    range.end_byte,
-                    text.len()
-                )
-                .into());
-            }
-            let scoped_text = &text[range.start_byte..range.end_byte];
-            for chunk in chunk_ranges(
-                splitter,
-                scoped_text,
-                group.config.chunk_size_words,
-                group.config.chunk_overlap_words,
-            ) {
-                calls.push(DynamicPiiInferenceCall {
-                    config: &group.config,
-                    range: (range.start_byte + chunk.start)..(range.start_byte + chunk.end),
-                });
-            }
+) -> Result<Vec<std::ops::Range<usize>>, String> {
+    let Some(ranges) = &group.ranges else {
+        return Ok(std::iter::once(0..text.len()).collect());
+    };
+    let mut scoped = Vec::new();
+    for range in ranges {
+        if range.start_byte == range.end_byte {
+            continue;
         }
-    }
-    Ok(calls)
-}
-
-/// GLiNER reads at most `max_words` words per inference and ignores the rest, so a longer chunk
-/// would leave its tail unscanned without an error.
-fn check_chunk_size(config: &DynamicPiiConfig, max_words: usize) -> Result<(), String> {
-    if config.chunk_size_words > max_words {
-        return Err(format!(
-            "dynamic-pii chunk_size_words {} exceeds the GLiNER bundle's max_len {max_words}; \
-             the words after it would not be scanned",
-            config.chunk_size_words
-        ));
-    }
-    Ok(())
-}
-
-fn chunk_ranges(
-    splitter: &Regex,
-    text: &str,
-    chunk_size: usize,
-    overlap: usize,
-) -> Vec<std::ops::Range<usize>> {
-    let words = splitter
-        .find_iter(text)
-        .map(|matched| (matched.start(), matched.end()))
-        .collect::<Vec<_>>();
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let mut ranges = Vec::new();
-    let mut start = 0;
-    loop {
-        let end = (start + chunk_size).min(words.len());
-        ranges.push(words[start].0..words[end - 1].1);
-        if end == words.len() {
-            break;
+        if range.start_byte > range.end_byte
+            || range.end_byte > text.len()
+            || !text.is_char_boundary(range.start_byte)
+            || !text.is_char_boundary(range.end_byte)
+        {
+            return Err(format!(
+                "dynamic-pii group range {}..{} is not valid for {} input bytes",
+                range.start_byte,
+                range.end_byte,
+                text.len()
+            ));
         }
-        start = end - overlap;
+        scoped.push(range.start_byte..range.end_byte);
     }
-    ranges
-}
-
-fn merge_flat_entities(mut candidates: Vec<Entity>) -> Vec<Entity> {
-    candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
-    let mut entities = Vec::new();
-    for candidate in candidates {
-        let overlaps = entities.iter().any(|selected: &Entity| {
-            candidate.label == selected.label
-                && candidate.start_byte < selected.end_byte
-                && candidate.end_byte > selected.start_byte
-        });
-        if !overlaps {
-            entities.push(candidate);
-        }
-    }
-    entities.sort_by_key(|entity| (entity.start_byte, entity.end_byte));
-    entities
+    Ok(scoped)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiTextRange};
+    use crate::dynamic_pii::DynamicPiiTextRange;
 
-    #[test]
-    fn base_and_conditional_labels_produce_separate_scoped_model_calls() {
-        let text = "Hey. Employee 123.";
-        let groups = vec![
-            DynamicPiiInferenceGroup {
-                rule_index: None,
-                config: DynamicPiiConfig {
-                    labels: vec!["person".to_string()],
-                    ..DynamicPiiConfig::default()
-                },
-                ranges: None,
-            },
-            DynamicPiiInferenceGroup {
-                rule_index: Some(0),
-                config: DynamicPiiConfig {
-                    labels: vec!["employee_id".to_string()],
-                    ..DynamicPiiConfig::default()
-                },
-                ranges: Some(vec![DynamicPiiTextRange {
-                    start_byte: 5,
-                    end_byte: text.len(),
-                }]),
-            },
-        ];
-        let splitter = Regex::new(r"\w+(?:[-_]\w+)*|\S").unwrap();
-
-        let calls = planned_inference_calls(&splitter, text, &groups, 384).unwrap();
-        let observed = calls
-            .iter()
-            .map(|call| {
-                (
-                    call.config.labels.clone(),
-                    text[call.range.clone()].to_string(),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            observed,
-            vec![
-                (vec!["person".to_string()], text.to_string()),
-                (vec!["employee_id".to_string()], "Employee 123.".to_string(),),
-            ]
-        );
-        assert!(calls.iter().all(|call| call.config.labels.len() == 1));
+    fn group(ranges: Option<Vec<(usize, usize)>>) -> DynamicPiiInferenceGroup {
+        DynamicPiiInferenceGroup {
+            rule_index: None,
+            config: DynamicPiiConfig::default(),
+            ranges: ranges.map(|ranges| {
+                ranges
+                    .into_iter()
+                    .map(|(start_byte, end_byte)| DynamicPiiTextRange {
+                        start_byte,
+                        end_byte,
+                    })
+                    .collect()
+            }),
+        }
     }
 
-    /// Regression: a chunk longer than the bundle's `max_len` was planned as one call, and
-    /// GLiNER silently skipped every word after `max_len`, so PII there was missed.
     #[test]
-    fn a_chunk_longer_than_the_bundle_word_limit_is_refused() {
-        let text = "one two three four five";
-        let groups = vec![DynamicPiiInferenceGroup {
-            rule_index: None,
-            config: DynamicPiiConfig {
-                chunk_size_words: 4,
-                chunk_overlap_words: 1,
-                ..DynamicPiiConfig::default()
-            },
-            ranges: None,
-        }];
-        let splitter = Regex::new(r"\w+(?:[-_]\w+)*|\S").unwrap();
-
-        let error = planned_inference_calls(&splitter, text, &groups, 3)
-            .err()
-            .expect("a chunk above the word limit must be refused")
-            .to_string();
-        assert!(
-            error.contains("exceeds the GLiNER bundle's max_len 3"),
-            "{error}"
-        );
-        assert_eq!(
-            planned_inference_calls(&splitter, text, &groups, 4)
+    fn a_group_scans_the_whole_text_or_its_valid_ranges() {
+        let text = "Hey. Employee 123.";
+        let ranges = |group| {
+            group_ranges(&group, text)
                 .unwrap()
-                .len(),
-            2
+                .into_iter()
+                .map(|range| (range.start, range.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranges(group(None)), [(0, 18)]);
+        assert_eq!(ranges(group(Some(vec![(5, 18), (3, 3)]))), [(5, 18)]);
+        assert!(group_ranges(&group(Some(vec![(5, 19)])), text).is_err());
+        assert!(group_ranges(&group(Some(vec![(6, 5)])), text).is_err());
+        assert!(group_ranges(&group(Some(vec![(1, 2)])), "äb").is_err());
+    }
+
+    #[test]
+    fn evidence_carries_byte_and_char_offsets() {
+        let text = "Grüße an Jörg Müller";
+        let start = text.find("Jörg").unwrap();
+        let span = evidence(
+            text,
+            &Entity {
+                start,
+                end: text.len(),
+                label: "person".into(),
+                score: 0.75,
+            },
         );
-        assert!(check_chunk_size(&groups[0].config, 3).is_err());
-        assert!(check_chunk_size(&groups[0].config, 4).is_ok());
+        assert_eq!(span.text, "Jörg Müller");
+        assert_eq!((span.start_char, span.end_char), (9, 20));
+        assert_eq!(span.score, 0.75);
+    }
+
+    #[test]
+    fn a_directory_without_every_model_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ark-mglinerx-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let error = validate_path(&dir).unwrap_err();
+        assert!(error.contains("experts.json"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

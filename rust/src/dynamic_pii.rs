@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
-
-use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::{HashMap, HashSet};
 
 #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 use patronus_ark_core::RemovedExecutionGate;
 use patronus_ark_core::{
-    deprecation::map_without_removed_keys, gliner_inference_label, DynamicPiiConditionalLabels,
-    DynamicPiiRequestConfig, DynamicPiiResultCondition, DYNAMIC_PII_REMOVED_KEYS,
+    deprecation::map_without_removed_keys, gliner_inference_label, DynamicPiiConditionalExperts,
+    DynamicPiiConditionalLabels, DynamicPiiRequestConfig, DynamicPiiResultCondition,
+    DYNAMIC_PII_REMOVED_KEYS,
 };
 
 #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
@@ -17,7 +15,7 @@ use patronus_ark_core::{
 #[serde(remote = "Self", default, deny_unknown_fields)]
 /// Pipeline-specific configuration for the L3-only `dynamic-pii` scanner.
 ///
-/// `labels` form the stable base GLiNER group for the full input. Conditional
+/// `labels` form the stable base mGLiNERx group for the full input. Conditional
 /// labels are never concatenated with that group: every matching rule runs its
 /// extra labels separately and only on chunks whose final source-pipeline class
 /// matches. Base labels repeated by a conditional rule are removed from its
@@ -26,9 +24,9 @@ use patronus_ark_core::{
 /// resolving against an interim L2 class. Conditional gates on `dynamic-pii`
 /// decide whether it runs; it waits for the pipelines they read as well.
 pub struct DynamicPiiConfig {
-    /// Canonical entity labels; GLiNER receives underscores as spaces in this order.
+    /// Canonical entity labels; mGLiNERx receives underscores as spaces in this order.
     pub labels: Vec<String>,
-    /// Default entity score threshold.
+    /// Default entity score threshold, 0.5 (mGLiNERx's decision threshold) to 1.
     pub threshold: f32,
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
@@ -36,9 +34,16 @@ pub struct DynamicPiiConfig {
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
+    /// The mGLiNERx experts that may run; unset: every expert, `[]`: none (the shared span
+    /// head alone). A label is scored by the expert with a BIO tag of its name.
+    #[serde(default)]
+    pub experts: Option<Vec<String>>,
+    /// Additional experts activated by final source-pipeline results; needs `experts`.
+    #[serde(default)]
+    pub conditional_experts: Vec<DynamicPiiConditionalExperts>,
     /// Maximum accepted UTF-8 input size.
     pub max_text_bytes: usize,
-    /// Maximum whitespace-token count per GLiNER chunk.
+    /// Most words per mGLiNERx window; a window also ends at the model's 8,192 tokens.
     pub chunk_size_words: usize,
     /// Repeated whitespace-token count between neighboring chunks.
     pub chunk_overlap_words: usize,
@@ -46,7 +51,7 @@ pub struct DynamicPiiConfig {
     pub timeout_ms: u64,
     /// Maximum time the resolved job may wait in the shared L3 queue.
     pub queue_timeout_ms: u64,
-    /// Additional inference budget granted for every planned GLiNER chunk.
+    /// Additional inference budget granted for every planned mGLiNERx window.
     pub timeout_per_chunk_ms: u64,
     /// Upper bound for the adaptive inference budget.
     pub max_timeout_ms: u64,
@@ -83,13 +88,15 @@ impl Default for DynamicPiiConfig {
         Self {
             // Keep the always-on bundle small and semantic. In particular, do
             // not submit `person` together with its `first_name`/`last_name`
-            // children: GLiNER makes those labels compete for the same span.
+            // children: the model makes those labels compete for the same span.
             labels: ["organization", "date", "person", "city", "country"]
                 .map(String::from)
                 .to_vec(),
             threshold: 0.5,
             label_thresholds: HashMap::new(),
             conditional_labels: Vec::new(),
+            experts: None,
+            conditional_experts: Vec::new(),
             max_text_bytes: 1024 * 1024,
             chunk_size_words: 256,
             chunk_overlap_words: 32,
@@ -111,15 +118,17 @@ impl DynamicPiiConfig {
             threshold: Some(self.threshold),
             label_thresholds: std::mem::take(&mut self.label_thresholds),
             conditional_labels: std::mem::take(&mut self.conditional_labels),
-            experts: None,
-            conditional_experts: Vec::new(),
-            assignments: None,
+            experts: self.experts.take(),
+            conditional_experts: std::mem::take(&mut self.conditional_experts),
+            assignments: self.assignments.take(),
             execution_gate: RemovedExecutionGate,
         }
         .validated()?;
         self.labels = entities.labels;
         self.label_thresholds = entities.label_thresholds;
         self.conditional_labels = entities.conditional_labels;
+        self.experts = entities.experts;
+        self.conditional_experts = entities.conditional_experts;
         if self.max_text_bytes == 0 {
             return Err("dynamic-pii max_text_bytes must be greater than zero".to_string());
         }
@@ -155,6 +164,8 @@ impl DynamicPiiConfig {
             threshold: request.threshold.unwrap_or(self.threshold),
             label_thresholds: request.label_thresholds,
             conditional_labels: request.conditional_labels,
+            experts: request.experts,
+            conditional_experts: request.conditional_experts,
             ..self.clone()
         }
         .validated()
@@ -165,13 +176,38 @@ impl DynamicPiiConfig {
         pipeline_results: &HashMap<String, Vec<String>>,
         pipeline_chunks: &HashMap<String, Vec<DynamicPiiSourceChunk>>,
     ) -> Option<DynamicPiiResolution> {
+        // Conditional experts that hold for the whole text join every group; those that hold
+        // on some chunks rescore the base labels there.
+        let mut base = self.clone();
+        let mut scoped_experts = Vec::new();
+        for rule in &self.conditional_experts {
+            match matching_chunk_ranges(&rule.when, pipeline_chunks) {
+                Some(ranges) if ranges.is_empty() => {}
+                Some(ranges) => scoped_experts.push((rule, ranges)),
+                None if result_condition_matches(&rule.when, pipeline_results) => {
+                    add_experts(&mut base.experts, &rule.experts);
+                }
+                None => {}
+            }
+        }
         let mut inference_groups = Vec::new();
         if !self.labels.is_empty() {
             inference_groups.push(DynamicPiiInferenceGroup {
                 rule_index: None,
-                config: self.inference_group_config(self.labels.clone()),
+                config: base.inference_group_config(self.labels.clone()),
                 ranges: None,
             });
+            for (rule, ranges) in scoped_experts {
+                let mut config = base.inference_group_config(self.labels.clone());
+                add_experts(&mut config.experts, &rule.experts);
+                if config.experts != base.experts {
+                    inference_groups.push(DynamicPiiInferenceGroup {
+                        rule_index: None,
+                        config,
+                        ranges: Some(ranges),
+                    });
+                }
+            }
         }
         let mut activated_conditional_rules = Vec::new();
         for (index, rule) in self.conditional_labels.iter().enumerate() {
@@ -189,7 +225,7 @@ impl DynamicPiiConfig {
             }
             inference_groups.push(DynamicPiiInferenceGroup {
                 rule_index: Some(index),
-                config: self.inference_group_config(labels),
+                config: base.inference_group_config(labels),
                 ranges: scope,
             });
         }
@@ -206,6 +242,11 @@ impl DynamicPiiConfig {
         self.conditional_labels
             .iter()
             .map(|rule| rule.when.pipeline.as_str())
+            .chain(
+                self.conditional_experts
+                    .iter()
+                    .map(|rule| rule.when.pipeline.as_str()),
+            )
             .collect()
     }
 
@@ -233,17 +274,11 @@ impl DynamicPiiConfig {
         let mut config = self.clone();
         config.labels = labels;
         config.conditional_labels.clear();
+        config.conditional_experts.clear();
         config
             .label_thresholds
             .retain(|label, _| config.labels.contains(label));
         config
-    }
-
-    pub(crate) fn inference_threshold(&self) -> f32 {
-        self.label_thresholds
-            .values()
-            .copied()
-            .fold(self.threshold, f32::min)
     }
 
     pub(crate) fn threshold_for(&self, label: &str) -> f32 {
@@ -268,11 +303,7 @@ impl DynamicPiiConfig {
     }
 
     pub(crate) fn planned_chunk_count(&self, text: &str) -> usize {
-        static SPLITTER: OnceLock<Regex> = OnceLock::new();
-        let splitter = SPLITTER.get_or_init(|| {
-            Regex::new(r"\w+(?:[-_]\w+)*|\S").expect("dynamic-pii splitter regex is valid")
-        });
-        let words = splitter.find_iter(text).count();
+        let words = patronus_ark_core::mglinerx::words::split(text).len();
         if words == 0 {
             return 0;
         }
@@ -287,6 +318,17 @@ impl DynamicPiiConfig {
         let chunk_budget =
             (self.planned_chunk_count(text) as u64).saturating_mul(self.timeout_per_chunk_ms);
         self.timeout_ms.max(chunk_budget).min(self.max_timeout_ms)
+    }
+}
+
+/// Add `extra` to the experts that may run; with every expert running (`None`) nothing changes.
+fn add_experts(experts: &mut Option<Vec<String>>, extra: &[String]) {
+    if let Some(experts) = experts {
+        for expert in extra {
+            if !experts.contains(expert) {
+                experts.push(expert.clone());
+            }
+        }
     }
 }
 
@@ -353,11 +395,11 @@ pub(crate) use patronus_ark_core::EvidenceSpan;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use super::{
-        DynamicPiiConditionalLabels, DynamicPiiConfig, DynamicPiiResultCondition,
-        DynamicPiiSourceChunk, DynamicPiiTextRange,
+        DynamicPiiConditionalExperts, DynamicPiiConditionalLabels, DynamicPiiConfig,
+        DynamicPiiResultCondition, DynamicPiiSourceChunk, DynamicPiiTextRange,
     };
 
     #[test]
@@ -468,6 +510,111 @@ mod tests {
             .inference_groups
             .iter()
             .all(|group| group.config.labels != ["person", "employee_id", "salary"]));
+    }
+
+    #[test]
+    fn conditional_experts_join_the_base_group_or_rescore_matching_chunks() {
+        let config = DynamicPiiConfig {
+            labels: vec!["person".to_string()],
+            experts: Some(vec!["A".to_string()]),
+            conditional_experts: vec![
+                DynamicPiiConditionalExperts {
+                    experts: vec!["K".to_string()],
+                    when: DynamicPiiResultCondition {
+                        pipeline: "injection".to_string(),
+                        results: vec!["attack".to_string()],
+                    },
+                },
+                DynamicPiiConditionalExperts {
+                    experts: vec!["B".to_string(), "A".to_string()],
+                    when: DynamicPiiResultCondition {
+                        pipeline: "sensitive_document".to_string(),
+                        results: vec!["hr".to_string()],
+                    },
+                },
+            ],
+            ..DynamicPiiConfig::default()
+        }
+        .validated()
+        .unwrap();
+        assert_eq!(
+            config.dependency_pipelines(),
+            HashSet::from(["injection", "sensitive_document"])
+        );
+        let chunks = HashMap::from([(
+            "sensitive_document".to_string(),
+            vec![DynamicPiiSourceChunk {
+                class_name: "hr".to_string(),
+                range: DynamicPiiTextRange {
+                    start_byte: 4,
+                    end_byte: 9,
+                },
+            }],
+        )]);
+        let resolution = config
+            .resolve(
+                &HashMap::from([("injection".to_string(), vec!["attack".to_string()])]),
+                &chunks,
+            )
+            .unwrap();
+
+        let groups = &resolution.inference_groups;
+        assert_eq!(groups.len(), 2);
+        // The whole-text rule joins the base group, which keeps its labels.
+        assert_eq!(groups[0].config.labels, ["person"]);
+        assert_eq!(groups[0].config.experts, Some(vec!["A".into(), "K".into()]));
+        assert!(groups[0].config.conditional_experts.is_empty());
+        assert_eq!(groups[0].ranges, None);
+        // The chunk rule rescores the base labels on its chunks with its experts added.
+        assert_eq!(groups[1].config.labels, ["person"]);
+        assert_eq!(
+            groups[1].config.experts,
+            Some(vec!["A".into(), "K".into(), "B".into()])
+        );
+        assert_eq!(
+            groups[1].ranges,
+            Some(vec![DynamicPiiTextRange {
+                start_byte: 4,
+                end_byte: 9,
+            }])
+        );
+
+        // With every expert running, a conditional rule adds nothing.
+        let all = DynamicPiiConfig {
+            experts: None,
+            conditional_experts: Vec::new(),
+            ..config
+        };
+        assert_eq!(
+            all.resolve(&HashMap::new(), &chunks)
+                .unwrap()
+                .inference_groups
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn thresholds_below_the_model_decision_threshold_are_refused() {
+        for config in [
+            DynamicPiiConfig {
+                threshold: 0.49,
+                ..DynamicPiiConfig::default()
+            },
+            DynamicPiiConfig {
+                label_thresholds: HashMap::from([("person".to_string(), 0.2)]),
+                ..DynamicPiiConfig::default()
+            },
+        ] {
+            let error = config.validated().unwrap_err();
+            assert!(error.contains("between 0.5 and 1"), "{error}");
+        }
+        assert!(DynamicPiiConfig {
+            threshold: 0.5,
+            ..DynamicPiiConfig::default()
+        }
+        .validated()
+        .is_ok());
     }
 
     #[test]

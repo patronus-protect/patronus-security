@@ -45,10 +45,11 @@ def http(url, path, key=None, data=None, content_type=None):
         return response.code, json.loads(raw) if raw and response.code < 400 else None
 
 
-def multipart(texts, categories):
-    """A scan request with one input part per entry of `texts` (part name -> text)."""
+def multipart(texts, categories, **config):
+    """A scan request with one input part per entry of `texts` (part name -> text) and the
+    request `config` keys `config` besides the categories."""
     boundary = "ark-smoke-" + uuid.uuid4().hex
-    fields = {**texts, "config": json.dumps({"categories": sorted(categories)})}
+    fields = {**texts, "config": json.dumps({"categories": sorted(categories), **config})}
     payload = "".join(
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
         for name, value in fields.items()
@@ -152,7 +153,32 @@ def l1_checks(url, key, other_key, args):
     data, content_type = multipart({"text": "a" * (args.max_upload_mb * 1024 * 1024)}, {"injection"})
     if http(url, "/v1/scan", key, data, content_type)[0] != 413:
         raise RuntimeError("A request above the upload limit was accepted")
+    dynamic_pii_checks(url, key)
     return results
+
+
+def dynamic_pii_checks(url, key):
+    """A request's `dynamic_pii` block: mGLiNERx's experts and thresholds are checked before a
+    job starts. The L1-only worker runs no L3, so a valid block needs no model."""
+    categories = {"injection", "dynamic-pii"}
+    for name, block in [
+        ("threshold below 0.5", {"labels": ["person"], "threshold": 0.4}),
+        ("unknown expert", {"labels": ["person"], "experts": ["Z"]}),
+        ("conditional experts without experts", {"labels": ["person"], "conditional_experts": [
+            {"experts": ["K"], "when": {"pipeline": "injection", "classes": ["attack"]}}]}),
+    ]:
+        for route in ("/v1/scan", "/v1/scan/sync"):
+            data, content_type = multipart({"text": BENIGN}, categories, dynamic_pii=block)
+            status = http(url, route, key, data, content_type)[0]
+            if status != 422:
+                raise RuntimeError(f"dynamic_pii {name}: {route} answered HTTP {status}, expected 422")
+    block = {"labels": ["person"], "threshold": 0.5, "experts": ["A"], "conditional_experts": [
+        {"experts": ["K"], "when": {"pipeline": "injection", "classes": ["attack"]}}]}
+    data, content_type = multipart({"text": BENIGN}, categories, dynamic_pii=block)
+    status, payload = http(url, "/v1/scan/sync", key, data, content_type)
+    jobs = payload.get("jobs", []) if status == 200 else []
+    if len(jobs) != 1 or jobs[0].get("completion", {}).get("state") != "complete":
+        raise RuntimeError(f"dynamic_pii with experts: expected one complete job (HTTP {status})")
 
 
 def wait_ready(urls, status, timeout):

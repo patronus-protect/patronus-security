@@ -37,7 +37,7 @@ fn dynamic_pii_bundle_is_complete_and_revision_pinned() {
     assert_eq!(DYNAMIC_PII_ASSET.category, SecurityCategory::DynamicPii);
     assert_eq!(
         DYNAMIC_PII_ASSET.spec.repository,
-        "patronus-studio/gliner_small-v2.5-edge"
+        "patronus-studio/mGLiNERx"
     );
     assert_eq!(DYNAMIC_PII_ASSET.spec.revision.len(), 40);
     assert!(DYNAMIC_PII_ASSET
@@ -45,17 +45,14 @@ fn dynamic_pii_bundle_is_complete_and_revision_pinned() {
         .revision
         .chars()
         .all(|ch| ch.is_ascii_hexdigit()));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"model_int4_embeddings_int8.onnx"));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"onnx/fp16/model_fp16.onnx"));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"quantization_manifest.json"));
-    assert!(DYNAMIC_PII_ASSET.files.contains(&"spm.model"));
+    assert!(DYNAMIC_PII_ASSET.files.contains(&"onnx/fp16/model.onnx"));
+    assert!(DYNAMIC_PII_ASSET.files.contains(&"onnx/fusion/K.onnx"));
     assert!(DYNAMIC_PII_ASSET.files.contains(&"tokenizer.json"));
+    // mGLiNERx has only its FP16 graphs: the precision setting selects no other file.
+    assert_eq!(
+        DYNAMIC_PII_ASSET.selected_files(),
+        DYNAMIC_PII_ASSET.files.to_vec()
+    );
 
     let dir = temp_dir("dynamic_pii");
     let offline =

@@ -65,11 +65,11 @@ Contents:
 
 ## 4. Deployment
 
-![Client to coordinator to several ark-api setups running L1, L2 and the L3 worker thread; Wolf with NTDB exits 4/10/16, GLiNER and Lion Warden on a Triton GPU](img/deployment.svg)
+![Client to coordinator to several ark-api setups running L1, L2 and the L3 worker thread; Wolf with NTDB exits 4/10/16 and Lion Warden on a Triton GPU; mGLiNERx in the L3 worker thread](img/deployment.svg)
 
 - **ark-api and the coordinator only distribute; they never decide.** The coordinator splits large texts over ark-api workers. Each worker runs the queue/async stream for throughput.
-- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve GLiNER (`PATRONUS_GLINER_TRITON_URL`) and Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`).
-- **L3 worker thread:** it runs Tiger Guard and the other old-path L3 models, and Wolf with the engine, GLiNER and Lion Warden when they are not on Triton.
+- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`).
+- **L3 worker thread:** it runs Tiger Guard, mGLiNERx (dynamic PII, always on the CPU) and the other old-path L3 models, and Wolf with the engine and Lion Warden when they are not on Triton.
 - **The coordinator sends work to whole ark-api setups** (gateway plus its workers), not to single workers.
 
 ## 5. Models and their path
@@ -83,11 +83,11 @@ Contents:
 | Unsafe action / threat | rules + L1 model `unsafe_action` | `threat_current` | threat classifier (`multi`: Lion) | old |
 | Toxic / harmful | rules + L1 models `toxic_language`, `harmful_content` | – | Tiger Guard | Core L1 → L3 |
 | Jailbreak, prompt extraction, tool poisoning, config tampering, memory poisoning, exfiltration, resource exhaustion | rules + one L1 model each | – | – | L1 only |
-| PII, DLP, secrets | rules | – | GLiNER (dynamic PII), L3 worker thread or Triton | L1 + GLiNER |
+| PII, DLP, secrets | rules | – | mGLiNERx (dynamic PII), L3 worker thread | L1 + mGLiNERx |
 | Shell | Cat (TF-IDF model + Cedar policies) | – | – | L1 only |
 | Tool calls | Husky (TF-IDF model + Cedar policies) | – | – | L1 only |
 
-The default L3 strategy is `dedicated`, one model per category. `multi` runs Lion Warden for several categories in one pass. GLiNER runs separately in both strategies.
+The default L3 strategy is `dedicated`, one model per category. `multi` runs Lion Warden for several categories in one pass. mGLiNERx runs separately in both strategies.
 
 ## 6. Gates and L3 policies
 
@@ -136,10 +136,10 @@ A request's `gates` replace the API key's gates completely. This is intended.
   - **allow** the L2/L3 work of another model;
   - **stop** it;
   - **change** that model's L3 policy.
-- Example: run GLiNER only if injection said "attack" at ≥ 0.8.
+- Example: run mGLiNERx only if injection said "attack" at ≥ 0.8.
 - Two former mechanisms that did the same job are conditional gates now (E8):
-  - Ark's request-wide early exit (L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 work is cancelled) is Ark's default `cancel_l3` gates, same values; they leave GLiNER to its own gate.
-  - GLiNER's `dynamic_pii.execution_gate` is a conditional gate on `dynamic_pii`.
+  - Ark's request-wide early exit (L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 work is cancelled) is Ark's default `cancel_l3` gates, same values; they leave mGLiNERx to its own gate.
+  - The old `dynamic_pii.execution_gate` is a conditional gate on `dynamic_pii`.
 
 ### 6.4 L3 policies (Ark)
 
@@ -164,7 +164,7 @@ A conditional gate at level `l3` can replace these fields for one model and one 
 | S1 | One Core. Ark calls Core's L1 → L3 logic and builds nothing twice. Ark only plugs components into it: L2, the NTDB engine, the old NTDB path, and how L3 models run. |
 | S2 | The NTDB engine is part of L3. If Wolf runs on Triton, the engine runs there too. Only exit 0, which is today's L2, runs on the CPU. |
 | S3 | The queue/async stream, ark-api and the coordinator do not change. They distribute; they never decide. |
-| S4 | These rules apply to all models. Old models keep the old L2 NTDB path. GLiNER stays in the L3 worker thread. |
+| S4 | These rules apply to all models. Old models keep the old L2 NTDB path. mGLiNERx stays in the L3 worker thread. |
 | S5 | Every layer can run alone; any subset of L1, L2 and L3 is allowed. |
 | G4 | A request's gates replace the API key's gates. This is intended. |
 | G5 | `l3` is the one L3 switch. `l3_categories` stays as the ceiling per API key. `l3_policy.enabled` goes. |
@@ -176,7 +176,7 @@ A conditional gate at level `l3` can replace these fields for one model and one 
 | E5 | On Triton the NTDB engine runs in one call per batch (segments, heads, promoters in the engine's order). A parity test against the Rust engine keeps both equal. |
 | E6 | `max_level` is the deepest layer that may run. Request, key and config give the minimum; a request can only lower it. |
 | E7 | Conditional gates are evaluated once, in Core, always (also without a cascade), with request metadata. |
-| E8 | Class/threshold stops are conditional gates. The request-wide early exit becomes the default gate with action `cancel_l3` (today's values); the GLiNER execution gate becomes a conditional gate on `dynamic_pii`. `early_exit` inside one model stays a model setting. |
+| E8 | Class/threshold stops are conditional gates. The request-wide early exit becomes the default gate with action `cancel_l3` (today's values); the dynamic PII execution gate becomes a conditional gate on `dynamic_pii`. `early_exit` inside one model stays a model setting. |
 | E9 | The `l1` and `models` gates apply to Cat and Husky in Core too. |
 | E10 | Tiger Guard runs in Ark as a Core L3 executor in the L3 worker thread. |
 | E11 | One timeout order everywhere: key model, then key category, then the model default. `pipelines` overrides follow it. |

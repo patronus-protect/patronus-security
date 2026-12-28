@@ -14,20 +14,7 @@ third-party works. Their original licenses and attributions are preserved as
 required.
 
 -------------------------------------------------------------------------------
-1. GLiNER ONNX inference engine  (rust/src/gliner_onnx_engine.rs)
--------------------------------------------------------------------------------
-The entity-only GLiNER ONNX inference path is derived from the inference
-contracts of the GLiNER and GLiNER2 projects and the SemplificaAI `gliner2-rs`
-crate.
-
-    GLiNER / GLiNER2 — Apache License 2.0
-    SemplificaAI/gliner2-rs — Apache License 2.0
-
-Licensed under the Apache License, Version 2.0. You may obtain a copy of the
-License at http://www.apache.org/licenses/LICENSE-2.0
-
--------------------------------------------------------------------------------
-2. Detection heuristics  (rust/src/ml/ntdb_executor/heuristics.rs)
+1. Detection heuristics  (rust/src/ml/ntdb_executor/heuristics.rs)
 -------------------------------------------------------------------------------
 Portions of the native detection heuristics are derived from the Apache-2.0
 licensed core of the pipelock project.
@@ -43,7 +30,7 @@ Licensed under the Apache License, Version 2.0. You may obtain a copy of the
 License at http://www.apache.org/licenses/LICENSE-2.0
 
 -------------------------------------------------------------------------------
-3. Prompt-injection rule catalog
+2. Prompt-injection rule catalog
    (ark-core/src/detectors/injection/rules/prompt_armor_95e532e.json)
 -------------------------------------------------------------------------------
 Selected prompt-injection rules are adapted from Prompt Armor at revision
@@ -58,7 +45,7 @@ Licensed under the Apache License, Version 2.0. You may obtain a copy of the
 License at http://www.apache.org/licenses/LICENSE-2.0
 
 -------------------------------------------------------------------------------
-4. Source-derived prompt-injection relationships
+3. Source-derived prompt-injection relationships
    (ark-core/src/detectors/injection/rules/source_derived_p0_0_1_6.json,
     ark-core/src/threat/obfuscation.rs)
 -------------------------------------------------------------------------------
@@ -90,7 +77,7 @@ used under the MIT License; its copyright and permission notice are retained
 here.
 
 -------------------------------------------------------------------------------
-5. Shell-command policies and facts  (ark-core/src/detectors/shell/)
+4. Shell-command policies and facts  (ark-core/src/detectors/shell/)
 -------------------------------------------------------------------------------
 The bundle-default shell policies (`dc_rules.json` in Cat's block, test copy
 `testdata/dc_rules.json`) are translations of
@@ -110,7 +97,7 @@ Licensed under the Apache License, Version 2.0. You may obtain a copy at
 http://www.apache.org/licenses/LICENSE-2.0
 
 -------------------------------------------------------------------------------
-6. mGLiNERx inference engine  (ark-core/src/mglinerx/)
+5. mGLiNERx inference engine  (ark-core/src/mglinerx/)
 -------------------------------------------------------------------------------
 The mGLiNERx engine (word splitting, prompt and span collation, expert routing
 and span decoding) follows the inference contracts of the GLiNER project and of
