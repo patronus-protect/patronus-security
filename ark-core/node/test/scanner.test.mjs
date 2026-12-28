@@ -70,19 +70,31 @@ test("dynamic PII refuses a scan's own config while mGLiNERx is not loaded", () 
 });
 
 test("dynamic PII finds entities through mGLiNERx and a scan narrows its labels", needsModels, () => {
+  // Without pii and dlp, and with one expert: only its graphs are downloaded.
   const scanner = new Scanner({
     categories: ["dynamic_pii"], download: "missing", cache_root: models,
-    dynamic_pii: { labels: ["person", "city"], experts: ["A"] },
+    dynamic_pii: { labels: ["person", "street_address", "city"], experts: ["A"] },
   });
-  const text = "Jane Doe moved from Springfield to Berlin.";
-  const result = (report) => report.native.find((r) => r.category === "dynamic-pii");
-  const all = result(scanner.scan(text));
-  assert.equal(all.class_name, "entities");
-  assert.ok(all.evidence_spans.some((span) => span.label === "person" && span.text === "Jane Doe"));
-  assert.deepEqual(all.layers[0].details.inference_groups[0].experts, ["A"]);
-  const cities = result(scanner.scan(text, { dynamicPii: { labels: ["city"], experts: [] } }));
+  const dir = join(models, "dynamic_pii/mglinerx/onnx/fp16");
+  assert.deepEqual(readdirSync(dir).sort(), ["A.onnx", "model.onnx"]);
+  const text = "Jane Doe lives at Example Street 12, Springfield.";
+  const report = scanner.scan(text);
+  assert.deepEqual(report.native.map((r) => r.category), ["dynamic-pii"]);
+  const [result] = report.native;
+  assert.equal(result.class_name, "entities");
+  assert.deepEqual(result.layers[0].details.inference_groups[0].experts, ["A"]);
+  // Labels as written, byte offsets into the text, masked by redact as they are.
+  const bytes = Buffer.from(text);
+  for (const span of result.evidence_spans) {
+    assert.ok(["person", "street_address", "city"].includes(span.label), span.label);
+    assert.equal(bytes.subarray(span.start_byte, span.end_byte).toString(), span.text);
+  }
+  assert.ok(result.evidence_spans.some((span) => span.label === "person" && span.text === "Jane Doe"));
+  assert.ok(result.evidence_spans.some((span) => span.label === "street_address"));
+  const masked = redact(text, report, { categories: ["dynamic-pii"] });
+  assert.ok(masked.startsWith("[person] lives at [street_address]"), masked);
+  const cities = scanner.scan(text, { dynamicPii: { labels: ["city"], experts: [] } }).native[0];
   assert.ok(cities.evidence_spans.every((span) => span.label === "city"));
-  assert.equal(redact(text, scanner.scan(text), { categories: ["dynamic-pii"] }).includes("Jane Doe"), false);
 });
 
 test("scan without a selection answers sensitive_document from Orca", needsModels, () => {

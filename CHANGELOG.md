@@ -25,7 +25,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   conditional rules), in Rust, Python and Node. It loads only the experts you switch on and
   unloads the model after `l3_ttl_secs` idle seconds (default 300). A single scan can bring its own
   labels and thresholds: `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in
-  Python and `scan(text, { dynamicPii })` in Node. Ark now uses the same code from Ark Core.
+  Python and `scan(text, { dynamicPii })` in Node. Only the shared model and the experts you
+  switch on are downloaded, and the Python preset `privacy_config()` takes `labels`, `experts`,
+  `threshold` and `label_thresholds`. Ark now uses the same code from Ark Core.
 
 ### Changed
 

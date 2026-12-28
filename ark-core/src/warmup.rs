@@ -251,8 +251,12 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
         prepare_tiger_guard_assets(tiger, options)?;
     }
     #[cfg(feature = "wolf")]
-    if config.active_dynamic_pii().is_some() {
-        prepare_mglinerx_assets(config.cache_root.as_deref(), options)?;
+    if let Some(dynamic_pii) = config.active_dynamic_pii() {
+        prepare_mglinerx_assets(
+            config.cache_root.as_deref(),
+            &dynamic_pii.loaded_experts(),
+            options,
+        )?;
     }
     // Cat and Husky only while the gates let them run, as the scanner loads them.
     let execution =
@@ -530,16 +534,18 @@ pub fn prepare_tiger_guard_assets(
     )
 }
 
-/// Prepare mGLiNERx (dynamic PII) below the model cache root `root`: every file of its pin,
-/// downloaded under the policy of `dynamic_pii`. A scanner loads only the experts it runs.
+/// Prepare mGLiNERx (dynamic PII) with `experts` below the model cache root `root`: its
+/// configs, tokenizer and shared graph and the graphs of `experts`, no other expert's
+/// ([`crate::mglinerx::files_for`]), downloaded under the policy of `dynamic_pii`.
 #[cfg(feature = "wolf")]
 pub fn prepare_mglinerx_assets(
     root: Option<&Path>,
+    experts: &[String],
     options: &WarmupOptions,
 ) -> Result<PathBuf, ScanError> {
     crate::mglinerx::MGLINERX.prepare(
         &model_cache_root(root)?,
-        &crate::mglinerx::FILES,
+        &crate::mglinerx::files_for(experts),
         &crate::model_assets::PrepareOptions {
             download: options.download_for(SecurityCategory::DynamicPii),
             generate: true,
@@ -550,6 +556,40 @@ pub fn prepare_mglinerx_assets(
 
 #[cfg(test)]
 mod tests {
+    /// mGLiNERx's prepared files are its shared part and the configured experts' graphs: a
+    /// cache that holds those is complete, and one more expert needs its own graphs.
+    #[cfg(feature = "wolf")]
+    #[test]
+    fn mglinerx_needs_only_the_files_of_the_configured_experts() {
+        use crate::mglinerx::{files_for, MGLINERX};
+        let root =
+            std::env::temp_dir().join(format!("ark-core-mglinerx-files-{}", std::process::id()));
+        let dir = MGLINERX.cache_dir(&root);
+        for file in files_for(&["A".to_string()]) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        MGLINERX.mark_current(&dir).unwrap();
+        let config = |experts: serde_json::Value| -> super::ScannerConfig {
+            serde_json::from_value(serde_json::json!({
+                "categories": ["dynamic_pii"],
+                "cache_root": root,
+                "dynamic_pii": {"labels": ["person"], "experts": experts},
+            }))
+            .unwrap()
+        };
+        super::prepare_assets(&config(serde_json::json!(["A"]))).unwrap();
+        // A gated-off expert needs no files either.
+        let mut gated = config(serde_json::json!(["A", "K"]));
+        gated.gates = gated
+            .gates
+            .with_model(&crate::mglinerx::expert_gate("K"), false);
+        super::prepare_assets(&gated).unwrap();
+        let error = super::prepare_assets(&config(serde_json::json!(["A", "K"]))).unwrap_err();
+        assert!(matches!(error, crate::ScanError::Asset(_)), "{error}");
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[cfg(all(feature = "download", unix, not(target_os = "macos")))]
     #[test]

@@ -759,8 +759,8 @@ Rules find identifiers with a fixed form (Step 3). Names, cities and street addr
 The category `dynamic_pii` runs **mGLiNERx**, a multilingual transformer at L3, for the labels
 you choose (`person`, `city`, `street address`, `organization`, …). It needs the default
 (`wolf`) feature and about 360 MiB of model files, downloaded on first use with
-`"download": "missing"`. By default it loads only its shared graph. Each expert you list in
-`experts` adds one graph (Step 8 of [Find personal data](../how-to/find-personal-data.md) lists
+`"download": "missing"`. By default it downloads and loads only its shared graph. Each expert
+you list in `experts` adds its two graphs (Step 8 of [Find personal data](../how-to/find-personal-data.md) lists
 them), and a scan can bring its own labels.
 
 === "Python"

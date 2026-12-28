@@ -20,7 +20,9 @@ pub mod words;
 #[cfg(feature = "wolf")]
 mod engine;
 #[cfg(feature = "wolf")]
-pub use engine::{Document, Graphs, Mglinerx, SharedInputs, SharedOutputs, FILES, MGLINERX};
+pub use engine::{
+    files_for, Document, Graphs, Mglinerx, SharedInputs, SharedOutputs, FILES, MGLINERX,
+};
 #[cfg(feature = "wolf")]
 mod runtime;
 #[cfg(feature = "wolf")]

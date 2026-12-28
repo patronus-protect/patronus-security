@@ -70,6 +70,23 @@ pub const FILES: [&str; 24] = [
     "onnx/fusion/K.onnx",
 ];
 
+/// The files of [`FILES`] a model with `experts` loads: the configs, the tokenizer, the shared
+/// graph and both graphs of each of `experts`, and no other expert's.
+pub fn files_for(experts: &[String]) -> Vec<&'static str> {
+    FILES
+        .into_iter()
+        .filter(|file| {
+            // An expert's graphs are `onnx/<kind>/<id>.onnx`.
+            let expert = file
+                .strip_prefix("onnx/")
+                .filter(|_| *file != SHARED_GRAPH)
+                .and_then(|graph| graph.rsplit_once('/'))
+                .and_then(|(_, name)| name.strip_suffix(".onnx"));
+            expert.is_none_or(|id| experts.iter().any(|expert| expert == id))
+        })
+        .collect()
+}
+
 /// The inputs of the shared graph for one window of `words` words and `labels` labels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedInputs {
@@ -645,6 +662,24 @@ mod tests {
         assert_eq!(FILES.to_vec(), expected);
     }
 
+    #[test]
+    fn a_model_with_some_experts_needs_only_their_graphs() {
+        let base = [
+            "experts.json",
+            "gliner_config.json",
+            "tokenizer.json",
+            "onnx/fp16/model.onnx",
+        ];
+        assert_eq!(files_for(&[]), base);
+        let experts = ["K".to_string(), "A".to_string()];
+        let mut expected = base.to_vec();
+        expected.extend(["onnx/fp16/A.onnx", "onnx/fusion/A.onnx"]);
+        expected.extend(["onnx/fp16/K.onnx", "onnx/fusion/K.onnx"]);
+        assert_eq!(files_for(&experts), expected);
+        let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
+        assert_eq!(files_for(&all), FILES);
+    }
+
     /// Graphs that answer nothing: a model directory without graph files loads through them.
     struct NoGraphs;
 
@@ -729,15 +764,16 @@ mod tests {
     #[ignore = "downloads the pinned mGLiNERx (FP16, every expert) into the model cache"]
     fn pinned_model_matches_the_reference_loader() {
         use serde_json::Value;
+        let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
         let dir = crate::warmup::prepare_mglinerx_assets(
             None,
+            &all,
             &crate::WarmupOptions {
                 download: crate::DownloadPolicy::Missing,
                 ..Default::default()
             },
         )
         .unwrap();
-        let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
         let mut model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
         assert_eq!(model.loaded().collect::<Vec<_>>(), routing::EXPERT_IDS);
         let reference: Value =
