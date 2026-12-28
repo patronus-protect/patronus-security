@@ -13,9 +13,9 @@ use patronus_ark_core::{deprecation::map_without_removed_keys, ScannerConfig};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    check_l3_categories, CacheEncryptionConfig, CacheWriteMode, DynamicPiiConfig, ExactCacheConfig,
-    L3Strategy, MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig,
-    ScanGateMatrix, SecurityCategory, SecurityLevel,
+    check_l3_categories, CacheEncryptionConfig, CacheWriteMode, ExactCacheConfig, L3Strategy,
+    MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig, ScanGateMatrix,
+    SecurityCategory, SecurityLevel,
 };
 
 /// The default of `queue_workers`.
@@ -24,7 +24,8 @@ const DEFAULT_QUEUE_WORKERS: usize = 2;
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 /// [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 /// `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
-/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`) with the same
+/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`, `dynamic_pii`,
+/// `l3_ttl_secs`) with the same
 /// meaning, plus Ark's own keys. Ark accepts every category, not only Core's
 /// text-scan ones; its own ONNX models run on Core's `execution_backend` and
 /// `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
@@ -56,8 +57,6 @@ pub struct GatewayConfig {
     /// The number of L1/L2 queue workers, started with the first queued
     /// request. Default 2; must be positive.
     pub queue_workers: usize,
-    /// The `dynamic_pii` (mGLiNERx) pipeline's config.
-    pub dynamic_pii: DynamicPiiConfig,
     /// The exact decision cache (key `cache`): `storage_location`,
     /// `encryption_key_hex`, `entry_ttl_ms` (its deprecated alias
     /// `entry_ttl_seconds` still reads), `memory_max_entries`,
@@ -67,10 +66,6 @@ pub struct GatewayConfig {
         serialize_with = "serialize_cache"
     )]
     pub cache: ExactCacheConfig,
-    /// Idle seconds before a session of Ark's own L3 models or mGLiNERx is
-    /// evicted; `-1` keeps loaded sessions resident. Unset reads
-    /// `PATRONUS_L3_TTL_SECS` (default 300).
-    pub l3_ttl_secs: Option<i64>,
     /// The graph of Ark's own L3 models (Wolf has `wolf.precision`; mGLiNERx
     /// always runs FP16): `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
     pub l3_precision: Option<L3Precision>,
@@ -336,9 +331,7 @@ impl Default for GatewayConfig {
             ntdb_operating_point: NtdbOperatingPoint::default(),
             onnx_batch_mode: None,
             queue_workers: DEFAULT_QUEUE_WORKERS,
-            dynamic_pii: DynamicPiiConfig::default(),
             cache: ExactCacheConfig::default(),
-            l3_ttl_secs: None,
             l3_precision: None,
             l3_threads: None,
             triton: L3TritonConfig::default(),
@@ -412,13 +405,12 @@ impl GatewayConfig {
                 .set_wolf(wolf.clone())
                 .map_err(|error| format!("wolf: {error}"))?;
         }
-        if let Some(secs) = self.l3_ttl_secs {
-            crate::ml::onnx::l3_ttl_from_key(secs)?;
-        }
+        patronus_ark_core::l3_ttl(self.core.l3_ttl_secs)?;
         if self.l3_threads == Some(0) {
             return Err("l3_threads must be positive when set".into());
         }
-        self.dynamic_pii
+        self.core
+            .dynamic_pii
             .clone()
             .validated()
             .map(drop)
@@ -1027,7 +1019,7 @@ mod tests {
         }))
         .unwrap();
         config.validate().unwrap();
-        assert_eq!(config.l3_ttl_secs, Some(-1));
+        assert_eq!(config.core.l3_ttl_secs, Some(-1));
         assert_eq!(config.l3_precision, Some(L3Precision::Fp16));
         assert_eq!(config.l3_threads, Some(4));
         assert_eq!(
@@ -1051,14 +1043,14 @@ mod tests {
         assert_eq!(written["triton"]["mglinerx"]["timeout_ms"], 900);
         assert_eq!(written["wolf"]["triton"]["url"], "http://wolf.test");
         let read_back = parse(written).unwrap();
-        assert_eq!(read_back.l3_ttl_secs, config.l3_ttl_secs);
+        assert_eq!(read_back.core.l3_ttl_secs, config.core.l3_ttl_secs);
         assert_eq!(read_back.l3_precision, config.l3_precision);
         assert_eq!(read_back.l3_threads, config.l3_threads);
         assert_eq!(read_back.triton, config.triton);
         assert_eq!(read_back.core.wolf, config.core.wolf);
         // Unset keys stay unset, so each reads its variable.
         let unset = parse(serde_json::json!({})).unwrap();
-        assert_eq!(unset.l3_ttl_secs, None);
+        assert_eq!(unset.core.l3_ttl_secs, None);
         assert_eq!(unset.l3_precision, None);
         assert_eq!(unset.triton, L3TritonConfig::default());
         assert_eq!(

@@ -411,8 +411,8 @@ raises an error instead of silently returning no result.
             SecurityLevel::L3,
         );
         config.core.download = DownloadPolicy::Missing;
-        config.dynamic_pii.labels = ["person", "street address", "city"].map(String::from).to_vec();
-        config.dynamic_pii.threshold = 0.5;
+        config.core.dynamic_pii.labels = ["person", "street address", "city"].map(String::from).to_vec();
+        config.core.dynamic_pii.threshold = 0.5;
         let mut scanner = SecurityGateway::new(config).expect("valid config");
         scanner.warmup().expect("warmup");
 

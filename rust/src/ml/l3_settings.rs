@@ -38,8 +38,7 @@ pub(crate) struct L3ModelSettings {
 impl L3ModelSettings {
     /// The idle TTL of a session: `l3_ttl_secs`, else `PATRONUS_L3_TTL_SECS`, else 300 s.
     pub(crate) fn ttl(&self) -> Result<Duration, String> {
-        self.ttl_secs
-            .map_or_else(super::onnx::l3_ttl, super::onnx::l3_ttl_from_key)
+        patronus_ark_core::l3_ttl(self.ttl_secs)
     }
 
     /// Whether the models load their fp16 graph: `l3_precision`, else
