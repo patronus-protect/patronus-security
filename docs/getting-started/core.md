@@ -207,8 +207,8 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
     Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
     ```
 
-`redact` replaces every evidence span with its label (of every category in the report, or of
-the `categories` you pass) and merges overlapping spans; the report must come from scanning exactly this text. In Rust it takes the
+`redact` replaces every evidence span with its label (of the privacy categories `pii`, `dlp`
+and `dynamic_pii`, or of the `categories` you pass) and merges overlapping spans; the report must come from scanning exactly this text. In Rust it takes the
 report's `native` list as JSON, so add `serde_json = "1"` to your `Cargo.toml`. Spans carry
 character offsets (`start_char`, for Python strings) and UTF-8 byte offsets (`start_byte`, for
 Rust strings); this message is plain ASCII, so both are the same here. A native result also carries `model` (which detector produced
@@ -779,7 +779,7 @@ them), and a scan can bring its own labels.
     for result in report["native"]:
         for span in result["evidence_spans"]:
             print(f'{result["category"]:<12} {span["label"]:<15} {span["text"]!r}  score {span["score"]:.3f}')
-    print(redact(text, report))  # every category, the dynamic-pii names too
+    print(redact(text, report))  # the privacy categories, the dynamic-pii names too
 
     # This scan only: other labels, its own thresholds.
     report = scanner.scan(text, dynamic_pii={"labels": ["city"], "threshold": 0.8})

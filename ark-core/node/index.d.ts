@@ -38,7 +38,8 @@ export interface ToolOptions {
 export interface RedactOptions {
   /**
    * Categories whose findings are replaced, spelled as in the config or the report
-   * (`dynamic_pii` or `dynamic-pii`); default: every category of the report.
+   * (`dynamic_pii` or `dynamic-pii`); default: the privacy categories `pii`, `dlp` and
+   * `dynamic_pii`. Attack classes are masked only when named.
    */
   categories?: Array<string>
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */

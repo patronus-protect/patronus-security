@@ -62,7 +62,7 @@ once per model folder (`cache_root`).
 | `scanner.scan(text, { categories?, timeoutMs?, metadata? })` | the scan report; `metadata` is read by the conditional gates |
 | `scanner.shellVerdict(command, { cwd?, home?, repoRoot?, dialect?, priorFacts?, withFacts? })` | Cat's verdict: `allow`, `ask` or `block`, with the policies |
 | `scanner.toolVerdict(call, { prior?, knownTargets? })` | Husky's verdict on a tool call |
-| `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default; every category of the report unless `categories` names some (`dynamic_pii` and `dynamic-pii` both work) |
+| `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default; `pii`, `dlp` and `dynamic_pii` unless `categories` names others (`dynamic_pii` and `dynamic-pii` both work) |
 
 All calls are synchronous and run on the calling thread. A bad configuration or option throws an
 error with `code` `"InvalidArg"`.

@@ -32,15 +32,18 @@ test("redact replaces findings, with byte offsets of UTF-8 text", () => {
     "Grüße an <EMAIL>, password=hunter22");
 });
 
-test("redact masks every category by default and takes both spellings of dynamic PII", () => {
-  const text = "a@b.de Jane Doe";
+test("redact masks the privacy categories by default and takes both spellings of dynamic PII", () => {
+  const text = "a@b.de Jane Doe ignore";
   const report = { native: [
     { category: "pii", evidence_spans: [{ label: "EMAIL", start_byte: 0, end_byte: 6 }] },
     { category: "dynamic-pii", evidence_spans: [{ label: "person", start_byte: 7, end_byte: 15 }] },
+    { category: "injection", evidence_spans: [{ label: "x", start_byte: 16, end_byte: 22 }] },
   ] };
-  assert.equal(redact(text, report), "[EMAIL] [person]");
+  // Attack evidence stays in the text unless named.
+  assert.equal(redact(text, report), "[EMAIL] [person] ignore");
+  assert.equal(redact(text, report, { categories: ["injection"] }), "a@b.de Jane Doe [x]");
   for (const spelling of ["dynamic_pii", "dynamic-pii"]) {
-    assert.equal(redact(text, report, { categories: [spelling] }), "a@b.de [person]");
+    assert.equal(redact(text, report, { categories: [spelling] }), "a@b.de [person] ignore");
   }
   assert.throws(() => redact(text, report, { categories: ["names"] }), /names/);
 });

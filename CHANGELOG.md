@@ -31,11 +31,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
-- **`redact` masks every category by default (Ark Core, breaking):** without `categories`,
-  `redact` in Python and Node now masks the findings of every category in the report, not only
-  `pii` and `dlp`, so names found by `dynamic_pii` are masked too. `categories` takes the
+- **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
+  and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
+  `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
   config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
-  an error. Rust adds `redaction::redact_all`.
+  an error. Rust adds `redaction::PRIVACY_CATEGORIES`.
 - **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
   data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
   cache folder `dynamic_pii/mglinerx`, about 360 MiB); its result `model` and its gate and policy

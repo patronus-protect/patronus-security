@@ -19,11 +19,17 @@ struct Span {
     end_byte: usize,
 }
 
+/// The categories `redact` masks when the caller names none: the ones that
+/// find personal and confidential data. Attack classes (`injection`,
+/// `tool_poisoning`, ...) stay in the text unless named; `sensitive_document`
+/// carries no evidence spans.
+pub const PRIVACY_CATEGORIES: [&str; 3] = ["pii", "dlp", "dynamic_pii"];
+
 /// `text` with every evidence span of `categories` in `native` (a scan
 /// report's `native` list, as JSON) replaced by `replacement`, in which
 /// `{label}` stands for the span's label. A category may be spelled as in the
 /// config or as in the report (`dynamic_pii` or `dynamic-pii`); an unknown one is
-/// refused.
+/// refused. The bindings pass [`PRIVACY_CATEGORIES`] when the caller names none.
 ///
 /// `native` must come from scanning exactly `text`. Overlapping spans become
 /// one replacement with the label of the span that starts first (the longer
@@ -38,35 +44,14 @@ pub fn redact(
         .iter()
         .map(|category| category.parse::<SecurityCategory>())
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    redact_spans(text, native, Some(&categories), replacement)
-}
-
-/// [`redact`] of every category of `native`: what the bindings' `redact` does
-/// without `categories`, so a finding of a category switched on later is masked too.
-pub fn redact_all(
-    text: &str,
-    native: &serde_json::Value,
-    replacement: &str,
-) -> std::result::Result<String, String> {
-    redact_spans(text, native, None, replacement)
-}
-
-fn redact_spans(
-    text: &str,
-    native: &serde_json::Value,
-    categories: Option<&[SecurityCategory]>,
-    replacement: &str,
-) -> std::result::Result<String, String> {
     let results = Vec::<Result>::deserialize(native).map_err(|error| format!("native: {error}"))?;
     let mut spans: Vec<Span> = results
         .into_iter()
         .filter(|result| {
-            categories.is_none_or(|categories| {
-                result
-                    .category
-                    .parse::<SecurityCategory>()
-                    .is_ok_and(|category| categories.contains(&category))
-            })
+            result
+                .category
+                .parse::<SecurityCategory>()
+                .is_ok_and(|category| categories.contains(&category))
         })
         .flat_map(|result| result.evidence_spans)
         .collect();
@@ -125,20 +110,26 @@ mod tests {
     }
 
     #[test]
-    fn every_category_by_default_and_both_spellings_of_a_category() {
+    fn privacy_categories_by_default_and_both_spellings_of_a_category() {
         let native = json!([
             {"category": "pii", "evidence_spans": [span("EMAIL", 0, 6)]},
             {"category": "dynamic-pii", "evidence_spans": [span("person", 7, 15)]},
+            {"category": "injection", "evidence_spans": [span("x", 16, 22)]},
         ]);
-        let text = "a@b.de Jane Doe";
+        let text = "a@b.de Jane Doe ignore";
+        // The privacy categories mask the names too and leave the attack's evidence.
         assert_eq!(
-            redact_all(text, &native, "[{label}]").unwrap(),
-            "[EMAIL] [person]"
+            redact(text, &native, &PRIVACY_CATEGORIES, "[{label}]").unwrap(),
+            "[EMAIL] [person] ignore"
+        );
+        assert_eq!(
+            redact(text, &native, &["injection"], "[{label}]").unwrap(),
+            "a@b.de Jane Doe [x]"
         );
         for spelling in ["dynamic_pii", "dynamic-pii"] {
             assert_eq!(
                 redact(text, &native, &[spelling], "[{label}]").unwrap(),
-                "a@b.de [person]"
+                "a@b.de [person] ignore"
             );
         }
         assert!(redact(text, &native, &["names"], "[{label}]")
