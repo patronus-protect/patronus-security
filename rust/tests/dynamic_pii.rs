@@ -561,8 +561,8 @@ fn mglinerx_opens_on_the_workers_backend() {
     assert!(error.contains("GPU"), "{error}");
 }
 
-/// A dynamic PII job stops at its inference budget (`timeout_ms`): a text of many windows does
-/// not run to its end after the budget has passed.
+/// A dynamic PII job stops at its inference budget (`timeout_ms`): a text of many windows ends
+/// with the deadline instead of running to its end.
 #[test]
 #[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
 fn a_dynamic_pii_job_stops_at_its_inference_budget() {
@@ -580,12 +580,13 @@ fn a_dynamic_pii_job_stops_at_its_inference_budget() {
         .unwrap();
     gateway.warmup().unwrap();
     let text = "Jane Doe met John Smith in Berlin. ".repeat(60);
-    let results = gateway
-        .scan_category(SecurityCategory::DynamicPii, &text)
-        .native;
-    assert_eq!(results.len(), 1);
-    assert_ne!(results[0].class_name, "entities", "{:?}", results[0]);
-    assert!(results[0].evidence_spans.is_empty());
+    let request = gateway.enqueue(ScanRequest::new(text)).unwrap();
+    // Without the budget the job runs every window and completes.
+    let completion = completion_for(&gateway, &request);
+    assert!(
+        format!("{completion:?}").contains("scan deadline exceeded"),
+        "{completion:?}"
+    );
 }
 
 #[test]
