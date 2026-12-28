@@ -127,12 +127,12 @@ pub fn raw_spans(shared: &Shared<'_>, cuts: &[f32]) -> Result<Scores, String> {
     let mut raw = Scores::new();
     for first in 0..shared.words {
         for width in 0..MAX_WIDTH.min(shared.words - first) {
-            for label in 0..shared.labels {
+            for (label, &cut) in cuts.iter().enumerate() {
                 let logit = fused_logit(
                     shared.span_logit(first, width, label),
                     shared.presence[label],
                 );
-                if f64::from(logit) >= cuts[label] {
+                if f64::from(logit) >= cut {
                     raw.insert((first, first + width, label), sigmoid(logit));
                 }
             }
