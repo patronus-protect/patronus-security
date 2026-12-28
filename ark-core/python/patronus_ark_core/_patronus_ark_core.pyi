@@ -56,8 +56,8 @@ def seed_word_list(name: str) -> list[str]:
     """Words of `bip39_<language>` or `monero_english`, in list order."""
     ...
 
-def redact(text: str, native: list[NativeResult], categories: list[str], replacement: str) -> str:
-    """`text` with the evidence spans of `categories` in `native` replaced; use `patronus_ark_core.redact`."""
+def redact(text: str, native: list[NativeResult], categories: list[str] | None, replacement: str) -> str:
+    """`text` with the evidence spans of `categories` (the privacy categories when `None`) in `native` replaced; use `patronus_ark_core.redact`."""
     ...
 
 def normalize_text(text: str, configs: dict[str, bool] | None = None) -> str:
