@@ -15,8 +15,8 @@ Strategy-specific files are written below
   Runs once L2-only and, when `max_level` is `l3`, once more with L3
   promotions/executions enabled.
 - `dynamic_pii_result.json` — exact-span NER precision/recall/F1 for the
-  classification-aware GLiNER label map plus latency for requests where L2,
-  L3, and GLiNER all execute.
+  classification-aware dynamic PII label map plus latency for requests where
+  L2, L3, and mGLiNERx all execute.
 - `native_l1_result.json` — native L1 latency on exact 10 KB texts for all
   configured injection detectors plus isolated DLP, PII, and MCP policy runs.
 - `load_result.json` — one producer submits texts through `enqueue` as both a
@@ -1288,7 +1288,7 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
             )
     if dynamic_pii and dynamic_pii["enabled"]:
         quality = dynamic_pii["quality"]
-        print("== GLiNER NER ==")
+        print("== Dynamic PII (mGLiNERx) ==")
         print(
             f"  {quality['samples']} samples, precision {quality['precision']:.3f}, "
             f"recall {quality['recall']:.3f}, F1 {quality['f1']:.3f}, "
@@ -1304,7 +1304,7 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
                 else ""
             )
             print(
-                f"  L2+L3+GLiNER: {combined['l2_l3_gliner_samples']} samples, "
+                f"  L2+L3+mGLiNERx: {combined['l2_l3_gliner_samples']} samples, "
                 f"total avg {combined['total_latency']['avg_ms']:.1f} ms, "
                 f"p95 {combined['total_latency']['p95_ms']:.1f} ms{memory_note}"
             )

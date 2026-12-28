@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Measured, classification-aware entity labels for GLiNER.
+"""Classification-aware entity labels of the local benchmark's dynamic PII run.
 
 Native L1 owns deterministic values such as email, IP, IBAN, BIC and phone
-numbers. GLiNER covers semantic PII and context-dependent identifiers. The
-labels below are canonical API names; the runtime replaces underscores with
-spaces only for GLiNER inference and restores the canonical name on output.
+numbers. Dynamic PII (mGLiNERx) covers semantic PII and context-dependent
+identifiers. The labels below are canonical API names; the runtime replaces
+underscores with spaces only for inference and restores the canonical name on
+output.
 
-Two calibration sources feed the thresholds below:
+The labels, thresholds and sweeps below were measured with GLiNER small v2.5
+(edge), the dynamic PII model before mGLiNERx, and are not measured again with
+mGLiNERx yet. mGLiNERx keeps no mention below 0.5, so no threshold here is lower.
+Two calibration sources fed the thresholds below:
 
 * The original synthetic sweep uses five positive and ten hard-negative texts
   per candidate; see ``benchmark_data/dynamic_pii_threshold_sweep.jsonl`` and

@@ -44,7 +44,7 @@ def _benchmark_markdown(
         lines.extend(
             [
                 "",
-                "## GLiNER NER",
+                "## Dynamic PII (mGLiNERx)",
                 "",
                 "Entity matches require the same label and exact character offsets.",
                 "",
@@ -88,15 +88,15 @@ def _benchmark_markdown(
             lines.extend(
                 [
                     "",
-                    "### L2 + L3 + GLiNER latency",
+                    "### L2 + L3 + mGLiNERx latency",
                     "",
                     "Only requests that produced an injection L2 fallback, an injection L3 "
-                    "result, and a GLiNER result contribute to these latency values.",
+                    "result, and a dynamic PII result contribute to these latency values.",
                     "RAM is measured in a fresh process configured only for `injection` and "
                     "`dynamic-pii`. `From start` uses that process before its gateway is built; "
                     "`joint delta` starts after both model sessions are warmed.",
                     "",
-                    "| Samples | Joint samples | Total avg/p95 | L2 avg/p95 | L3 avg/p95 | GLiNER avg/p95 | GLiNER queue avg/p95 | Peak RSS | From start | Joint delta |",
+                    "| Samples | Joint samples | Total avg/p95 | L2 avg/p95 | L3 avg/p95 | mGLiNERx avg/p95 | mGLiNERx queue avg/p95 | Peak RSS | From start | Joint delta |",
                     "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
                     f"| {combined['samples']} | {combined['l2_l3_gliner_samples']} | "
                     f"{value(combined['total_latency'])}/{value(combined['total_latency'], 'p95_ms')} ms | "

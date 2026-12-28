@@ -119,7 +119,7 @@ pipeline:
   # them (list them next to yours to keep them; docs/reference/configuration.md
   # shows them). A conditional gate on `dynamic-pii` decides whether mGLiNERx
   # runs (it replaces the old `dynamic_pii.execution_gate`); the defaults leave
-  # GLiNER to it, e.g. GLiNER only on an L3 injection attack:
+  # mGLiNERx to it, e.g. mGLiNERx only on an L3 injection attack:
   #   conditional:
   #     - {level: l3, pipeline: dynamic-pii, when: {result: {pipeline: injection, classes: [attack], level: L3}}}
   # Set conditional gates only when a caller's policy should skip a layer.

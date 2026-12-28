@@ -38,7 +38,7 @@ uncertain minority. This is the single most important performance property of th
 
 An L3 ONNX session is built the first time a scan reaches that model, then held resident in RAM
 until its idle TTL evicts it (see [ONNX transformers](models-and-ntdb.md#onnx-transformers-the-l3-format)).
-The one exception is `dynamic-pii`: its GLiNER session is warmed eagerly during `warmup()`, before
+The one exception is `dynamic-pii`: its mGLiNERx sessions are warmed eagerly during `warmup()`, before
 any request, then follows the same idle-TTL eviction.
 
 Model weights are memory-mapped from the `model.onnx.data` file that asset preparation writes
@@ -52,7 +52,7 @@ space as before; keep both files together when you copy a cache.
 The optional [model-output cache](architecture.md#the-model-output-cache) is the largest latency
 lever for repetitive traffic: an exact-chunk hit returns stored logits from RAM in microseconds
 instead of running the transformer (tens of milliseconds), and a close L2-embedding match can
-propagate a non-safe verdict without any L3 inference. The `dynamic-pii` GLiNER pipeline reuses
+propagate a non-safe verdict without any L3 inference. The `dynamic-pii` mGLiNERx pipeline reuses
 exact chunks the same way. To turn it on, see [Configure caching](../how-to/configure-caching.md).
 
 ## Execution backend and threading

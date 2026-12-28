@@ -10,9 +10,8 @@ auth:
       key_hash: "sha256:3d46dab01df11228e2ccf88613ed995487c65cba309568731273f0988e5416b1"
 
 pipeline:
-  # Download every model of this release, including Wolf and GLiNER for their
-  # tokenizers; the Dockerfile then deletes their graphs, which run on the remote
-  # L3 server.
+  # Download every model of this release; the Dockerfile then keeps only the Wolf
+  # graphs the image serves.
   categories: ["injection", "dlp", "pii", "sensitive_document", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "routing", "dynamic-pii", "shell_command"]
   max_level: "L3"
   l3_strategy: dedicated

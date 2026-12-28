@@ -28,8 +28,8 @@ RUN cargo build --locked --release -p ark-api --bins
 
 # ---- assets -----------------------------------------------------------------
 # Download the revision-pinned models of this release into the image, so the
-# runtime container never needs network access to serve requests. GLiNER runs on
-# the remote L3 server: only its tokenizer and metadata stay. Wolf Small keeps two
+# runtime container never needs network access to serve requests. Dynamic PII's
+# mGLiNERx keeps its FP16 graphs: it runs on the worker's CPU. Wolf Small keeps two
 # graphs:
 # - fp32 (config.build.yaml), the export Triton serves: a worker on Triton
 #   (deploy/worker.template.yaml) names it and reads its token embeddings for

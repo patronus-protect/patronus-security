@@ -1213,8 +1213,7 @@ differences:
 
 Configured mGLiNERx labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,
-card) stay native L1 heuristics. See
-[`gliner_category_map.py`](https://github.com/patronus-protect/patronus-security/blob/main/python/patronus_ark/gliner_category_map.py).
+card) stay native L1 heuristics.
 
 The first detected Dynamic PII entity is emitted immediately as a `provisional` queue event. It
 contains `details.partial_result = true`, `details.provisional = true`, and one evidence span. The
