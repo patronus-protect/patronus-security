@@ -9,7 +9,8 @@ output.
 
 The labels, thresholds and sweeps below were measured with GLiNER small v2.5
 (edge), the dynamic PII model before mGLiNERx, and are not measured again with
-mGLiNERx yet. mGLiNERx keeps no mention below 0.5, so no threshold here is lower.
+mGLiNERx yet. mGLiNERx reports no mention below 0.5, so a threshold here below 0.5
+keeps every mention it reports.
 Two calibration sources fed the thresholds below:
 
 * The original synthetic sweep uses five positive and ten hard-negative texts

@@ -24,7 +24,7 @@ dedicated vs multi L3, and where versions are pinned. Other pages link here for 
 | **Orca Sonar** | L3, Ark | `sensitive_document` | Document classification for DLP / sensitive-document routing. |
 | **Panther Read** | L3, Ark | `routing` | User-intent / request-routing classification. |
 | **Lion Warden** | L3, Ark | several (unified) | Single multi-head model serving several categories from one inference. |
-| **mGLiNERx** | L3, Ark | `dynamic-pii` | Multilingual entity extraction for labels you choose, with exact spans; ten experts for specialist labels. |
+| **mGLiNERx** | L3, Ark | `dynamic-pii` | Multilingual entity extraction for labels you choose, with exact spans; ten optional experts for specialist labels. |
 
 All downloaded models are published under the [`patronus-studio`](https://huggingface.co/patronus-studio)
 Hugging Face organization and each carries its own model card with training data, benchmarks,

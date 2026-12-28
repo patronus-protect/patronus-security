@@ -196,7 +196,7 @@ on-disk form once. See [Manage model assets](../how-to/manage-assets.md) and
 
 ## Deployment shape
 
-![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
+![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine, mGLiNERx or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
 
 - **In process:** your application builds a `SecurityGateway` (Python or Rust) and everything
   above runs in its process.
@@ -206,8 +206,7 @@ on-disk form once. See [Manage model assets](../how-to/manage-assets.md) and
   their answers; it and `ark-api` only distribute work, they never decide (see
   [Spread scans over several hosts](../how-to/deploy-coordinator.md)).
 - **GPU:** L3 models run in the worker's process by default. A deployment can serve Wolf, the
-  layered NTDB engine and the unified model from an NVIDIA Triton server instead (mGLiNERx
-  always runs on the worker's CPU); the
+  layered NTDB engine, mGLiNERx and the unified model from an NVIDIA Triton server instead; the
   worker then keeps tokenizing, windowing and deciding, and only the model runs on Triton (see
   the [L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 

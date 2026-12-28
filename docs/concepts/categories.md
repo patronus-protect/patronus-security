@@ -21,7 +21,7 @@ models (Wolf Defender, Tiger Guard); L2 and the other L3 models are Ark only.
 | `injection` | Is this a prompt-injection attempt? | Native rules; `instruction_injection` model (opt-in) | ✅ | Wolf Defender (Small, Base or Edge; Ark Core and Ark), or Lion Warden with `l3_strategy="multi"` |
 | `dlp` | Does this contain credentials, secrets, or sensitive business identifiers/content? | Native rules | — | — |
 | `pii` | Does this contain checksum-validated or field-bound identifiers (personal, payment, document and business ids)? | Native rules | — | — |
-| `dynamic-pii` | Which named entities (labels you choose) appear, with exact spans? | — | — | mGLiNERx (FP16, ten experts) |
+| `dynamic-pii` | Which named entities (labels you choose) appear, with exact spans? | — | — | mGLiNERx (FP16, with the experts you switch on) |
 | `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar, or Lion Warden (`multi`); with `routing` on, Orca Sonar Commander's topics on L1 |
 | `routing` | What is the operational intent of the request? | — | ✅ | Panther Read, or Lion Warden (`multi`) |
 | `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | Cat model + Cedar policies | — | — |
