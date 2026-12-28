@@ -221,6 +221,13 @@ pub struct Document {
 }
 
 impl Document {
+    /// The words that lie inside the bytes `bytes`.
+    pub fn words_in(&self, bytes: Range<usize>) -> Range<usize> {
+        let start = self.words.partition_point(|word| word.start < bytes.start);
+        let end = self.words.partition_point(|word| word.end <= bytes.end);
+        start..end.max(start)
+    }
+
     /// The bytes of the words `words`.
     pub fn bytes(&self, words: Range<usize>) -> Range<usize> {
         if words.is_empty() {
@@ -453,18 +460,29 @@ impl Mglinerx {
         Document { words, tokens }
     }
 
-    /// The windows of `document` for `labels`: word ranges of at most `max_words` words that fit
-    /// the model with the prompt, neighbours sharing up to `overlap` words.
+    /// The windows over the words `words` of `document` for `labels`: word ranges of at most
+    /// `max_words` words that fit the model with the prompt, neighbours sharing up to `overlap`
+    /// words.
     pub fn windows(
         &self,
         document: &Document,
+        words: Range<usize>,
         labels: &[String],
         max_words: usize,
         overlap: usize,
     ) -> Result<Vec<Range<usize>>, ScanError> {
         let prompt = self.prompt(labels)?;
-        let counts: Vec<usize> = document.tokens.iter().map(Vec::len).collect();
-        windows::plan(&counts, prompt.word_budget(), max_words, overlap).map_err(ScanError::Config)
+        let counts: Vec<usize> = document.tokens[words.clone()]
+            .iter()
+            .map(Vec::len)
+            .collect();
+        Ok(
+            windows::plan(&counts, prompt.word_budget(), max_words, overlap)
+                .map_err(ScanError::Config)?
+                .into_iter()
+                .map(|window| window.start + words.start..window.end + words.start)
+                .collect(),
+        )
     }
 
     /// The mentions of `document`, split into windows as [`Self::windows`] and merged by score
@@ -479,7 +497,13 @@ impl Mglinerx {
     ) -> Result<Vec<Entity>, ScanError> {
         let document = self.document(text);
         let mut entities = Vec::new();
-        for window in self.windows(&document, labels, max_words, overlap)? {
+        for window in self.windows(
+            &document,
+            0..document.words.len(),
+            labels,
+            max_words,
+            overlap,
+        )? {
             entities.extend(self.predict(&document, window, labels, routes)?);
         }
         Ok(decode::flat(entities))
@@ -654,6 +678,21 @@ mod tests {
     }
 
     #[test]
+    fn the_words_inside_a_byte_range_are_those_it_holds_whole() {
+        let text = "Anna lives in Berlin now";
+        let document = Document {
+            words: words::split(text),
+            tokens: Vec::new(),
+        };
+        assert_eq!(document.words_in(0..text.len()), 0..5);
+        assert_eq!(document.words_in(5..20), 1..4);
+        assert_eq!(document.bytes(1..4), 5..20);
+        // A range that cuts words keeps only the whole ones; one inside a word holds none.
+        assert_eq!(document.words_in(6..16), 2..3);
+        assert!(document.words_in(1..3).is_empty());
+    }
+
+    #[test]
     fn a_directory_with_other_experts_is_refused() {
         let dir = config_dir("experts");
         assert!(Mglinerx::check_dir(&dir).is_ok());
@@ -815,8 +854,9 @@ mod tests {
     ) {
         let copies = 40;
         let long = vec![text; copies].join(" ");
+        let document = model.document(&long);
         let windows = model
-            .windows(&model.document(&long), labels, 64, 16)
+            .windows(&document, 0..document.words.len(), labels, 64, 16)
             .unwrap();
         assert!(windows.len() > copies / 2, "{} windows", windows.len());
         let found = model
