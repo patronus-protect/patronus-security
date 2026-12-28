@@ -78,3 +78,19 @@ schema. Policies are evaluated with the Cedar policy engine.
 
 Licensed under the Apache License, Version 2.0. You may obtain a copy at
 http://www.apache.org/licenses/LICENSE-2.0
+
+-------------------------------------------------------------------------------
+4. mGLiNERx inference engine  (ark-core/src/mglinerx/)
+-------------------------------------------------------------------------------
+The mGLiNERx engine (word splitting, prompt and span collation, expert routing
+and span decoding) follows the inference contracts of the GLiNER project and of
+the mGLiNERx reference loader published with the model.
+
+    GLiNER — Apache License 2.0
+    https://github.com/urchade/GLiNER
+
+    mGLiNERx — Apache License 2.0
+    https://huggingface.co/patronus-studio/mGLiNERx
+
+Licensed under the Apache License, Version 2.0. You may obtain a copy at
+http://www.apache.org/licenses/LICENSE-2.0
