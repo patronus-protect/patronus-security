@@ -37,8 +37,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   name are `mglinerx`. It runs on the worker's CPU, or on Triton as before: `triton.gliner` and
   `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
   `prepare_mglinerx.sh` stages its shared graph and each expert's two graphs (a config that still
-  sets `triton.gliner` is refused with that migration). No expert runs by default: a worker loads
-  only the experts its `dynamic_pii` config switches on (`experts` and `conditional_experts`), and
+  sets `triton.gliner` is refused with that migration). No expert runs by default: a worker downloads
+  and loads only the experts its `dynamic_pii` config switches on (`experts` and `conditional_experts`), and
   a request may choose among those. Request and gateway configs also take `assignments`; an API
   key or request can switch an expert off with the `models` gate `mglinerx:<id>`. Each inference
   group in the result details lists its experts and, per label, the expert and tag that scored

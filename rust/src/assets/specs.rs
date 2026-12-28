@@ -94,10 +94,23 @@ impl PipelineModelAssetSpec {
         progress: Option<&SecurityAssetProgressCallback>,
         fp16: bool,
     ) -> Result<PathBuf, ScanError> {
+        self.prepare_files(root, &self.files_at(fp16), download, generate, progress)
+    }
+
+    /// [`Self::prepare`] of `files`, some of this bundle's: mGLiNERx's for the experts a
+    /// gateway loads ([`patronus_ark_core::mglinerx::files_for`]).
+    pub(crate) fn prepare_files(
+        &self,
+        root: &Path,
+        files: &[&str],
+        download: DownloadPolicy,
+        generate: bool,
+        progress: Option<&SecurityAssetProgressCallback>,
+    ) -> Result<PathBuf, ScanError> {
         let report = super::progress_reporter(progress, self.category, self.spec.id);
         self.spec.prepare(
             root,
-            &self.files_at(fp16),
+            files,
             &PrepareOptions {
                 download,
                 generate,

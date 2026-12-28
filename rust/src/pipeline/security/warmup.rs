@@ -203,12 +203,7 @@ impl SecurityGateway {
         .then(|| {
             (
                 assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
-                // The experts the gateway's own gates switch off are never loaded.
-                self.dynamic_pii_config().without_gated_experts(|expert| {
-                    execution
-                        .gates()
-                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
-                }),
+                self.loaded_dynamic_pii(&execution),
             )
         });
         let tiger = self.tiger_guard_config(&execution, &base_dir)?;
@@ -541,12 +536,14 @@ impl SecurityGateway {
                 if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
-                assets::DYNAMIC_PII_ASSET.prepare_at(
+                // Only the files of the experts the gateway loads.
+                let experts = self.loaded_dynamic_pii(&execution).loaded_experts();
+                assets::DYNAMIC_PII_ASSET.prepare_files(
                     &base_dir,
+                    &patronus_ark_core::mglinerx::files_for(&experts),
                     download_policy(allow_download && self.should_download_assets_for(*category)),
                     allow_download,
                     progress,
-                    self.l3_models.fp16(),
                 )?;
                 continue;
             }
@@ -883,6 +880,16 @@ impl SecurityGateway {
     /// injection: Wolf is behind L1 ([`Self::wolf_behind_l1`]) and
     /// injection's L3 may run, as Core's scanner takes Wolf's cuts only
     /// where Wolf runs.
+    /// The gateway's dynamic PII config without the experts its own gates switch off
+    /// (`mglinerx:<id>`): those are never downloaded or loaded.
+    fn loaded_dynamic_pii(&self, execution: &crate::ScanExecution) -> crate::DynamicPiiConfig {
+        self.dynamic_pii_config().without_gated_experts(|expert| {
+            execution
+                .gates()
+                .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
+        })
+    }
+
     pub(super) fn wolf_runs(&self, execution: &crate::ScanExecution) -> bool {
         self.chunk_tokenizer.get().is_some()
             && execution.allows_level(SecurityLevel::L3)
@@ -1134,6 +1141,40 @@ fn l2_package_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gateway prepares mGLiNERx's shared part and the graphs of the experts it loads: a
+    /// cache with only expert A's graphs is complete while K is gated off, and is not once
+    /// K runs.
+    #[test]
+    fn dynamic_pii_prepares_only_the_experts_the_gateway_loads() {
+        use patronus_ark_core::mglinerx::{files_for, MGLINERX};
+        let root = std::env::temp_dir().join(format!("ark-mglinerx-files-{}", std::process::id()));
+        let dir = MGLINERX.cache_dir(&root);
+        for file in files_for(&["A".to_string()]) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        MGLINERX.mark_current(&dir).unwrap();
+        let gateway = |models: serde_json::Value| {
+            let config: crate::GatewayConfig = serde_json::from_value(serde_json::json!({
+                "categories": ["dynamic_pii"],
+                "cache_root": root,
+                "download": "never",
+                "models": models,
+                "dynamic_pii": {"labels": ["person"], "experts": ["A", "K"]},
+            }))
+            .unwrap();
+            SecurityGateway::new(config).unwrap()
+        };
+        gateway(serde_json::json!({"mglinerx:K": false}))
+            .prepare_assets_inner(false, None)
+            .unwrap();
+        assert!(gateway(serde_json::json!({}))
+            .prepare_assets_inner(false, None)
+            .is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
 
     /// An extension's L2 package replaces the cached one and needs no download.
     #[test]
