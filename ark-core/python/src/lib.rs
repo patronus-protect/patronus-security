@@ -454,6 +454,7 @@ fn seed_word_list(name: &str) -> PyResult<Vec<&'static str>> {
 /// `None`) in a scan report's `native` list replaced; `patronus_ark_core.redact`
 /// wraps it.
 #[pyfunction]
+#[pyo3(signature = (text, native, categories, replacement))]
 fn redact(
     py: Python<'_>,
     text: &str,
