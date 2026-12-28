@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 use crate::cache::{
     CacheCoordinator, CacheError, ExactCacheConfig, HistoricalSimilarityCache, PiiChunkCache,
 };
-use crate::ml::dynamic_pii::DynamicPiiRuntime;
 use crate::ml::ntdb_executor::{L2ChunkOutput, L3Candidate};
 use crate::ml::onnx::{LazyOnnxTextClassifier, TokenTextChunk};
 use crate::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UNIFIED_MODEL};
 use crate::pipeline::l3_schedule::{attach_l2_embeddings, selected_l3_chunks, SelectedL3Chunk};
+use patronus_ark_core::{mglinerx::Runtime, DynamicPiiInferenceGroup, DynamicPiiSourceChunk};
+
 use crate::{
-    dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk},
     DynamicPiiConfig, L3Strategy, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevel, SecurityRequestCompletion, SecurityScanResult,
@@ -44,7 +44,7 @@ pub use unified::{
 };
 
 type L3ModelHandle = Arc<Mutex<LazyOnnxTextClassifier>>;
-type DynamicPiiHandle = Arc<Mutex<DynamicPiiRuntime>>;
+type DynamicPiiHandle = Arc<Mutex<Runtime>>;
 type UnifiedModelHandle = Arc<Mutex<LazyUnifiedOnnxClassifier>>;
 type TigerGuardHandle = Arc<Mutex<patronus_ark_core::wolf::WolfRunner>>;
 pub(super) const L3_DIRECT_CONTENT_TOKEN_LIMIT: usize = crate::ml::tokenizer::CONTENT_TOKENS;
@@ -475,7 +475,7 @@ impl L3Worker {
             model
                 .lock()
                 .expect("dynamic-pii model mutex poisoned")
-                .force_unload();
+                .unload();
         }
         drop(dynamic_models);
 
@@ -563,11 +563,7 @@ impl L3Worker {
         }
     }
 
-    pub(crate) fn register_dynamic_pii(
-        &self,
-        model: impl Into<String>,
-        runtime: DynamicPiiRuntime,
-    ) {
+    pub(crate) fn register_dynamic_pii(&self, model: impl Into<String>, runtime: Runtime) {
         self.state
             .dynamic_pii_models
             .lock()
@@ -1787,8 +1783,8 @@ fn elapsed_ms(started: Instant) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamic_pii::DynamicPiiTextRange;
     use crate::LayerResult;
+    use patronus_ark_core::DynamicPiiTextRange;
 
     /// Regression: a skipped or cancelled L3 leaves a layered-exit L2 with the answer of its
     /// class (L2 withholds `matched` while L3 is pending).

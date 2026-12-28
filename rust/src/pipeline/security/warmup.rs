@@ -9,7 +9,7 @@ use std::time::Instant;
 use crate::{
     assets,
     ml::{
-        dynamic_pii::DynamicPiiRuntime,
+        dynamic_pii,
         l3_settings::L3ModelSettings,
         ntdb_executor::{manifest::PackageManifest, NtdbExecutor, NtdbPackageSpec},
         onnx::LazyOnnxTextClassifier,
@@ -251,7 +251,7 @@ impl SecurityGateway {
         }
         if let Some((bundle_dir, config)) = dynamic_pii {
             builds.push(Box::new(move || {
-                DynamicPiiRuntime::from_path(&bundle_dir, l3_models)
+                dynamic_pii::runtime(&bundle_dir, l3_models)
                     .and_then(|mut runtime| {
                         runtime.warmup(&config)?;
                         Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
@@ -962,7 +962,7 @@ enum L3Session {
     /// `None` when the package runs no L3 here.
     Model(NtdbL2ModelConfig, Option<Box<LazyOnnxTextClassifier>>),
     Unified(Box<LazyUnifiedOnnxClassifier>, PathBuf),
-    DynamicPii(Box<DynamicPiiRuntime>, PathBuf),
+    DynamicPii(Box<patronus_ark_core::mglinerx::Runtime>, PathBuf),
     TigerGuard(Box<patronus_ark_core::wolf::WolfRunner>, PathBuf),
 }
 

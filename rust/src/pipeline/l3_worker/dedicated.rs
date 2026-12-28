@@ -25,9 +25,8 @@ use crate::{
     QueuedSecurityProgress, RequestId, SecurityCategory, SecurityLevel, SecurityScanResult,
 };
 use patronus_ark_core::aggregation::INJECTION_CLASSES;
-use patronus_ark_core::post_prediction::{
-    filter_evidence, LocalPathPersonHook, PostPredictionHook,
-};
+use patronus_ark_core::post_prediction::{LocalPathPersonHook, PostPredictionHook};
+use patronus_ark_core::{mglinerx::WindowCache, ScanControl};
 
 use super::super::{degraded_result, error_layer, l3_metadata_layer, L3_ERROR};
 use super::active_run::{ActiveRunGuard, Stopped};
@@ -36,8 +35,8 @@ use super::{
     L3ModelHandle, L3WorkerInput, L3WorkerJob, L3WorkerState,
 };
 use crate::cache::{
-    decision_output, merge_pii_spans, CacheCoordinator, CacheKey, CacheNamespace, CacheSource,
-    CachedHeadOutput, HistoricalSimilarityCache, SimilarityMatch,
+    decision_output, CacheCoordinator, CacheKey, CacheNamespace, CacheSource, CachedHeadOutput,
+    HistoricalSimilarityCache, SimilarityMatch,
 };
 use crate::ml::onnx::RawClassifierOutput;
 use crate::pipeline::decision_cache::DecisionCache;
@@ -154,12 +153,15 @@ fn run_dynamic_pii_job(
     if let Some(result) = expired_before_inference(&job) {
         return Ok(result);
     }
-    let mut output = runtime
-        .infer_grouped_with_callback(
+    let started = Instant::now();
+    let model_path = runtime.dir().display().to_string();
+    let output = runtime
+        .infer(
             text,
             config,
             &job.dynamic_pii_inference_groups,
-            chunk_cache,
+            Some(&*chunk_cache as &dyn WindowCache),
+            &ScanControl::default(),
             move |span| {
                 if !LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span) {
                     return;
@@ -179,126 +181,40 @@ fn run_dynamic_pii_job(
         )
         .map_err(|error| error.to_string())?;
     drop(runtime);
-    output.evidence_spans = filter_evidence(
-        SecurityCategory::DynamicPii,
+    let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    let mut native = patronus_ark_core::dynamic_pii_result(
         text,
-        merge_pii_spans(output.evidence_spans),
+        config,
+        &job.dynamic_pii_inference_groups,
+        &job.dynamic_pii_activated_rules,
+        output.evidence_spans,
+        patronus_ark_core::DynamicPiiRun {
+            model: job.model.clone(),
+            model_path,
+            duration_ms,
+            cache_hits: output.cache_hits,
+            windows: output.windows,
+        },
     );
-    let confidence = output
-        .evidence_spans
-        .iter()
-        .map(|span| span.score)
-        .max_by(f64::total_cmp)
-        .unwrap_or(0.0);
-    let has_entities = !output.evidence_spans.is_empty();
-    let mut entity_scores = HashMap::<String, f64>::new();
-    for span in &output.evidence_spans {
-        entity_scores
-            .entry(span.label.clone())
-            .and_modify(|score| *score = score.max(span.score))
-            .or_insert(span.score);
-    }
-    let mut label_scores = entity_scores
-        .into_iter()
-        .map(|(label, confidence)| LabelScore {
-            label,
-            confidence,
-            matched: true,
-        })
-        .collect::<Vec<_>>();
-    label_scores.sort_by(|left, right| left.label.cmp(&right.label));
-    let entity_types = label_scores
-        .iter()
-        .map(|score| score.label.clone())
-        .collect::<Vec<_>>();
-    let class_name = if has_entities {
-        "entities"
-    } else {
-        "no_entities"
-    };
-    let inference_groups = job
-        .dynamic_pii_inference_groups
-        .iter()
-        .map(|group| {
-            serde_json::json!({
-                "kind": if group.rule_index.is_some() { "conditional" } else { "base" },
-                "rule_index": group.rule_index,
-                "labels": group.config.labels,
-                "experts": group.config.experts,
-                "routing": group.config.routing().into_iter().map(|(label, route)| {
-                    serde_json::json!({
-                        "label": label,
-                        "expert": route.as_ref().map(|route| &route.expert),
-                        "tag": route.as_ref().map(|route| &route.tag),
-                    })
-                }).collect::<Vec<_>>(),
-                "ranges": group.ranges.as_ref().map(|ranges| {
-                    ranges.iter().map(|range| serde_json::json!({
-                        "start_byte": range.start_byte,
-                        "end_byte": range.end_byte,
-                    })).collect::<Vec<_>>()
-                }),
-            })
-        })
-        .collect::<Vec<_>>();
-    let layer = LayerResult {
-        level: SecurityLevel::L3.as_str().to_string(),
-        layer_type: "dynamic_pii".to_string(),
-        class_name: class_name.to_string(),
-        confidence,
-        matched: true,
-        duration_ms: output.duration_ms,
-        thresholds: HashMap::from([("default".to_string(), f64::from(config.threshold))]),
-        details: HashMap::from([
-            ("pipeline".to_string(), serde_json::json!(job.category)),
-            ("model".to_string(), serde_json::json!(job.model)),
-            (
-                "model_path".to_string(),
-                serde_json::json!(output.model_path.display().to_string()),
-            ),
-            ("labels".to_string(), serde_json::json!(config.labels)),
-            (
-                "inference_groups".to_string(),
-                serde_json::json!(inference_groups),
-            ),
-            (
-                "activated_conditional_rules".to_string(),
-                serde_json::json!(job.dynamic_pii_activated_rules),
-            ),
-            (
-                "entity_count".to_string(),
-                serde_json::json!(output.evidence_spans.len()),
-            ),
-            ("entity_types".to_string(), serde_json::json!(entity_types)),
-            (
-                "chunk_cache_hits".to_string(),
-                serde_json::json!(output.chunk_cache_hits),
-            ),
-            (
-                "l3_queue_wait_ms".to_string(),
-                serde_json::json!((elapsed_ms(job.enqueued_at) - output.duration_ms).max(0.0)),
-            ),
-            ("ttl_ms".to_string(), serde_json::json!(job.ttl_ms)),
-            (
-                "inference_timeout_ms".to_string(),
-                serde_json::json!(job.inference_timeout_ms),
-            ),
-            (
-                "planned_chunk_count".to_string(),
-                serde_json::json!(output.inference_calls),
-            ),
-            ("priority".to_string(), serde_json::json!(job.priority)),
-            ("job_id".to_string(), serde_json::json!(job.job_id)),
-        ]),
-    };
+    native.layers[0].details.extend([
+        (
+            "l3_queue_wait_ms".to_string(),
+            serde_json::json!((elapsed_ms(job.enqueued_at) - duration_ms).max(0.0)),
+        ),
+        ("ttl_ms".to_string(), serde_json::json!(job.ttl_ms)),
+        (
+            "inference_timeout_ms".to_string(),
+            serde_json::json!(job.inference_timeout_ms),
+        ),
+        ("priority".to_string(), serde_json::json!(job.priority)),
+        ("job_id".to_string(), serde_json::json!(job.job_id)),
+    ]);
     let mut result = job.fallback.clone();
-    result.class_name = class_name.to_string();
-    result.confidence = confidence;
-    result.level = SecurityLevel::L3.as_str().to_string();
-    result.duration_ms = output.duration_ms;
-    result.layers = vec![layer];
-    result.evidence_spans = output.evidence_spans;
-    result.label_scores = label_scores;
+    result.native = patronus_ark_core::NativeResult {
+        category: std::mem::take(&mut result.native.category),
+        decision: result.native.decision.take(),
+        ..native
+    };
     Ok(result)
 }
 

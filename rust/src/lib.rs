@@ -7,7 +7,6 @@
 pub mod assets;
 mod cache;
 mod config;
-pub mod dynamic_pii;
 pub mod extensions;
 #[doc(hidden)]
 #[cfg(feature = "test-util")]
@@ -44,7 +43,7 @@ pub use config::{
     default_conditional_gates, overlay_keys, request_gates, GatewayConfig, L3Precision,
     L3TritonConfig,
 };
-pub use dynamic_pii::DynamicPiiConfig;
+pub use patronus_ark_core::DynamicPiiConfig;
 pub use patronus_ark_core::{check_l3_categories, L3Categories, ScanCeiling};
 pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{

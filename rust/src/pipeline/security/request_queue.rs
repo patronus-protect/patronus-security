@@ -6,7 +6,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::diagnostics::PhaseMetricScope;
-use crate::dynamic_pii::DynamicPiiSourceChunk;
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
     cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, has_l3_pending,
@@ -21,6 +20,7 @@ use crate::{
     SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
 use patronus_ark_core::cascade::PendingModule;
+use patronus_ark_core::DynamicPiiSourceChunk;
 use patronus_ark_core::{ScanControl, ScanError, ScanReport};
 
 use super::{dynamic_pii_pending_result, SecurityGateway, SecurityGatewayCore};

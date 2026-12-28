@@ -9,9 +9,9 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
 use crate::ml::ntdb_executor::L2ChunkOutput;
 use crate::{ExternalL1Input, LayerResult, SecurityCategory, SecurityScanResult};
+use patronus_ark_core::{DynamicPiiSourceChunk, DynamicPiiTextRange};
 
 use super::{L1Tokens, SecurityGateway, TokenStream};
 

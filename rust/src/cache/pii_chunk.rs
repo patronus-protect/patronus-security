@@ -5,21 +5,11 @@
 
 use std::sync::Arc;
 
-use patronus_ark_core::mglinerx::{Assignments, Entity};
+use patronus_ark_core::mglinerx::{Entity, WindowCache, WindowKey};
 
 use super::{CacheCoordinator, CacheKey, CacheNamespace, CachedHeadOutput, CachedModelOutput};
 
 const CACHE_SCHEMA_VERSION: u32 = 2;
-
-/// What a window's mGLiNERx output depends on besides its text: the model revision, the labels
-/// as the model reads them, the experts that run and the assignments of labels to them.
-#[derive(Clone, Copy)]
-pub(crate) struct PiiChunkKey<'a> {
-    pub revision: &'a str,
-    pub labels: &'a [String],
-    pub experts: &'a [String],
-    pub assignments: Option<&'a Assignments>,
-}
 
 pub(crate) struct PiiChunkCache {
     coordinator: Arc<CacheCoordinator>,
@@ -29,8 +19,10 @@ impl PiiChunkCache {
     pub(crate) fn new(coordinator: Arc<CacheCoordinator>) -> Self {
         Self { coordinator }
     }
+}
 
-    pub(crate) fn get(&self, key: &PiiChunkKey, chunk: &str) -> Option<Vec<Entity>> {
+impl WindowCache for PiiChunkCache {
+    fn get(&self, key: &WindowKey<'_>, chunk: &str) -> Option<Vec<Entity>> {
         Some(decode(
             &self
                 .coordinator
@@ -39,7 +31,7 @@ impl PiiChunkCache {
         ))
     }
 
-    pub(crate) fn put(&self, key: &PiiChunkKey, chunk: &str, entities: &[Entity]) {
+    fn put(&self, key: &WindowKey<'_>, chunk: &str, entities: &[Entity]) {
         let heads = entities
             .iter()
             .filter_map(|entity| {
@@ -55,7 +47,7 @@ impl PiiChunkCache {
     }
 }
 
-fn cache_key(key: &PiiChunkKey, chunk: &str) -> CacheKey {
+fn cache_key(key: &WindowKey<'_>, chunk: &str) -> CacheKey {
     let namespace = CacheNamespace::from_model_sha(CACHE_SCHEMA_VERSION, key.revision);
     let mut material = Vec::new();
     let mut field = |value: &str| {
@@ -99,7 +91,7 @@ fn decode(output: &CachedModelOutput) -> Vec<Entity> {
 mod tests {
     use super::*;
     use crate::cache::ExactCacheConfig;
-    use patronus_ark_core::mglinerx::Assignment;
+    use patronus_ark_core::mglinerx::{Assignment, Assignments};
 
     #[test]
     fn exact_chunk_hit_is_scoped_by_model_labels_experts_and_assignments() {
@@ -115,7 +107,7 @@ mod tests {
                 tag: "person".into(),
             },
         )]);
-        let key = PiiChunkKey {
+        let key = WindowKey {
             revision: "model-a",
             labels: &labels,
             experts: &experts,
@@ -134,23 +126,23 @@ mod tests {
         let location = vec!["location".to_string()];
         let empty = Assignments::new();
         for other in [
-            PiiChunkKey {
+            WindowKey {
                 revision: "model-b",
                 ..key
             },
-            PiiChunkKey {
+            WindowKey {
                 labels: &location,
                 ..key
             },
-            PiiChunkKey {
+            WindowKey {
                 experts: &[],
                 ..key
             },
-            PiiChunkKey {
+            WindowKey {
                 assignments: Some(&empty),
                 ..key
             },
-            PiiChunkKey {
+            WindowKey {
                 assignments: Some(&assigned),
                 ..key
             },
