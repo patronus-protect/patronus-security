@@ -116,14 +116,14 @@ impl std::str::FromStr for NtdbOperatingPoint {
 }
 
 /// The error for the removed key `dynamic_pii.execution_gate`.
-const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: gate GLiNER \
+const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: gate mGLiNERx \
      with a conditional gate on `dynamic-pii` (it runs only when the gate allows it, read after \
      the pipelines the gate reads answered): `if_result_in` becomes `conditional: [{\"level\": \
      \"l3\", \"pipeline\": \"dynamic-pii\", \"when\": {\"result\": {\"pipeline\": P, \
      \"classes\": R}}}]`, `if_no_result` becomes `\"when\": {\"not\": {\"result\": \
      {\"pipeline\": P}}}`; drop `always`. `if_result_in` read P's final answer (L3's once L3 \
      answered); a `result` condition without `level` holds on a match at any level, so an L2 \
-     answer in R lets GLiNER run even when L3 then answers otherwise; add `\"level\": \"l3\"` to \
+     answer in R lets mGLiNERx run even when L3 then answers otherwise; add `\"level\": \"l3\"` to \
      read L3's answer only. Setting `conditional` replaces Ark's default conditional gates (the \
      `cancel_l3` gates of `default_conditional_gates`, listed in the configuration reference): \
      list them next to yours to keep them";
@@ -222,7 +222,7 @@ const MAX_POSSIBLE_LABELS: usize = 30;
 /// `dynamic-pii` decide whether it runs. Input limits, chunking and
 /// timeouts stay those of the gateway.
 pub struct DynamicPiiRequestConfig {
-    /// Canonical entity labels of the base GLiNER group.
+    /// Canonical entity labels of the base mGLiNERx group.
     pub labels: Vec<String>,
     /// Default entity score threshold; the gateway's threshold when absent.
     #[serde(default)]
@@ -355,7 +355,7 @@ impl DynamicPiiRequestConfig {
             let inference_label = gliner_inference_label(label);
             if let Some(existing) = inference_labels.insert(inference_label.clone(), label) {
                 return Err(format!(
-                    "dynamic-pii labels {existing:?} and {label:?} both map to GLiNER label {inference_label:?}"
+                    "dynamic-pii labels {existing:?} and {label:?} both map to mGLiNERx label {inference_label:?}"
                 ));
             }
         }
@@ -417,7 +417,7 @@ impl DynamicPiiRequestConfig {
     }
 }
 
-/// GLiNER receives a canonical label with underscores as spaces.
+/// mGLiNERx, like every GLiNER model, receives a canonical label with underscores as spaces.
 pub fn gliner_inference_label(label: &str) -> String {
     label.replace('_', " ")
 }

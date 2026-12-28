@@ -38,6 +38,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Removed
 
+- **GLiNER pin (Ark Core):** `model_assets::GLINER_SMALL` is gone; `mglinerx::MGLINERX` is the
+  dynamic PII model's pin.
 - **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
   `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
   gone.
