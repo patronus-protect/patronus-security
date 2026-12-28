@@ -12,11 +12,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Added
 
 - **mGLiNERx engine (Ark Core):** Ark Core can load mGLiNERx, the new model for finding personal
-  data by label, and run it on CPU in FP16 with its ten specialist experts. Each requested label
-  is handled by the expert trained for it when there is one, and by the general model otherwise.
-  Long texts are read in windows. The `dynamic_pii` settings take `experts` (which experts may
-  run; all by default, an empty list runs none) and `conditional_experts` (experts added when
-  another category's result matches, like `conditional_labels`).
+  data by label, and run it in FP16 with any of its ten specialist experts. Only the experts you
+  switch on are loaded; without any, the general model scores every label. Each requested label
+  is handled by a running expert trained for it, or by the expert and tag you assign it. Long
+  texts are read in windows, and each word is tokenized once. The `dynamic_pii` settings take
+  `experts`, `conditional_experts` (experts added when another category's result matches, like
+  `conditional_labels`) and `assignments` (label → expert and tag). Each expert is also a
+  `models` gate, `mglinerx:<id>`, so an API key can keep one off. The graphs can run in process
+  or through a caller's runner, such as a Triton client.
 
 ## [0.2.2] - 2026-12-25
 

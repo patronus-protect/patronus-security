@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Routing of requested labels to the experts: the reference loader's `routes`. A label whose
-//! name equals (case folded) a BIO tag of a loaded expert is owned by the first such expert in
-//! inventory order; every other label is scored by the shared span head alone.
-use serde::{de, Deserialize, Deserializer};
-use std::{collections::HashSet, fmt};
+//! Routing of requested labels to the experts: the reference loader's `routes`. Without
+//! assignments, a label whose name equals (case folded) a BIO tag of an active expert is owned
+//! by the first such expert in inventory order; assignments name the expert and BIO tag of each
+//! label they list instead, and every label without one is scored by the shared span head alone.
+use serde::{de, Deserialize, Deserializer, Serialize};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+    sync::LazyLock,
+};
 
 /// The experts of the pinned model, in the order of its `experts.json`.
 pub const EXPERT_IDS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K"];
+
+/// The `experts.json` of the pinned revision (`MGLINERX`): a config names
+/// experts and BIO tags from it before any model file is there, and the engine refuses a model
+/// directory whose inventory differs.
+pub static PINNED: LazyLock<Inventory> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("experts.json")).expect("the pinned experts.json parses")
+});
+
+/// The `models` gate key of expert `id` (`mglinerx:<id>`): `false` keeps the expert from
+/// running, and like every `models` entry an API key that turns it off keeps it off.
+pub fn expert_gate(id: &str) -> String {
+    format!("mglinerx:{id}")
+}
+
+/// The expert and BIO tag an assignment gives a requested label, in place of the automatic
+/// match by name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assignment {
+    pub expert: String,
+    pub tag: String,
+}
+
+/// Assignments keyed by requested label.
+pub type Assignments = BTreeMap<String, Assignment>;
 
 /// One expert of `experts.json`: its id and its BIO tags.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +108,26 @@ impl Inventory {
     pub fn index(&self, id: &str) -> Option<usize> {
         self.experts.iter().position(|expert| expert.id == id)
     }
+
+    /// Check one assignment against the inventory: a known expert and one of its BIO tags.
+    pub fn check_assignment(&self, label: &str, assignment: &Assignment) -> Result<(), String> {
+        let expert = self
+            .index(&assignment.expert)
+            .map(|index| &self.experts[index])
+            .ok_or_else(|| {
+                format!(
+                    "assignment of {label:?}: unknown mGLiNERx expert {:?}",
+                    assignment.expert
+                )
+            })?;
+        if !expert.tags.contains(&assignment.tag) {
+            return Err(format!(
+                "assignment of {label:?}: expert {:?} has no BIO tag {:?}",
+                expert.id, assignment.tag
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The labels one expert owns in a request: for each of its BIO tags the index of the label it
@@ -131,13 +181,15 @@ pub fn check_labels(labels: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The routes of `labels` over the loaded experts `active` (inventory indices): each label goes
-/// to the first active expert, in inventory order, that has a BIO tag of the same name. Experts
-/// that own no label are left out.
+/// The routes of `labels` over the active experts `active` (inventory indices). Without
+/// `assignments` each label goes to the first active expert, in inventory order, that has a BIO
+/// tag of the same name; with them only the labels they list go to an expert, the one they name,
+/// which must be active, and no two labels share a tag. Experts that own no label are left out.
 pub fn routes(
     inventory: &Inventory,
     labels: &[String],
     active: &[usize],
+    assignments: Option<&Assignments>,
 ) -> Result<Vec<Route>, String> {
     check_labels(labels)?;
     let mut active = active.to_vec();
@@ -150,20 +202,79 @@ pub fn routes(
             cols: vec![None; inventory.experts[expert].tags.len()],
         })
         .collect();
-    for (label_index, label) in labels.iter().enumerate() {
-        let name = casefold(label);
-        'experts: for route in &mut routes {
-            for (tag_index, tag) in inventory.experts[route.expert].tags.iter().enumerate() {
-                // Distinct folded labels never meet on one tag.
-                if casefold(tag) == name {
-                    route.cols[tag_index] = Some(label_index);
-                    break 'experts;
+    match assignments {
+        None => {
+            for (label_index, label) in labels.iter().enumerate() {
+                let name = casefold(label);
+                'experts: for route in &mut routes {
+                    for (tag_index, tag) in inventory.experts[route.expert].tags.iter().enumerate()
+                    {
+                        // Distinct folded labels never meet on one tag.
+                        if casefold(tag) == name {
+                            route.cols[tag_index] = Some(label_index);
+                            break 'experts;
+                        }
+                    }
+                }
+            }
+        }
+        Some(assignments) => {
+            for (label, assignment) in assignments {
+                inventory.check_assignment(label, assignment)?;
+                let label_index = labels
+                    .iter()
+                    .position(|requested| requested == label)
+                    .ok_or_else(|| {
+                        format!("assignment of {label:?}: the label is not requested")
+                    })?;
+                let expert = inventory.index(&assignment.expert).expect("checked");
+                let route = routes
+                    .iter_mut()
+                    .find(|route| route.expert == expert)
+                    .ok_or_else(|| {
+                        format!(
+                            "assignment of {label:?}: expert {:?} is not active",
+                            assignment.expert
+                        )
+                    })?;
+                let tag = inventory.experts[expert]
+                    .tags
+                    .iter()
+                    .position(|tag| *tag == assignment.tag)
+                    .expect("checked");
+                if route.cols[tag].replace(label_index).is_some() {
+                    return Err(format!(
+                        "assignment of {label:?}: BIO tag {:?} of expert {:?} is assigned twice",
+                        assignment.tag, assignment.expert
+                    ));
                 }
             }
         }
     }
     routes.retain(|route| route.cols.iter().any(Option::is_some));
     Ok(routes)
+}
+
+/// Which expert and BIO tag supplements the shared span head for each label of `labels`
+/// (`None`: the shared head alone), as [`routes`] gave them: the reference loader's `routing`.
+pub fn describe(
+    inventory: &Inventory,
+    labels: &[String],
+    routes: &[Route],
+) -> Vec<Option<Assignment>> {
+    let mut result = vec![None; labels.len()];
+    for route in routes {
+        let expert = &inventory.experts[route.expert];
+        for (tag, label) in route.cols.iter().enumerate() {
+            if let Some(label) = label {
+                result[*label] = Some(Assignment {
+                    expert: expert.id.clone(),
+                    tag: expert.tags[tag].clone(),
+                });
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -198,7 +309,7 @@ pub(crate) mod tests {
     fn a_label_goes_to_the_first_loaded_expert_with_its_tag() {
         let inventory = inventory();
         let requested = labels(&["Date", "monetary amount", "STRASSE", "pet name"]);
-        let all = routes(&inventory, &requested, &[2, 0, 1]).unwrap();
+        let all = routes(&inventory, &requested, &[2, 0, 1], None).unwrap();
         assert_eq!(
             all,
             [
@@ -217,7 +328,7 @@ pub(crate) mod tests {
             ]
         );
         // Without A, `date` falls to I; without experts every label is shared only.
-        let without_a = routes(&inventory, &requested, &[1, 2]).unwrap();
+        let without_a = routes(&inventory, &requested, &[1, 2], None).unwrap();
         assert_eq!(
             without_a[1],
             Route {
@@ -225,16 +336,119 @@ pub(crate) mod tests {
                 cols: vec![Some(0), Some(1), None]
             }
         );
-        assert!(routes(&inventory, &requested, &[]).unwrap().is_empty());
+        assert!(routes(&inventory, &requested, &[], None)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
     fn labels_must_be_present_distinct_and_not_blank() {
         let inventory = inventory();
-        assert!(routes(&inventory, &[], &[0]).is_err());
-        assert!(routes(&inventory, &labels(&["date", " "]), &[0]).is_err());
-        let error = routes(&inventory, &labels(&["Straße", "STRASSE"]), &[0]).unwrap_err();
+        assert!(routes(&inventory, &[], &[0], None).is_err());
+        assert!(routes(&inventory, &labels(&["date", " "]), &[0], None).is_err());
+        let error = routes(&inventory, &labels(&["Straße", "STRASSE"]), &[0], None).unwrap_err();
         assert!(error.contains("twice"), "{error}");
+    }
+
+    fn assign(pairs: &[(&str, &str, &str)]) -> Assignments {
+        pairs
+            .iter()
+            .map(|(label, expert, tag)| {
+                (
+                    label.to_string(),
+                    Assignment {
+                        expert: expert.to_string(),
+                        tag: tag.to_string(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn assignments_replace_the_match_by_name() {
+        let inventory = inventory();
+        let requested = labels(&["birthday", "date", "court"]);
+        let assignments = assign(&[("birthday", "I", "date"), ("court", "D", "Gericht")]);
+        let routes = routes(&inventory, &requested, &[0, 1, 2], Some(&assignments)).unwrap();
+        // `date` matches A by name, but assignments list the only routed labels.
+        assert_eq!(
+            describe(&inventory, &requested, &routes),
+            [
+                Some(Assignment {
+                    expert: "I".into(),
+                    tag: "date".into()
+                }),
+                None,
+                Some(Assignment {
+                    expert: "D".into(),
+                    tag: "Gericht".into()
+                }),
+            ]
+        );
+        assert!(
+            super::routes(&inventory, &requested, &[0], Some(&Assignments::new()))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn assignments_name_a_known_active_expert_tag_once() {
+        let inventory = inventory();
+        let requested = labels(&["birthday", "date"]);
+        let refused = |pairs: &[(&str, &str, &str)], active: &[usize]| {
+            routes(&inventory, &requested, active, Some(&assign(pairs))).unwrap_err()
+        };
+        assert!(refused(&[("birthday", "Z", "date")], &[0]).contains("unknown"));
+        assert!(refused(&[("birthday", "A", "money")], &[0]).contains("no BIO tag"));
+        assert!(refused(&[("birthday", "I", "date")], &[0]).contains("not active"));
+        assert!(refused(&[("city", "A", "date")], &[0]).contains("not requested"));
+        let twice = refused(&[("birthday", "A", "date"), ("date", "A", "date")], &[0]);
+        assert!(twice.contains("assigned twice"), "{twice}");
+    }
+
+    #[test]
+    fn the_pinned_inventory_lists_the_expert_ids_in_order() {
+        let ids: Vec<&str> = PINNED.experts.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, EXPERT_IDS);
+        assert_eq!(expert_gate("K"), "mglinerx:K");
+    }
+
+    proptest::proptest! {
+        /// Whatever the labels and assignments, a route only ever names an active expert, and
+        /// every label it owns is a requested label on a tag of that expert.
+        #[test]
+        fn routes_use_only_active_experts(
+            active in proptest::sample::subsequence((0..EXPERT_IDS.len()).collect::<Vec<_>>(), 0..=EXPERT_IDS.len()),
+            picks in proptest::collection::vec((0..EXPERT_IDS.len(), 0usize..40, proptest::bool::ANY), 1..6),
+            assigned in proptest::bool::ANY,
+        ) {
+            let inventory = &*PINNED;
+            let mut requested = Vec::new();
+            let mut assignments = Assignments::new();
+            for (expert, tag, rename) in picks {
+                let expert = &inventory.experts[expert];
+                let tag = &expert.tags[tag % expert.tags.len()];
+                let label = if rename { format!("my {tag}") } else { tag.clone() };
+                if requested.iter().any(|r: &String| casefold(r) == casefold(&label)) {
+                    continue;
+                }
+                requested.push(label.clone());
+                assignments.insert(label, Assignment { expert: expert.id.clone(), tag: tag.clone() });
+            }
+            let found = routes(inventory, &requested, &active, assigned.then_some(&assignments));
+            if let Ok(found) = found {
+                for route in &found {
+                    proptest::prop_assert!(active.contains(&route.expert));
+                    for label in route.owned() {
+                        proptest::prop_assert!(label < requested.len());
+                    }
+                }
+            } else {
+                proptest::prop_assert!(assigned);
+            }
+        }
     }
 
     #[test]

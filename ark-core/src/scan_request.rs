@@ -218,7 +218,7 @@ const MAX_POSSIBLE_LABELS: usize = 30;
 ///
 /// For one request it replaces the entity fields of the gateway's
 /// `DynamicPiiConfig`: `labels`, `label_thresholds`, `conditional_labels`,
-/// `experts` and `conditional_experts`, and `threshold` when given. Conditional gates on
+/// `experts`, `conditional_experts` and `assignments`, and `threshold` when given. Conditional gates on
 /// `dynamic-pii` decide whether it runs. Input limits, chunking and
 /// timeouts stay those of the gateway.
 pub struct DynamicPiiRequestConfig {
@@ -233,14 +233,21 @@ pub struct DynamicPiiRequestConfig {
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
-    /// The mGLiNERx experts that may run ([`crate::mglinerx::EXPERT_IDS`]); unset: every
-    /// expert. A label is scored by the expert that has a BIO tag of its name, if that expert
-    /// may run, else by the shared span head alone; an empty list runs no expert.
+    /// The mGLiNERx experts that run ([`crate::mglinerx::EXPERT_IDS`]). A gateway loads these
+    /// and those `conditional_experts` add, and no other: unset or empty, only the shared span
+    /// head runs. A request's list replaces the gateway's and must lie within what the gateway
+    /// loaded. A label is scored by the running expert that has a BIO tag of its name (or the
+    /// one `assignments` names), else by the shared span head alone.
     #[serde(default)]
     pub experts: Option<Vec<String>>,
-    /// Additional experts activated by final source-pipeline results; needs `experts`.
+    /// Additional experts activated by final source-pipeline results, as `conditional_labels`
+    /// adds labels.
     #[serde(default)]
     pub conditional_experts: Vec<DynamicPiiConditionalExperts>,
+    /// The expert and BIO tag of a requested label, keyed by label; set, it replaces the
+    /// match of labels to tags by name, and labels it does not list use the shared head alone.
+    #[serde(default)]
+    pub assignments: Option<crate::mglinerx::routing::Assignments>,
     /// Removed: the key is refused with its migration
     /// ([`DYNAMIC_PII_REMOVED_KEYS`]); the field goes in 0.3.0.
     #[deprecated(
@@ -291,11 +298,6 @@ impl DynamicPiiRequestConfig {
         }
         if let Some(experts) = &mut self.experts {
             normalize_experts(experts, "experts", true)?;
-        } else if !self.conditional_experts.is_empty() {
-            return Err(
-                "dynamic-pii conditional_experts needs `experts`: every expert runs without it"
-                    .to_string(),
-            );
         }
         for (index, rule) in self.conditional_experts.iter_mut().enumerate() {
             normalize_experts(
@@ -313,6 +315,32 @@ impl DynamicPiiRequestConfig {
             )?;
         }
         let possible_labels = self.possible_labels();
+        if let Some(assignments) = &self.assignments {
+            let mut tags = HashSet::new();
+            for (label, assignment) in assignments {
+                if !possible_labels.contains(label) {
+                    return Err(format!(
+                        "dynamic-pii assignments name {label:?}, which is not a configured label"
+                    ));
+                }
+                crate::mglinerx::routing::PINNED
+                    .check_assignment(label, assignment)
+                    .map_err(|error| format!("dynamic-pii {error}"))?;
+                if !tags.insert(assignment) {
+                    return Err(format!(
+                        "dynamic-pii assignments give BIO tag {:?} of expert {:?} to two labels",
+                        assignment.tag, assignment.expert
+                    ));
+                }
+                if self.experts.is_some() && !self.possible_experts().contains(&assignment.expert) {
+                    return Err(format!(
+                        "dynamic-pii assignment of {label:?} names expert {:?}, which neither \
+                         `experts` nor `conditional_experts` runs",
+                        assignment.expert
+                    ));
+                }
+            }
+        }
         if possible_labels.is_empty() {
             return Err("dynamic-pii must configure at least one possible label".to_string());
         }
@@ -359,6 +387,22 @@ impl DynamicPiiRequestConfig {
             ));
         }
         Ok(config)
+    }
+
+    /// Unique base and conditional experts in first-seen order: the experts a gateway loads.
+    pub fn possible_experts(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.experts
+            .iter()
+            .flatten()
+            .chain(
+                self.conditional_experts
+                    .iter()
+                    .flat_map(|rule| &rule.experts),
+            )
+            .filter(|expert| seen.insert(expert.as_str()))
+            .cloned()
+            .collect()
     }
 
     /// Unique base and conditional labels in first-seen order.
@@ -616,7 +660,7 @@ mod tests {
             serde_json::to_value(&config).unwrap(),
             serde_json::json!({"labels": ["person"], "threshold": null,
                 "label_thresholds": {}, "conditional_labels": [], "experts": null,
-                "conditional_experts": []})
+                "conditional_experts": [], "assignments": null})
         );
     }
 
@@ -627,9 +671,10 @@ mod tests {
     }
 
     #[test]
-    fn experts_default_to_all_and_may_be_limited_or_switched_off() {
-        let all = experts_config(serde_json::json!({"labels": ["person"]})).unwrap();
-        assert_eq!(all.experts, None);
+    fn experts_default_to_none_and_are_named_from_the_inventory() {
+        let none = experts_config(serde_json::json!({"labels": ["person"]})).unwrap();
+        assert_eq!(none.experts, None);
+        assert!(none.possible_experts().is_empty());
         let some = experts_config(serde_json::json!({
             "labels": ["person"], "experts": [" K", "A", "K"]}))
         .unwrap();
@@ -643,18 +688,19 @@ mod tests {
     }
 
     #[test]
-    fn conditional_experts_add_to_a_limited_expert_set() {
+    fn conditional_experts_add_experts_on_a_source_result() {
         let rule = serde_json::json!([{"experts": ["B"],
             "when": {"pipeline": "routing", "classes": [" medical "]}}]);
         let config = experts_config(serde_json::json!({
-            "labels": ["disease"], "experts": [], "conditional_experts": rule}))
+            "labels": ["disease"], "experts": ["A"], "conditional_experts": rule}))
         .unwrap();
         assert_eq!(config.conditional_experts[0].experts, ["B"]);
         assert_eq!(config.conditional_experts[0].when.results, ["medical"]);
-        let error = experts_config(serde_json::json!({
+        assert_eq!(config.possible_experts(), ["A", "B"]);
+        let without_base = experts_config(serde_json::json!({
             "labels": ["disease"], "conditional_experts": rule}))
-        .unwrap_err();
-        assert!(error.contains("needs `experts`"), "{error}");
+        .unwrap();
+        assert_eq!(without_base.possible_experts(), ["B"]);
         let error = experts_config(serde_json::json!({
             "labels": ["disease"], "experts": [], "conditional_experts": [{"experts": [],
                 "when": {"pipeline": "routing", "classes": ["medical"]}}]}))
@@ -665,5 +711,55 @@ mod tests {
                 "when": {"pipeline": "dynamic-pii", "classes": ["x"]}}]}))
         .unwrap_err();
         assert!(error.contains("must not reference dynamic-pii"), "{error}");
+    }
+
+    #[test]
+    fn assignments_name_a_configured_label_and_a_tag_of_a_running_expert() {
+        let config = |assignments: serde_json::Value| {
+            experts_config(serde_json::json!({
+                "labels": ["birthday", "court"], "experts": ["I"],
+                "conditional_experts": [{"experts": ["D"],
+                    "when": {"pipeline": "routing", "classes": ["legal"]}}],
+                "assignments": assignments}))
+        };
+        let ok = config(serde_json::json!({
+            "birthday": {"expert": "I", "tag": "date"},
+            "court": {"expert": "D", "tag": "Gericht"}}))
+        .unwrap();
+        assert_eq!(ok.assignments.unwrap()["birthday"].tag, "date");
+        for (assignments, error) in [
+            (
+                serde_json::json!({"city": {"expert": "I", "tag": "date"}}),
+                "not a configured label",
+            ),
+            (
+                serde_json::json!({"birthday": {"expert": "Z", "tag": "date"}}),
+                "unknown",
+            ),
+            (
+                serde_json::json!({"birthday": {"expert": "I", "tag": "Gericht"}}),
+                "no BIO tag",
+            ),
+            (
+                serde_json::json!({"birthday": {"expert": "A", "tag": "person"}}),
+                "neither",
+            ),
+            (
+                serde_json::json!({"birthday": {"expert": "I", "tag": "date"},
+                    "court": {"expert": "I", "tag": "date"}}),
+                "two labels",
+            ),
+            (
+                serde_json::json!({"birthday": {"expert": "I"}}),
+                "missing field `tag`",
+            ),
+        ] {
+            let found = config(assignments).unwrap_err();
+            assert!(found.contains(error), "{found}");
+        }
+        // A request without `experts` takes the gateway's: its assignments are checked there.
+        assert!(experts_config(serde_json::json!({
+            "labels": ["birthday"], "assignments": {"birthday": {"expert": "I", "tag": "date"}}}))
+        .is_ok());
     }
 }

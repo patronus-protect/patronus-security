@@ -113,6 +113,7 @@ impl DynamicPiiConfig {
             conditional_labels: std::mem::take(&mut self.conditional_labels),
             experts: None,
             conditional_experts: Vec::new(),
+            assignments: None,
             execution_gate: RemovedExecutionGate,
         }
         .validated()?;

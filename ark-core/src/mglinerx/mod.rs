@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! mGLiNERx, the L3 model of dynamic PII: one multilingual GLiNER span head on the mmBERT
-//! encoder and ten BIO experts that share its encoder ([`routing::EXPERT_IDS`]). A requested
-//! label whose name is a BIO tag of a loaded expert is scored by that expert together with the
-//! span head; every other label by the span head alone. The decoding ports the published
+//! encoder and ten BIO experts that share its encoder ([`routing::EXPERT_IDS`]). Only the
+//! experts a config switches on are loaded (none by default). A requested label whose name is a
+//! BIO tag of a running expert (or that an assignment gives one) is scored by that expert
+//! together with the span head; every other label by the span head alone. The words are
+//! tokenized once with the shared mmBERT tokenizer, and the graphs run in process or through
+//! a caller's [`Graphs`], such as a Triton client. The decoding ports the published
 //! reference loader (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision; the
 //! decision threshold is the published 0.5.
 //!
@@ -16,7 +19,7 @@ pub mod words;
 #[cfg(feature = "wolf")]
 mod engine;
 #[cfg(feature = "wolf")]
-pub use engine::{Mglinerx, FILES, MGLINERX};
+pub use engine::{Document, Graphs, Mglinerx, SharedInputs, SharedOutputs, FILES, MGLINERX};
 
 pub use decode::{flat, Entity};
-pub use routing::EXPERT_IDS;
+pub use routing::{expert_gate, Assignment, Assignments, EXPERT_IDS};

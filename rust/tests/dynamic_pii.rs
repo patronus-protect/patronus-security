@@ -705,6 +705,7 @@ fn request_config_applies_to_its_own_request_only() {
             conditional_labels: Vec::new(),
             experts: None,
             conditional_experts: Vec::new(),
+            assignments: None,
             execution_gate: Default::default(),
         })
         .unwrap();
