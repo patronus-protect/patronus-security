@@ -618,7 +618,7 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
     };
     let request: DynamicPiiRequestConfig = serde_json::from_value(serde_json::json!({
         "labels": ["street_address", "person", "street_address"],
-        "label_thresholds": {"street_address": 0.4}
+        "label_thresholds": {"street_address": 0.55}
     }))
     .unwrap();
 
@@ -631,7 +631,7 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
     assert_eq!(config.threshold, 0.6);
     assert_eq!(
         config.label_thresholds,
-        HashMap::from([("street_address".to_string(), 0.4)])
+        HashMap::from([("street_address".to_string(), 0.55)])
     );
     assert_eq!(config.timeout_ms, 7_000);
     assert_eq!(config.max_timeout_ms, 30_000);
