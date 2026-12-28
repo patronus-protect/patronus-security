@@ -224,10 +224,10 @@ const MAX_POSSIBLE_LABELS: usize = 30;
 pub struct DynamicPiiRequestConfig {
     /// Canonical entity labels of the base GLiNER group.
     pub labels: Vec<String>,
-    /// Default entity score threshold; the gateway's threshold when absent.
+    /// Default entity score threshold, 0.5 to 1; the gateway's threshold when absent.
     #[serde(default)]
     pub threshold: Option<f32>,
-    /// Optional threshold overrides keyed by entity label.
+    /// Optional threshold overrides keyed by entity label, each 0.5 to 1.
     #[serde(default)]
     pub label_thresholds: HashMap<String, f32>,
     /// Additional labels activated by final source-pipeline results.
@@ -437,11 +437,17 @@ fn normalize_classes(classes: &mut Vec<String>, name: &str) -> Result<(), String
     Ok(())
 }
 
+/// The lowest score threshold: mGLiNERx's decision threshold, below which it keeps no mention.
+const MIN_DYNAMIC_PII_THRESHOLD: f32 = 0.5;
+
 fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
-    if threshold.is_finite() && (0.0..=1.0).contains(&threshold) {
+    if threshold.is_finite() && (MIN_DYNAMIC_PII_THRESHOLD..=1.0).contains(&threshold) {
         Ok(())
     } else {
-        Err(format!("dynamic-pii {name} must be between 0 and 1"))
+        Err(format!(
+            "dynamic-pii {name} must be between {MIN_DYNAMIC_PII_THRESHOLD} and 1: mGLiNERx \
+             keeps no mention below {MIN_DYNAMIC_PII_THRESHOLD}"
+        ))
     }
 }
 
@@ -624,6 +630,22 @@ mod tests {
         serde_json::from_value::<DynamicPiiRequestConfig>(json)
             .map_err(|error| error.to_string())?
             .validated()
+    }
+
+    #[test]
+    fn thresholds_below_the_mglinerx_decision_threshold_are_refused() {
+        for request in [
+            serde_json::json!({"labels": ["person"], "threshold": 0.49}),
+            serde_json::json!({"labels": ["person"], "label_thresholds": {"person": 0.3}}),
+            serde_json::json!({"labels": ["person"], "threshold": 1.01}),
+        ] {
+            let error = experts_config(request).unwrap_err();
+            assert!(error.contains("between 0.5 and 1"), "{error}");
+        }
+        let config = experts_config(serde_json::json!({
+            "labels": ["person"], "threshold": 0.5, "label_thresholds": {"person": 1.0}}))
+        .unwrap();
+        assert_eq!(config.threshold, Some(0.5));
     }
 
     #[test]

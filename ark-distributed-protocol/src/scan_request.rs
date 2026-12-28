@@ -237,7 +237,7 @@ mod tests {
                 "categories": ["dynamic-pii"],
                 "dynamic_pii": {
                     "labels": ["street_address", "person"],
-                    "label_thresholds": {"street_address": 0.4},
+                    "label_thresholds": {"street_address": 0.55},
                     "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dlp", "results": ["safe"]}}]
                 }
             })),
@@ -255,6 +255,8 @@ mod tests {
             serde_json::json!({"dynamic_pii": {"labels": []}}),
             serde_json::json!({"dynamic_pii": {"labels": ["person"], "timeout_ms": 1}}),
             serde_json::json!({"dynamic_pii": {"labels": ["person"], "threshold": 1.5}}),
+            // mGLiNERx keeps no mention below 0.5.
+            serde_json::json!({"dynamic_pii": {"labels": ["person"], "threshold": 0.4}}),
             serde_json::json!({"dynamic_pii": {"labels": ["person"], "label_thresholds": {"city": 0.4}}}),
             serde_json::json!({"dynamic_pii": {"labels": too_many}}),
             serde_json::json!({"dynamic_pii": {"labels": ["x".repeat(65)]}}),
