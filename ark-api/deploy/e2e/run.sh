@@ -38,10 +38,12 @@ pipeline:
   # dynamic-pii is L3-only: at max_level l1 its request blocks are checked, and mGLiNERx not loaded.
   categories: [pii, dlp, injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration, dynamic-pii]
   max_level: l1
-  # The experts a request may choose: A, and K on an injection attack.
+  # The experts a request may choose: A, and K on an injection attack. B is configured but its
+  # gate switches it off, so it is not loaded.
+  models: {"mglinerx:B": false}
   dynamic_pii:
     labels: [person]
-    experts: [A]
+    experts: [A, B]
     conditional_experts: [{experts: [K], when: {pipeline: injection, classes: [attack]}}]
   # An empty model directory: a model the L1-only pipeline wanted would fail the start.
   cache_root: /tmp/no-models

@@ -27,11 +27,14 @@ pub(crate) fn validate_path(dir: &Path, experts: &[String]) -> Result<(), String
 
 /// The runtime of the model in `path`, which holds the files of `experts`, under the gateway's
 /// L3 `settings`: its idle TTL, and its graphs on Triton when `triton.mglinerx` names a server,
-/// else in process.
+/// else in process on `backend` with the worker's ONNX Runtime `options`, as Core's scanner
+/// opens it.
 pub(crate) fn runtime(
     path: impl AsRef<Path>,
     experts: &[String],
     settings: &L3ModelSettings,
+    backend: ExecutionBackend,
+    options: OnnxRuntimeOptions,
 ) -> Result<Runtime, Box<dyn std::error::Error>> {
     let dir = path.as_ref().to_path_buf();
     validate_path(&dir, experts)?;
@@ -42,12 +45,7 @@ pub(crate) fn runtime(
         Box::new(
             move |dir, experts| match RemoteMglinerx::new(&triton, experts)? {
                 Some(remote) => Mglinerx::with_graphs(dir, experts, Box::new(remote)),
-                None => Mglinerx::open(
-                    dir,
-                    experts,
-                    ExecutionBackend::Auto,
-                    OnnxRuntimeOptions::default(),
-                ),
+                None => Mglinerx::open(dir, experts, backend, options),
             },
         ),
     ))
@@ -59,7 +57,8 @@ mod tests {
 
     #[test]
     fn a_directory_needs_the_files_of_the_loaded_experts_only() {
-        let dir = std::env::temp_dir().join(format!("ark-mglinerx-validate-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ark-mglinerx-validate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let error = validate_path(&dir, &[]).unwrap_err();
         assert!(error.contains("experts.json"), "{error}");

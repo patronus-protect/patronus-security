@@ -546,6 +546,48 @@ fn warmed_mglinerx_single_scan_excludes_warmup_from_latency() {
     );
 }
 
+/// mGLiNERx opens on the worker's `execution_backend` with its `onnx_runtime` options, as Core's
+/// scanner opens it: a GPU backend this build has no provider for fails the warmup instead of
+/// running on the CPU with ONNX Runtime's defaults.
+#[test]
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn mglinerx_opens_on_the_workers_backend() {
+    let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
+    config.core.download = patronus_ark_core::warmup::DownloadPolicy::Missing;
+    config.core.download_categories = Some(vec![SecurityCategory::DynamicPii]);
+    config.core.execution_backend = patronus_ark_core::ExecutionBackend::Gpu;
+    let mut gateway = SecurityGateway::new(config).unwrap();
+    let error = gateway.warmup().unwrap_err().to_string();
+    assert!(error.contains("GPU"), "{error}");
+}
+
+/// A dynamic PII job stops at its inference budget (`timeout_ms`): a text of many windows does
+/// not run to its end after the budget has passed.
+#[test]
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn a_dynamic_pii_job_stops_at_its_inference_budget() {
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::DynamicPii]);
+    gateway
+        .set_dynamic_pii_config(DynamicPiiConfig {
+            labels: vec!["person".to_string()],
+            chunk_size_words: 4,
+            chunk_overlap_words: 1,
+            timeout_ms: 1,
+            timeout_per_chunk_ms: 1,
+            max_timeout_ms: 1,
+            ..DynamicPiiConfig::default()
+        })
+        .unwrap();
+    gateway.warmup().unwrap();
+    let text = "Jane Doe met John Smith in Berlin. ".repeat(60);
+    let results = gateway
+        .scan_category(SecurityCategory::DynamicPii, &text)
+        .native;
+    assert_eq!(results.len(), 1);
+    assert_ne!(results[0].class_name, "entities", "{:?}", results[0]);
+    assert!(results[0].evidence_spans.is_empty());
+}
+
 #[test]
 fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
     let base = DynamicPiiConfig {

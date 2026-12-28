@@ -1145,14 +1145,20 @@ impl SecurityGateway {
         {
             return None;
         }
-        // A request or key gate that switches an expert off (`mglinerx:<id>`) keeps it from
-        // running; its labels fall back to the shared span head.
+        // Only the experts the gateway loads run: a request or key gate that switches one off
+        // (`mglinerx:<id>`) keeps it from running, and gates that replace the gateway's cannot
+        // switch on one the gateway's own gates keep unloaded. Their labels fall back to the
+        // shared span head.
+        let loaded = self
+            .loaded_dynamic_pii(&self.scan_execution())
+            .loaded_experts();
         let config = dynamic_pii
             .unwrap_or_else(|| self.dynamic_pii_config())
             .without_gated_experts(|expert| {
-                execution
-                    .gates()
-                    .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
+                loaded.iter().any(|id| id == expert)
+                    && execution
+                        .gates()
+                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
             });
         let job_id = self.l3_worker.next_job_id();
         Some(PendingDynamicPii {
@@ -1936,6 +1942,44 @@ mod tests {
     use crate::GatewayConfig;
     use crate::L3Categories;
     use crate::StageOutcome;
+
+    /// A request whose gates replace the gateway's cannot run an expert the gateway's own gates
+    /// switch off (`mglinerx:K: false`): it was never loaded, and running it would load it on an
+    /// L3 thread under the model's lock.
+    #[test]
+    fn request_gates_cannot_run_an_expert_the_gateway_switches_off() {
+        let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
+        config.core.gates =
+            serde_json::from_value(serde_json::json!({"models": {"mglinerx:K": false}})).unwrap();
+        let gateway = SecurityGateway::new(config).unwrap();
+        gateway
+            .set_dynamic_pii_config(DynamicPiiConfig {
+                labels: vec!["person".to_string()],
+                experts: vec!["A".to_string(), "K".to_string()],
+                ..DynamicPiiConfig::default()
+            })
+            .unwrap();
+        let mut options = ScanRequestOptions {
+            gates: Some(crate::ScanGateMatrix::default()),
+            ..Default::default()
+        };
+        let execution = gateway.request_execution(&mut options).unwrap();
+        let pending = gateway
+            .pending_dynamic_pii_for_request(
+                "rq-1",
+                Arc::from("Jane Doe"),
+                &[ExternalL1Input::new(
+                    SecurityCategory::DynamicPii,
+                    "Jane Doe",
+                )],
+                &execution,
+                None,
+                None,
+            )
+            .expect("dynamic PII runs");
+        let experts = &pending.job.dynamic_pii_config.unwrap().experts;
+        assert_eq!(experts, &["A".to_string()]);
+    }
 
     #[test]
     fn enqueue_refuses_an_invalid_dynamic_pii_config_before_queueing() {

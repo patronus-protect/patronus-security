@@ -82,11 +82,17 @@ fn resolve_request_config(
         .dynamic_pii
         .map(|dynamic_pii| {
             require_dynamic_pii_category(&categories)?;
-            config
-                .gateway
-                .core
+            // Checked against the experts the worker loads: those its own gates switch off
+            // (`mglinerx:<id>: false`) are not loaded, whatever gates the key or request sets.
+            let worker = &config.gateway.core;
+            worker
                 .dynamic_pii
                 .clone()
+                .without_gated_experts(|expert| {
+                    worker
+                        .gates
+                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
+                })
                 .with_request(dynamic_pii)
                 .map_err(|error| format!("config.dynamic_pii: {error}"))
         })
@@ -690,6 +696,30 @@ mod tests {
             .unwrap()
             .dynamic_pii
             .is_none());
+    }
+
+    /// An expert the worker's own gates switch off is not loaded: a key whose gates replace the
+    /// worker's cannot ask for it.
+    #[test]
+    fn a_key_cannot_ask_for_an_expert_the_worker_switches_off() {
+        let (mut config, mut key) = dynamic_pii_config_and_key();
+        config.gateway.core.dynamic_pii.experts = vec!["A".to_string(), "K".to_string()];
+        config.gateway.core.gates =
+            serde_json::from_value(json!({"models": {"mglinerx:K": false}})).unwrap();
+        key.gates = Some(ScanGateMatrix::default());
+        let request = |experts: Value| -> RequestScanConfig {
+            serde_json::from_value(json!({
+                "categories": ["dynamic-pii"],
+                "dynamic_pii": {"labels": ["person"], "experts": experts}
+            }))
+            .unwrap()
+        };
+        let error = resolve_request_config(&config, &key, Some(request(json!(["K"]))))
+            .err()
+            .unwrap();
+        assert!(error.contains("not loaded"), "{error}");
+        let resolved = resolve_request_config(&config, &key, Some(request(json!(["A"])))).unwrap();
+        assert_eq!(resolved.dynamic_pii.unwrap().experts, ["A".to_string()]);
     }
 
     #[test]
@@ -1621,6 +1651,14 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         }
 
         fn coordinator(spec: &KeySpec) -> (CoordinatorConfig, CoordinatorApiKey) {
+            coordinator_of(spec, &CONFIGURED)
+        }
+
+        /// The coordinator of `spec`'s key in front of a fleet that scans `categories`.
+        fn coordinator_of(
+            spec: &KeySpec,
+            categories: &[SecurityCategory],
+        ) -> (CoordinatorConfig, CoordinatorApiKey) {
             let key = CoordinatorApiKey {
                 key_hash: "0".repeat(64),
                 allowed_categories: spec.allowed.clone(),
@@ -1641,7 +1679,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 },
                 fleet: serde_yaml::from_value(
                     serde_yaml::to_value(json!({
-                        "categories": CONFIGURED,
+                        "categories": categories,
                         "redis_url_file": "r",
                         "cube_token_file": "c",
                         "cubes": [],
@@ -1753,6 +1791,60 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                     for gate in &off {
                         prop_assert_eq!(&gates["models"][gate], &Value::Bool(false), "{}", gate);
                     }
+                }
+            }
+
+            /// An expert the worker's own gates switch off (`mglinerx:<id>: false`) is not loaded,
+            /// so no key or request gate can run it: a request that asks for one is refused, on
+            /// the worker and through the coordinator alike, and what runs stays within the
+            /// worker's experts.
+            #[test]
+            fn worker_and_key_expert_gates_only_narrow(
+                worker_gates in gates(),
+                spec in key_spec(),
+                asked in subsequence(patronus_ark_core::mglinerx::EXPERT_IDS.to_vec(), 0..=3),
+            ) {
+                let categories = [CONFIGURED.as_slice(), &[SecurityCategory::DynamicPii]].concat();
+                let spec = KeySpec { allowed: None, defaults: None, ..spec };
+                let key = worker_key(&spec);
+                let mut config = worker_config(key.clone());
+                config.gateway.core.categories = categories.clone();
+                config.gateway.core.gates = serde_json::from_value(Value::Object(worker_gates.clone())).unwrap();
+                config.gateway.core.dynamic_pii.experts = patronus_ark_core::mglinerx::EXPERT_IDS
+                    .iter().map(|id| id.to_string()).collect();
+                let worker_off: Vec<&str> = patronus_ark_core::mglinerx::EXPERT_IDS
+                    .iter().copied()
+                    .filter(|id| worker_gates.get("models").and_then(|models| models.get(patronus_ark_core::mglinerx::expert_gate(id)))
+                        == Some(&Value::Bool(false)))
+                    .collect();
+                let (fleet, fleet_key) = coordinator_of(&spec, &categories);
+                let cube_key = worker_key(&KeySpec {
+                    allowed: None,
+                    defaults: None,
+                    gates: None,
+                    max_level: None,
+                    l3_categories: None,
+                });
+                let request = Some(json!({
+                    "categories": ["dynamic-pii"],
+                    "dynamic_pii": {"labels": ["person"], "experts": asked},
+                }));
+                let resolve = |config: &Config, key: &ApiKeyConfig, request: Option<Value>| {
+                    let request = request
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|error: serde_json::Error| error.to_string())?;
+                    resolve_request_config(config, key, request)
+                };
+                let direct = resolve(&config, &key, request.clone());
+                let through = coordinator_resolve(&fleet, &fleet_key, request)
+                    .and_then(|forwarded| resolve(&config, &cube_key, forwarded));
+                prop_assert_eq!(direct.is_ok(), through.is_ok(), "{:?} vs {:?}", direct.as_ref().err(), through.as_ref().err());
+                let refused = asked.iter().any(|id| worker_off.contains(id));
+                prop_assert_eq!(direct.is_err(), refused, "{:?}", direct.as_ref().err());
+                for resolved in [direct, through].into_iter().flatten() {
+                    let experts = resolved.dynamic_pii.unwrap().experts;
+                    prop_assert!(experts.iter().all(|id| !worker_off.contains(&id.as_str())), "{:?}", experts);
                 }
             }
 

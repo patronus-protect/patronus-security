@@ -210,7 +210,7 @@ well with the [local benchmark](run-local-benchmark.md), which runs every phase 
 ## Step 4: Set ONNX threads and the backend
 
 L2 and L3 models run on ONNX Runtime. `execution_backend` chooses the hardware and
-`onnx_runtime` the thread pools of every ONNX model, Wolf included. Limit threads when several
+`onnx_runtime` the thread pools of every ONNX model, Wolf and mGLiNERx included. Limit threads when several
 processes share a machine, or when the scanner must not take all cores from your application.
 
 === "Python"

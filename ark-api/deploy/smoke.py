@@ -160,13 +160,14 @@ def l1_checks(url, key, other_key, args):
 
 def dynamic_pii_checks(url, key):
     """A request's `dynamic_pii` block: mGLiNERx's experts and assignments are checked before a
-    job starts. The worker loads experts A and K (its `experts` and `conditional_experts`), and a
-    request chooses among those. The L1-only worker runs no L3, so a valid block needs no
+    job starts. The worker loads experts A and K (its `experts` and `conditional_experts`; its
+    gate `mglinerx:B: false` keeps B unloaded), and a request chooses among those. The L1-only worker runs no L3, so a valid block needs no
     model."""
     categories = {"injection", "dynamic-pii"}
     for name, block in [
         ("unknown expert", {"labels": ["person"], "experts": ["Z"]}),
-        ("expert the worker does not load", {"labels": ["person"], "experts": ["B"]}),
+        ("expert the worker does not load", {"labels": ["person"], "experts": ["C"]}),
+        ("expert the worker's gate switches off", {"labels": ["person"], "experts": ["B"]}),
         ("unknown BIO tag", {"labels": ["person"], "assignments": {
             "person": {"expert": "A", "tag": "booking"}}}),
         ("assignment of a label not requested", {"labels": ["person"], "assignments": {

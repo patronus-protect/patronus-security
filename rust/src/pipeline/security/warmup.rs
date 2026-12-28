@@ -245,13 +245,20 @@ impl SecurityGateway {
             }));
         }
         if let Some((bundle_dir, config)) = dynamic_pii {
+            let (backend, options) = (execution.backend(), execution.onnx_runtime_options());
             builds.push(Box::new(move || {
-                dynamic_pii::runtime(&bundle_dir, &config.loaded_experts(), l3_models)
-                    .and_then(|mut runtime| {
-                        runtime.warmup(&config)?;
-                        Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
-                    })
-                    .map_err(|error| error.to_string())
+                dynamic_pii::runtime(
+                    &bundle_dir,
+                    &config.loaded_experts(),
+                    l3_models,
+                    backend,
+                    options,
+                )
+                .and_then(|mut runtime| {
+                    runtime.warmup(&config)?;
+                    Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
+                })
+                .map_err(|error| error.to_string())
             }));
         }
         if let Some(tiger) = tiger {
@@ -878,7 +885,10 @@ impl SecurityGateway {
 
     /// The gateway's dynamic PII config without the experts its own gates switch off
     /// (`mglinerx:<id>`): those are never downloaded or loaded.
-    fn loaded_dynamic_pii(&self, execution: &crate::ScanExecution) -> crate::DynamicPiiConfig {
+    pub(super) fn loaded_dynamic_pii(
+        &self,
+        execution: &crate::ScanExecution,
+    ) -> crate::DynamicPiiConfig {
         self.dynamic_pii_config().without_gated_experts(|expert| {
             execution
                 .gates()

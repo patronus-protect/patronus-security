@@ -155,13 +155,17 @@ fn run_dynamic_pii_job(
     }
     let started = Instant::now();
     let model_path = runtime.dir().display().to_string();
+    // The job's inference budget holds between windows, as for the other L3 jobs.
+    let control =
+        ScanControl::with_timeout(std::time::Duration::from_millis(job.inference_timeout_ms))
+            .map_err(|error| error.to_string())?;
     let output = runtime
         .infer(
             text,
             config,
             &job.dynamic_pii_inference_groups,
             Some(&*chunk_cache as &dyn WindowCache),
-            &ScanControl::default(),
+            &control,
             move |span| {
                 if !LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span) {
                     return;

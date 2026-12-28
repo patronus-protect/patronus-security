@@ -48,7 +48,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   key or request can switch an expert off with the `models` gate `mglinerx:<id>`. Each inference
   group in the result details lists its experts and, per label, the expert and tag that scored
   it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at each label's threshold, so a
-  threshold below 0.5 also reports mentions scored below 0.5.
+  threshold below 0.5 also reports mentions scored below 0.5. mGLiNERx runs on the worker's
+  `execution_backend` and `onnx_runtime` threads, stops at its inference budget (`timeout_ms`),
+  and an expert the worker's own `mglinerx:<id>: false` gate switches off can't be asked for
+  (`422`), whatever gates the key or request sets.
 
 ### Removed
 

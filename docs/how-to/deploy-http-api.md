@@ -678,6 +678,13 @@ may use (`cpus:` in Compose):
 | `wolf.execution.max_sessions` or `PATRONUS_WOLF_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, or environment | one per `intra_threads` CPUs | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
 | `wolf.execution.parallel_windows` | worker, `config.yaml` under `pipeline.wolf` | `true` in a worker (`false` in the library) | One long document runs its windows on several sessions at once. |
 
+Dynamic PII (mGLiNERx) uses these settings differently from Wolf. The worker holds one mGLiNERx
+runtime, which runs one dynamic PII job at a time and that job's windows one after another, each
+graph run on `onnx_runtime.intra_threads` cores; a second dynamic PII job waits for the first.
+Only the experts you switch on in `dynamic_pii` are downloaded and loaded, so they decide its
+memory. To run several dynamic PII jobs side by side, point `triton.mglinerx` at a Triton server
+(see [the Triton setup](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
+
 **Step 1: give one worker all the cores.** In `docker-compose.yml`, keep `ark-api-1`, remove
 `ark-api-2` and its volume, and set the worker's CPUs and memory. For an 8-vCPU host with 16 GiB:
 

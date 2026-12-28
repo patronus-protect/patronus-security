@@ -80,6 +80,27 @@ whole takes 15 % longer (762 against 661 ms), and the worker's peak memory is hi
 long texts (3.2 against 1.9 GiB). Against one thread per session it is faster everywhere and uses
 less memory. Four or eight threads make a lone text faster but lose under load.
 
+## mGLiNERx (dynamic PII)
+
+mGLiNERx, the dynamic PII model, runs on the same L3 threads as Wolf but works differently:
+
+- **One session set, one job at a time.** The worker holds one mGLiNERx runtime: the shared graph
+  and the BIO and fusion graph of each loaded expert. A dynamic PII job holds it for its whole
+  run, so a second dynamic PII job waits on its L3 thread until the first is done. Other L3 jobs
+  (Wolf) keep running on the other threads.
+- **Windows one after another.** mGLiNERx cuts a text into word windows (`chunk_size_words`,
+  `chunk_overlap_words`) and runs them in order on that runtime; one long text does not spread
+  over several cores. Its inference budget (`timeout_ms`, `timeout_per_chunk_ms`,
+  `max_timeout_ms`) is checked between windows.
+- **Its threads.** Each graph run uses the worker's `onnx_runtime.intra_threads` (2 in a worker)
+  on the worker's `execution_backend`, like every other ONNX model.
+- **Memory.** Only the experts the worker switches on (`experts`, `conditional_experts`, minus
+  those its own `mglinerx:<id>: false` gates turn off) are downloaded and loaded, so its memory is
+  the shared graph plus those experts' graphs. With `triton.mglinerx` the graphs run on the Triton
+  server instead.
+
+A pool of mGLiNERx sessions with windows side by side is not built.
+
 ## Why L1 and L2 on every core
 
 L1 needs a few milliseconds per text, but a worker with one queue worker runs one text at a time
