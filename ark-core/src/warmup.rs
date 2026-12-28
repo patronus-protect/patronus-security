@@ -558,7 +558,7 @@ pub fn prepare_mglinerx_assets(
 mod tests {
     /// mGLiNERx's prepared files are its shared part and the configured experts' graphs: a
     /// cache that holds those is complete, and one more expert needs its own graphs.
-    #[cfg(feature = "wolf")]
+    #[cfg(feature = "download")]
     #[test]
     fn mglinerx_needs_only_the_files_of_the_configured_experts() {
         use crate::mglinerx::{files_for, MGLINERX};
