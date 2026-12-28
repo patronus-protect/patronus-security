@@ -147,6 +147,30 @@ Every class also takes `scanner_config` and `timeout_ms`, described in the next 
 See [Fine-tune detection](../README.md#step-4-fine-tune-detection) for the rules and how to check the
 result.
 
+## Step 7: Mask names, addresses and more
+
+The rules find data with a fixed shape, such as e-mail addresses. For names, addresses and other things
+without one, every class takes `dynamic_labels`: up to 30 labels in your own words.
+
+```python
+from haystack_integrations.components.preprocessors.patronus_privacy import PatronusTextCleaner
+
+cleaner = PatronusTextCleaner(dynamic_labels=["person", "street address"], dynamic_label_thresholds={"person": 0.7})
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your CPU, and `Jane Doe` becomes
+`[person]`. Without labels it is neither downloaded nor loaded.
+
+- `dynamic_experts`: specialists to load as well, `A` to `I` and `K`. Default none: the general model looks for
+  every label. An expert helps with labels in its [list](https://huggingface.co/patronus-studio/mGLiNERx):
+  `A` knows `person`, `F` knows `street address`.
+- `dynamic_threshold`: the lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by
+  mistake. `dynamic_label_thresholds` sets it per label, for example `{person: 0.7}`.
+
+Choose narrow labels: broad ones, such as `organization`, mask more than you may want. `warm_up()` downloads about
+320 MB, plus about 6 MB per expert, and the model stays in memory while it is used. It reads every text, so
+checks take longer than with the rules alone.
+
 ## What it covers
 
 - The hook checks user and assistant text and tool results, each message once. It does not check

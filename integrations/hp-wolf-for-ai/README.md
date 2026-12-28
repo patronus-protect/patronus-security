@@ -71,6 +71,30 @@ Run these in PowerShell as the Windows user that runs HP Wolf for AI.
 
 Every setting, with its default, is in the guardrail's template under [`templates`](templates).
 
+## Mask names, addresses and more: `dynamic-labels`
+
+The rules of `patronus-privacy` find data with a fixed shape, such as e-mail addresses. For names, addresses
+and other things without one, name them in its settings, up to 30, in your own words:
+
+```yaml
+      settings:
+        dynamic-labels: [person, street address]
+        timeout-ms: 15000
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on this computer, and `Jane Doe` is
+forwarded as `[person]`. Without labels it is neither downloaded nor loaded.
+
+- `dynamic-experts`: specialists to load as well, `A` to `I` and `K`. Default none: the general model looks for
+  every label. An expert helps with labels in its [list](https://huggingface.co/patronus-studio/mGLiNERx):
+  `A` knows `person`, `F` knows `street address`.
+- `dynamic-threshold`: the lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by
+  mistake. `dynamic-label-thresholds` sets it per label, for example `{person: 0.7}`.
+
+The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while it is
+used. It reads every new text, so a check takes longer. A text that is not done within `timeout-ms` (5000 by
+default) is blocked, so allow more time for long ones.
+
 ## Tune the scanner: `scanner-config`
 
 Each of the four guardrails takes the setting `scanner-config`: any

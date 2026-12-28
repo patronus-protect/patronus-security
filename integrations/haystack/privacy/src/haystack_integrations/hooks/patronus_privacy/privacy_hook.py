@@ -69,6 +69,10 @@ class PatronusPrivacyHook(MessageHook):
         replacement: str = DEFAULT_REPLACEMENT,
         on_error: ErrorAction = "block",
         block_message: str = _DEFAULT_BLOCK_MESSAGE,
+        dynamic_labels: Sequence[str] = (),
+        dynamic_experts: Sequence[str] = (),
+        dynamic_threshold: float | None = None,
+        dynamic_label_thresholds: dict[str, float] | None = None,
         scanner_config: dict[str, Any] | None = None,
         timeout_ms: int | None = None,
     ) -> None:
@@ -81,17 +85,26 @@ class PatronusPrivacyHook(MessageHook):
             `block_message`, `"stop"` also stops the run, `"pass"` leaves it unchanged, which can let data through.
         :param block_message: The text that replaces a blocked message. Except in the final answer, a note for the
             model follows it.
+        :param dynamic_labels: What else to mask, in your own words, for example `["person", "street address"]`, with
+            the model mGLiNERx (about 320 MB, downloaded by `warm_up()`). None by default: it is not loaded.
+        :param dynamic_experts: The mGLiNERx experts to load as well, `"A"` to `"I"` and `"K"`. None by default.
+        :param dynamic_threshold: The lowest score that counts for `dynamic_labels`, 0 to 1. `None`: Core's default.
+        :param dynamic_label_thresholds: The same per label, for example `{"person": 0.7}`.
         :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this hook, for
             example `{"pii_mode": "strict"}`: a mapping merges into the default's mapping, `None` removes a key, any
             other value replaces it. `None`: the defaults.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
             (`on_error`). `None`: no limit.
-        :raises ValueError: If `categories` is empty or unknown, or an action or `on_error` value is unknown.
+        :raises ValueError: If `categories` is empty or unknown, an action or `on_error` value is unknown, or an expert
+            or a threshold is given without `dynamic_labels`.
         """
         for action in (label_actions or {}).values():
             check_choice("action", action, get_args(PrivacyAction))
         super().__init__(on_error=on_error, block_message=block_message)
-        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms)
+        self._finder = Finder(
+            categories, replacement, dynamic_labels=dynamic_labels, dynamic_experts=dynamic_experts,
+            dynamic_threshold=dynamic_threshold, dynamic_label_thresholds=dynamic_label_thresholds,
+            scanner_config=scanner_config, timeout_ms=timeout_ms)
         self.label_actions = dict(label_actions or {})
 
     def warm_up(self) -> None:

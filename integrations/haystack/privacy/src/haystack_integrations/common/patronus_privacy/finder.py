@@ -14,7 +14,8 @@ DEFAULT_REPLACEMENT = "[{label}]"
 
 
 class Finder:
-    """Finds personal data (`pii`) and secrets (`dlp`) with the rules of Ark Core, on the local CPU.
+    """Finds personal data (`pii`) and secrets (`dlp`) with the rules of Ark Core, on the local CPU, and with
+    `dynamic_labels` what they name, with the model mGLiNERx.
 
     The scanner is built on the first call, or by `warm_up()`, and shared with every other privacy component and hook
     of the same configuration.
@@ -22,17 +23,24 @@ class Finder:
 
     def __init__(
         self, categories: Sequence[str], replacement: str = DEFAULT_REPLACEMENT, *,
+        dynamic_labels: Sequence[str] = (), dynamic_experts: Sequence[str] = (), dynamic_threshold: float | None = None,
+        dynamic_label_thresholds: dict[str, float] | None = None,
         scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
     ) -> None:
-        config = privacy_config(categories, overrides=scanner_config)
+        config = privacy_config(
+            categories, labels=dynamic_labels or None, experts=dynamic_experts or None, threshold=dynamic_threshold,
+            label_thresholds=dynamic_label_thresholds or None, overrides=scanner_config)
         self.categories: list[Category] = list(categories)  # type: ignore[arg-type]
         self.replacement = replacement
+        self.dynamic: dict[str, Any] = {
+            "dynamic_labels": list(dynamic_labels), "dynamic_experts": list(dynamic_experts),
+            "dynamic_threshold": dynamic_threshold, "dynamic_label_thresholds": dynamic_label_thresholds}
         self.scanner_config = scanner_config
         self._detector = Detector(config, timeout_ms)  # type: ignore[arg-type]
 
     def init_parameters(self) -> dict[str, Any]:
         """The init parameters of the component or hook that holds this finder, except `replacement`."""
-        return {"categories": self.categories, "scanner_config": self.scanner_config,
+        return {"categories": self.categories, **self.dynamic, "scanner_config": self.scanner_config,
                 "timeout_ms": self._detector.timeout_ms}
 
     def warm_up(self) -> None:
@@ -52,5 +60,5 @@ class Finder:
         labels = [span["label"] for _, span in self._spans(report)]
         if not labels:
             return text, labels
-        # Every finding of the report, also from categories that `scanner_config` added.
+        # Personal data, secrets and mGLiNERx's findings, also when `scanner_config` added their category.
         return redact(text, report, replacement=self.replacement), labels
