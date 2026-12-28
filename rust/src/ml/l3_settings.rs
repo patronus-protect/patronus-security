@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a gateway's config sets for Ark's own L3 models: the idle TTL of their sessions
-//! (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton server of Lion Warden
-//! (`triton`). Each unset key reads its process-wide variable, so the
+//! (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton servers of mGLiNERx and
+//! Lion Warden (`triton`). Each unset key reads its process-wide variable, so the
 //! variables keep working and two gateways in one process can differ.
 use std::time::Duration;
 
 use patronus_ark_core::wolf::TritonVars;
 
 use crate::{L3Precision, L3TritonConfig};
+
+/// mGLiNERx's Triton server (`triton.mglinerx`), which serves its shared graph and the two
+/// graphs of each expert.
+pub(crate) const MGLINERX_TRITON: TritonVars = TritonVars {
+    key: "triton.mglinerx",
+    url: "PATRONUS_MGLINERX_TRITON_URL",
+    timeout_ms: "PATRONUS_MGLINERX_TRITON_TIMEOUT_MS",
+    default_timeout_ms: 3_000,
+};
 
 /// Lion Warden's Triton server (`triton.unified`).
 pub(crate) const UNIFIED_TRITON: TritonVars = TritonVars {
@@ -79,6 +88,7 @@ mod tests {
                 .env("PATRONUS_L3_TTL_SECS", "45")
                 .env("PATRONUS_L3_PRECISION", "fp16")
                 .env("PATRONUS_UNIFIED_TRITON_URL", "http://unified.test")
+                .env("PATRONUS_MGLINERX_TRITON_URL", "http://mglinerx.test")
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -88,6 +98,7 @@ mod tests {
         assert_eq!(unset.ttl(), Ok(Duration::from_secs(45)));
         assert!(unset.fp16());
         assert!(unset.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(unset.triton.mglinerx.enabled(&MGLINERX_TRITON));
 
         let mut set = L3ModelSettings {
             ttl_secs: Some(10),
@@ -95,8 +106,10 @@ mod tests {
             ..Default::default()
         };
         set.triton.unified.url = Some(String::new());
+        set.triton.mglinerx.url = Some(String::new());
         assert_eq!(set.ttl(), Ok(Duration::from_secs(10)));
         assert!(!set.fp16());
         assert!(!set.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(!set.triton.mglinerx.enabled(&MGLINERX_TRITON));
     }
 }

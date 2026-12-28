@@ -141,3 +141,56 @@ fn the_lion_deployment_serves_what_the_unified_client_sends() {
     assert_eq!(lion.shapes("--maxShapes"), sent(TRITON_MAX_ROWS));
     assert!(sent(1).iter().all(|(_, [_, width])| *width == MODEL_TOKENS));
 }
+
+/// Every graph the mGLiNERx client asks for is staged under the model name it sends, from the
+/// pinned revision's file, and served without batching (the client sends one window).
+#[test]
+fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
+    use super::remote_mglinerx::{triton_model, Graph};
+    use patronus_ark_core::mglinerx::{EXPERT_IDS, FILES, MGLINERX};
+
+    let mglinerx = Deployed::read("mglinerx-config.pbtxt", "prepare_mglinerx.sh");
+    assert_eq!(mglinerx.assigned("revision"), MGLINERX.revision);
+    assert_eq!(mglinerx.field("platform"), "onnxruntime_onnx");
+    assert_eq!(mglinerx.field("max_batch_size"), "0");
+    assert!(mglinerx
+        .config
+        .contains("\nversion_policy { specific { versions: [1] } }\n"));
+    // The config names no model: Triton takes the staged directory's name.
+    assert!(!mglinerx
+        .config
+        .lines()
+        .any(|line| line.starts_with("name:")));
+    let staged: Vec<(String, String)> = mglinerx
+        .prepare
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix('"'))
+        .map(|entry| {
+            let fields: Vec<&str> = entry.split(' ').collect();
+            assert_eq!(fields.len(), 3, "{entry}");
+            assert_eq!(fields[2].len(), 64, "{entry}");
+            let model = format!("mglinerx_{}_{}", MGLINERX.revision, fields[0]);
+            (model, fields[1].to_string())
+        })
+        .collect();
+    let expected: Vec<(String, String)> = std::iter::once((
+        triton_model(Graph::Shared),
+        "onnx/fp16/model.onnx".to_string(),
+    ))
+    .chain(
+        EXPERT_IDS
+            .iter()
+            .map(|id| (triton_model(Graph::Bio(id)), format!("onnx/fp16/{id}.onnx"))),
+    )
+    .chain(EXPERT_IDS.iter().map(|id| {
+        (
+            triton_model(Graph::Fusion(id)),
+            format!("onnx/fusion/{id}.onnx"),
+        )
+    }))
+    .collect();
+    assert_eq!(staged, expected);
+    assert!(staged
+        .iter()
+        .all(|(_, file)| FILES.contains(&file.as_str())));
+}

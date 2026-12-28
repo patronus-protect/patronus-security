@@ -4,6 +4,7 @@ pub(crate) mod l3_settings;
 pub mod layered;
 pub mod ntdb_executor;
 pub mod onnx;
+pub mod remote_mglinerx;
 pub mod remote_unified;
 #[cfg(test)]
 mod triton_contract;

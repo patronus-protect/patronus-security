@@ -121,7 +121,7 @@ class BenchmarkDataTests(unittest.TestCase):
             {label: GLINER_LABEL_THRESHOLDS[label] for label in school_labels},
             {
                 "student_identifier": 0.65,
-                "applicant_identifier": 0.5,
+                "applicant_identifier": 0.35,
                 "research_participant_identifier": 0.55,
                 "parent_or_guardian": 0.8,
                 "degree_program": 0.6,

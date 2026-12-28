@@ -90,8 +90,7 @@ GLINER_LABEL_THRESHOLDS = {
     "disability": 0.65,
     "political_affiliation": 0.75,
     "student_identifier": 0.65,
-    # mGLiNERx keeps no mention below 0.5, its lowest allowed threshold.
-    "applicant_identifier": 0.5,
+    "applicant_identifier": 0.35,
     "research_participant_identifier": 0.55,
     "parent_or_guardian": 0.8,
     "degree_program": 0.6,

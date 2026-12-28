@@ -15,7 +15,7 @@ pipeline:
   # model-backed categories use their revision-pinned dedicated bundles.
   l3_strategy: dedicated
   # Keep all NTDB L2 categories, but load L3 only for Wolf and opt-in dynamic PII
-  # (mGLiNERx, on the worker's CPU).
+  # (mGLiNERx, on the remote Triton L3 through PATRONUS_MGLINERX_TRITON_URL).
   l3_categories: [injection, dynamic-pii]
   # Wolf runs on the remote Triton L3 (PATRONUS_WOLF_TRITON_URL) at the model
   # card's windows (2048 tokens, overlap 64), from its fp32 export; exit 0 of a

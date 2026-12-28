@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Exact raw mGLiNERx window-output cache. The namespace is only the immutable
-//! model revision; inference inputs that change raw output (labels and experts)
-//! are part of the exact key.
+//! model revision; inference inputs that change raw output (labels, experts and
+//! assignments) are part of the exact key.
 
 use std::sync::Arc;
 
-use patronus_ark_core::mglinerx::Entity;
+use patronus_ark_core::mglinerx::{Assignments, Entity};
 
 use super::{CacheCoordinator, CacheKey, CacheNamespace, CachedHeadOutput, CachedModelOutput};
 
 const CACHE_SCHEMA_VERSION: u32 = 2;
+
+/// What a window's mGLiNERx output depends on besides its text: the model revision, the labels
+/// as the model reads them, the experts that run and the assignments of labels to them.
+#[derive(Clone, Copy)]
+pub(crate) struct PiiChunkKey<'a> {
+    pub revision: &'a str,
+    pub labels: &'a [String],
+    pub experts: &'a [String],
+    pub assignments: Option<&'a Assignments>,
+}
 
 pub(crate) struct PiiChunkCache {
     coordinator: Arc<CacheCoordinator>,
@@ -20,26 +30,16 @@ impl PiiChunkCache {
         Self { coordinator }
     }
 
-    pub(crate) fn get(
-        &self,
-        model_sha: &str,
-        chunk: &str,
-        labels: &[String],
-        experts: Option<&[String]>,
-    ) -> Option<Vec<Entity>> {
-        let key = key(model_sha, chunk, labels, experts);
-        Some(decode(&self.coordinator.lookup_exact(&key)?.output))
+    pub(crate) fn get(&self, key: &PiiChunkKey, chunk: &str) -> Option<Vec<Entity>> {
+        Some(decode(
+            &self
+                .coordinator
+                .lookup_exact(&cache_key(key, chunk))?
+                .output,
+        ))
     }
 
-    pub(crate) fn put(
-        &self,
-        model_sha: &str,
-        chunk: &str,
-        labels: &[String],
-        experts: Option<&[String]>,
-        entities: &[Entity],
-    ) {
-        let key = key(model_sha, chunk, labels, experts);
+    pub(crate) fn put(&self, key: &PiiChunkKey, chunk: &str, entities: &[Entity]) {
         let heads = entities
             .iter()
             .filter_map(|entity| {
@@ -51,27 +51,33 @@ impl PiiChunkCache {
                     })
             })
             .collect();
-        let _ = self.coordinator.put_heads(key, heads);
+        let _ = self.coordinator.put_heads(cache_key(key, chunk), heads);
     }
 }
 
-fn key(model_sha: &str, chunk: &str, labels: &[String], experts: Option<&[String]>) -> CacheKey {
-    let namespace = CacheNamespace::from_model_sha(CACHE_SCHEMA_VERSION, model_sha);
+fn cache_key(key: &PiiChunkKey, chunk: &str) -> CacheKey {
+    let namespace = CacheNamespace::from_model_sha(CACHE_SCHEMA_VERSION, key.revision);
     let mut material = Vec::new();
-    material.extend_from_slice(b"dynamic-pii-chunk-v2\0");
-    for label in labels {
-        material.extend_from_slice(&(label.len() as u64).to_le_bytes());
-        material.extend_from_slice(label.as_bytes());
+    let mut field = |value: &str| {
+        material.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        material.extend_from_slice(value.as_bytes());
+    };
+    field("dynamic-pii-chunk-v2");
+    for (name, values) in [("labels", key.labels), ("experts", key.experts)] {
+        field(name);
+        field(&values.len().to_string());
+        values.iter().for_each(|value| field(value));
     }
-    // Every expert (unset) and none (an empty list) are different keys.
-    match experts {
-        None => material.push(0),
-        Some(experts) => {
-            material.push(1);
-            material.extend_from_slice(&(experts.len() as u64).to_le_bytes());
-            for expert in experts {
-                material.extend_from_slice(&(expert.len() as u64).to_le_bytes());
-                material.extend_from_slice(expert.as_bytes());
+    // No assignments (the match by name) and an empty set (the head alone) differ.
+    match key.assignments {
+        None => field("by-name"),
+        Some(assignments) => {
+            field("assignments");
+            field(&assignments.len().to_string());
+            for (label, assignment) in assignments {
+                field(label);
+                field(&assignment.expert);
+                field(&assignment.tag);
             }
         }
     }
@@ -93,47 +99,63 @@ fn decode(output: &CachedModelOutput) -> Vec<Entity> {
 mod tests {
     use super::*;
     use crate::cache::ExactCacheConfig;
+    use patronus_ark_core::mglinerx::Assignment;
 
     #[test]
-    fn exact_chunk_hit_is_scoped_by_model_labels_and_experts() {
+    fn exact_chunk_hit_is_scoped_by_model_labels_experts_and_assignments() {
         let cache = PiiChunkCache::new(Arc::new(
             CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
         ));
         let labels = vec!["person".to_string()];
+        let experts = vec!["A".to_string()];
+        let assigned = Assignments::from([(
+            "person".to_string(),
+            Assignment {
+                expert: "A".into(),
+                tag: "person".into(),
+            },
+        )]);
+        let key = PiiChunkKey {
+            revision: "model-a",
+            labels: &labels,
+            experts: &experts,
+            assignments: None,
+        };
         let entity = Entity {
             start: 0,
             end: 14,
             label: "person".to_string(),
             score: 0.91,
         };
-        cache.put(
-            "model-a",
-            "Alexandr Stone",
-            &labels,
-            None,
-            std::slice::from_ref(&entity),
-        );
+        cache.put(&key, "Alexandr Stone", std::slice::from_ref(&entity));
 
-        assert_eq!(
-            cache.get("model-a", "Alexandr Stone", &labels, None),
-            Some(vec![entity])
-        );
-        assert!(cache
-            .get("model-b", "Alexandr Stone", &labels, None)
-            .is_none());
-        assert!(cache
-            .get("model-a", "Alexandr Stone", &["location".to_string()], None)
-            .is_none());
-        assert!(cache
-            .get("model-a", "Alexandr Stone", &labels, Some(&[]))
-            .is_none());
-        assert!(cache
-            .get(
-                "model-a",
-                "Alexandr Stone",
-                &labels,
-                Some(&["A".to_string()])
-            )
-            .is_none());
+        assert_eq!(cache.get(&key, "Alexandr Stone"), Some(vec![entity]));
+        assert!(cache.get(&key, "Alexandr Stones").is_none());
+        let location = vec!["location".to_string()];
+        let empty = Assignments::new();
+        for other in [
+            PiiChunkKey {
+                revision: "model-b",
+                ..key
+            },
+            PiiChunkKey {
+                labels: &location,
+                ..key
+            },
+            PiiChunkKey {
+                experts: &[],
+                ..key
+            },
+            PiiChunkKey {
+                assignments: Some(&empty),
+                ..key
+            },
+            PiiChunkKey {
+                assignments: Some(&assigned),
+                ..key
+            },
+        ] {
+            assert!(cache.get(&other, "Alexandr Stone").is_none());
+        }
     }
 }

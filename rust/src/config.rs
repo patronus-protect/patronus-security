@@ -124,20 +124,22 @@ impl std::str::FromStr for L3Precision {
     }
 }
 
-/// The Triton server of Ark's own L3 models (key `triton`): Lion Warden for
-/// `l3_strategy: multi`. Each key unset reads its variable
-/// (`PATRONUS_UNIFIED_TRITON_URL` and `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS`).
-/// The removed key `gliner` is refused with its migration.
+/// The Triton servers of Ark's own L3 models (key `triton`): mGLiNERx (`mglinerx`) for
+/// `dynamic-pii` and Lion Warden (`unified`) for `l3_strategy: multi`. Each key unset reads its
+/// variable (`PATRONUS_MGLINERX_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_URL` and their
+/// `*_TIMEOUT_MS`). The renamed key `gliner` is refused with its migration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct L3TritonConfig {
+    pub mglinerx: TritonConfig,
     pub unified: TritonConfig,
 }
 
-/// The error for the removed key `triton.gliner`, refused through the 0.2.x
+/// The error for the renamed key `triton.gliner`, refused through the 0.2.x
 /// releases ([`map_without_removed_keys`]).
-const TRITON_GLINER_REMOVED: &str = "triton.gliner was removed: dynamic-pii runs mGLiNERx on \
-     the worker's CPU; remove the key";
+const TRITON_GLINER_REMOVED: &str = "triton.gliner was renamed to triton.mglinerx: dynamic-pii \
+     runs mGLiNERx, whose Triton models ark-api/deploy/l3-triton/prepare_mglinerx.sh stages \
+     (PATRONUS_GLINER_TRITON_* became PATRONUS_MGLINERX_TRITON_*)";
 
 impl<'de> Deserialize<'de> for L3TritonConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -820,10 +822,13 @@ mod tests {
     }
 
     #[test]
-    fn the_removed_gliner_triton_server_is_refused_with_its_migration() {
+    fn the_renamed_gliner_triton_server_is_refused_with_its_migration() {
         let error =
             parse(serde_json::json!({"triton": {"gliner": {"url": "http://g"}}})).unwrap_err();
-        assert!(error.contains("triton.gliner was removed"), "{error}");
+        assert!(
+            error.contains("triton.gliner was renamed to triton.mglinerx"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1014,7 +1019,10 @@ mod tests {
             "l3_ttl_secs": -1,
             "l3_precision": "FP16",
             "l3_threads": 4,
-            "triton": {"unified": {"url": "http://unified.test:8000", "timeout_ms": 500}},
+            "triton": {
+                "mglinerx": {"url": "http://mglinerx.test:8000", "timeout_ms": 900},
+                "unified": {"url": "http://unified.test:8000", "timeout_ms": 500},
+            },
             "wolf": {"triton": {"url": "http://wolf.test"}},
         }))
         .unwrap();
@@ -1030,12 +1038,17 @@ mod tests {
             }
         );
         assert_eq!(
+            config.triton.mglinerx.url.as_deref(),
+            Some("http://mglinerx.test:8000")
+        );
+        assert_eq!(
             config.core.wolf.as_ref().unwrap().triton.url.as_deref(),
             Some("http://wolf.test")
         );
         let written = serde_json::to_value(&config).unwrap();
         assert_eq!(written["l3_precision"], "fp16");
         assert_eq!(written["triton"]["unified"]["timeout_ms"], 500);
+        assert_eq!(written["triton"]["mglinerx"]["timeout_ms"], 900);
         assert_eq!(written["wolf"]["triton"]["url"], "http://wolf.test");
         let read_back = parse(written).unwrap();
         assert_eq!(read_back.l3_ttl_secs, config.l3_ttl_secs);

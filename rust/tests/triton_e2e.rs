@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Ark against a real Triton server: Wolf alone, the layered NTDB engine and Lion give
+//! Ark against a real Triton server: Wolf alone, the layered NTDB engine, mGLiNERx and Lion give
 //! on Triton the answers they give in process on the CPU, and a model that is not ready, a
 //! timeout, an oversize batch and a wrong model name fail clearly and recover.
 //!
@@ -18,12 +18,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use patronus_ark::assets::UNIFIED_L3_ASSET;
+use patronus_ark::assets::{DYNAMIC_PII_ASSET, UNIFIED_L3_ASSET};
 use patronus_ark::ml::layered::encoder::TokenBatch;
 use patronus_ark::ml::layered::engine::{read_manifest, LayeredExit0, LayeredExitEngine};
 use patronus_ark::ml::layered::remote::engine_model_name;
+use patronus_ark::ml::remote_mglinerx::{
+    triton_model as mglinerx_model, Graph as MglinerxGraph, RemoteMglinerx,
+};
 use patronus_ark::ml::remote_unified::triton_model as lion_model;
 use patronus_ark::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UnifiedModelOutput};
+use patronus_ark_core::mglinerx::Mglinerx;
 use patronus_ark_core::warmup::{
     model_cache_root, prepare_wolf_assets, DownloadPolicy, WarmupOptions,
 };
@@ -44,8 +48,8 @@ struct Tolerance {
 }
 
 /// Triton on CPUs runs the same graphs on ONNX Runtime as Ark in process: float rounding only,
-/// of float32 (Wolf, the engine) and float16 graph (Lion) on another ONNX Runtime
-/// build. The fp16 graph's scores move in steps of about 1e-3 there.
+/// of float32 (Wolf, the engine) and float16 graphs (mGLiNERx, Lion) on another ONNX Runtime
+/// build. The fp16 graphs' scores move in steps of about 1e-3 there.
 const CPU: Tolerance = Tolerance {
     probability: 5e-3,
     logit: 2e-2,
@@ -138,8 +142,9 @@ fn wolf_model() -> String {
     wolf_triton_model(wolf().model.spec(), "fp32")
 }
 
-/// The bundles of Wolf and Lion in the model cache, downloaded when missing.
+/// The bundles of Wolf, mGLiNERx and Lion in the model cache, downloaded when missing.
 struct Models {
+    mglinerx: PathBuf,
     lion: PathBuf,
 }
 
@@ -151,6 +156,9 @@ fn models() -> Models {
     prepare_wolf_assets(&wolf(), &options).unwrap();
     let root = model_cache_root(None).unwrap();
     Models {
+        mglinerx: DYNAMIC_PII_ASSET
+            .prepare(&root, DownloadPolicy::Missing, true, None)
+            .unwrap(),
         lion: UNIFIED_L3_ASSET
             .prepare(&root, DownloadPolicy::Missing, true, None)
             .unwrap(),
@@ -245,6 +253,7 @@ fn models_are_prepared() {
     let Some(_server) = server() else { return };
     let models = models();
     assert!(models.lion.join("config.json").is_file());
+    assert!(models.mglinerx.join("experts.json").is_file());
     println!("wolf bundle: {}", wolf().dir(None).unwrap().display());
 }
 
@@ -505,6 +514,86 @@ fn the_layered_engine_on_triton_answers_as_in_process() {
         );
     }
     std::fs::remove_dir_all(&shifted_dir).unwrap();
+}
+
+/// mGLiNERx on Triton, its shared graph and two experts' BIO and fusion graphs, finds the
+/// mentions it finds in process, with their scores; a mention on one side only lies at the
+/// model's 0.5.
+#[test]
+fn mglinerx_on_triton_answers_as_in_process() {
+    let Some(server) = server() else { return };
+    let models = models();
+    let experts = ["A", "K"].map(String::from);
+    let mut local = Mglinerx::open(
+        &models.mglinerx,
+        &experts,
+        ExecutionBackend::Cpu,
+        Default::default(),
+    )
+    .unwrap();
+    let config = patronus_ark_core::wolf::TritonConfig {
+        url: Some(server.url.clone()),
+        timeout_ms: Some(SLOW.parse().unwrap()),
+    };
+    let remote = RemoteMglinerx::new(&config, &experts).unwrap().unwrap();
+    let mut remote = Mglinerx::with_graphs(&models.mglinerx, &experts, Box::new(remote)).unwrap();
+    let labels: Vec<String> = ["person", "email", "phone number", "address", "organization"]
+        .map(String::from)
+        .to_vec();
+    let shared = mglinerx_model(MglinerxGraph::Shared);
+    let before = requests(&server.url, &shared);
+    let texts = benchmark("dynamic_pii.jsonl", 40);
+    let (mut mentions, mut near, mut max_score) = (0, 0, 0.0_f64);
+    let mut windows = 0;
+    for (index, text) in texts.iter().enumerate() {
+        let found = |engine: &mut Mglinerx| {
+            let document = engine.document(text);
+            let routes = engine.routes(&labels, None, None).unwrap();
+            let mut found = std::collections::BTreeMap::new();
+            for window in engine
+                .windows(&document, 0..document.words.len(), &labels, 256, 32)
+                .unwrap()
+            {
+                for entity in engine.predict(&document, window, &labels, &routes).unwrap() {
+                    found.insert((entity.label, entity.start, entity.end), entity.score);
+                }
+            }
+            found
+        };
+        let document = local.document(text);
+        windows += local
+            .windows(&document, 0..document.words.len(), &labels, 256, 32)
+            .unwrap()
+            .len();
+        let expected = found(&mut local);
+        let actual = found(&mut remote);
+        for key in expected.keys().chain(actual.keys()) {
+            match (expected.get(key), actual.get(key)) {
+                (Some(e), Some(a)) => {
+                    mentions += 1;
+                    max_score = max_score.max(f64::from((a - e).abs()));
+                }
+                (Some(score), None) | (None, Some(score)) => {
+                    near += 1;
+                    assert!(
+                        f64::from(score - 0.5).abs() <= server.tolerance.probability,
+                        "text {index}: {key:?} at {score} on one side only"
+                    );
+                }
+                (None, None) => unreachable!(),
+            }
+        }
+    }
+    let calls = requests(&server.url, &shared) - before;
+    println!(
+        "{}",
+        json!({"test": "mglinerx", "texts": texts.len(), "mentions": mentions / 2,
+               "one_side_near_threshold": near, "max_score_diff": max_score,
+               "triton_requests": calls})
+    );
+    assert!(mentions > 0, "no mention found");
+    assert_eq!(calls, windows as u64, "one shared-graph request per window");
+    assert!(max_score <= server.tolerance.probability, "{max_score}");
 }
 
 /// Asserts Lion's heads on Triton (`actual`) give the in-process classes and label scores.

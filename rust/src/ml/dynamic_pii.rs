@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ark's dynamic PII L3: Ark Core's mGLiNERx ([`Mglinerx`]) on each inference group, with the
-//! group's labels, experts and text ranges, an exact cache per window and the label
-//! thresholds.
+//! group's labels, experts, assignments and text ranges, an exact cache per window and the
+//! label thresholds. It loads only the experts its jobs run, in process or on mGLiNERx's
+//! Triton server (`triton.mglinerx`), and splits and tokenizes each text once for all groups.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,6 +11,7 @@ use std::{
 
 use patronus_ark_core::{
     mglinerx::{self, Entity, Mglinerx},
+    wolf::TritonConfig,
     ExecutionBackend, OnnxRuntimeOptions,
 };
 
@@ -18,10 +20,11 @@ use crate::{
     dynamic_pii::{DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan},
 };
 
-use super::l3_settings::L3ModelSettings;
+use super::{l3_settings::L3ModelSettings, remote_mglinerx::RemoteMglinerx};
 
 pub(crate) struct DynamicPiiRuntime {
     model_dir: PathBuf,
+    triton: TritonConfig,
     engine: Option<Mglinerx>,
     ttl: Duration,
     last_used: Option<Instant>,
@@ -58,23 +61,28 @@ impl DynamicPiiRuntime {
         validate_path(&model_dir)?;
         Ok(Self {
             model_dir,
+            triton: settings.triton.mglinerx.clone(),
             engine: None,
             ttl: settings.ttl()?,
             last_used: None,
         })
     }
 
+    /// Load the experts `config` runs and run each of its groups once.
     pub(crate) fn warmup(
         &mut self,
         config: &DynamicPiiConfig,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let engine = self.engine()?;
+        let engine = self.engine(&config.loaded_experts())?;
+        let document = engine.document("Patronus security runtime warmup.");
         for group in config.warmup_group_configs() {
-            engine.predict(
-                "Patronus security runtime warmup.",
-                &group.inference_labels(),
-                group.experts.as_deref(),
+            let labels = group.inference_labels();
+            let routes = engine.routes(
+                &labels,
+                Some(&group.experts),
+                group.inference_assignments().as_ref(),
             )?;
+            engine.predict(&document, 0..document.words.len(), &labels, &routes)?;
         }
         self.last_used = Some(Instant::now());
         Ok(())
@@ -99,46 +107,64 @@ impl DynamicPiiRuntime {
         }
         let started = Instant::now();
         let model_path = self.model_dir.clone();
-        let engine = self.engine()?;
+        let mut experts = Vec::new();
+        for group in groups {
+            for expert in &group.config.experts {
+                if !experts.contains(expert) {
+                    experts.push(expert.clone());
+                }
+            }
+        }
+        let engine = self.engine(&experts)?;
+        // One split and tokenization of the text for every group and window.
+        let document = engine.document(text);
         let mut candidates = Vec::new();
         let (mut chunk_cache_hits, mut inference_calls) = (0, 0);
         for group in groups {
             let group_config = &group.config;
             let labels = group_config.inference_labels();
-            let experts = group_config.experts.as_deref();
+            let assignments = group_config.inference_assignments();
+            let routes =
+                engine.routes(&labels, Some(&group_config.experts), assignments.as_ref())?;
+            let cache_key = crate::cache::PiiChunkKey {
+                revision: mglinerx::MGLINERX.revision,
+                labels: &labels,
+                experts: &group_config.experts,
+                assignments: assignments.as_ref(),
+            };
             for range in group_ranges(group, text)? {
-                let scoped = &text[range.clone()];
                 for window in engine.windows(
-                    scoped,
+                    &document,
+                    document.words_in(range),
                     &labels,
                     group_config.chunk_size_words,
                     group_config.chunk_overlap_words,
                 )? {
                     inference_calls += 1;
-                    let window_text = &scoped[window.clone()];
-                    let entities = match chunk_cache.get(
-                        mglinerx::MGLINERX.revision,
-                        window_text,
-                        &labels,
-                        experts,
-                    ) {
+                    let bytes = document.bytes(window.clone());
+                    let window_text = &text[bytes.clone()];
+                    let entities = match chunk_cache.get(&cache_key, window_text) {
                         Some(entities) => {
                             chunk_cache_hits += 1;
                             entities
                         }
                         None => {
-                            let entities = engine.predict(window_text, &labels, experts)?;
-                            chunk_cache.put(
-                                mglinerx::MGLINERX.revision,
-                                window_text,
-                                &labels,
-                                experts,
-                                &entities,
-                            );
+                            let entities = engine.predict(&document, window, &labels, &routes)?;
+                            // The cache holds offsets in the window, so a window of the same
+                            // text elsewhere reuses them.
+                            let entities: Vec<Entity> = entities
+                                .into_iter()
+                                .map(|entity| Entity {
+                                    start: entity.start - bytes.start,
+                                    end: entity.end - bytes.start,
+                                    ..entity
+                                })
+                                .collect();
+                            chunk_cache.put(&cache_key, window_text, &entities);
                             entities
                         }
                     };
-                    let offset = range.start + window.start;
+                    let offset = bytes.start;
                     for entity in entities {
                         let label =
                             group_config
@@ -175,14 +201,34 @@ impl DynamicPiiRuntime {
         })
     }
 
-    fn engine(&mut self) -> Result<&mut Mglinerx, Box<dyn std::error::Error>> {
+    /// The engine with at least `experts` loaded: the one loaded, or a new one with those it
+    /// had and `experts`, in process or on Triton.
+    fn engine(&mut self, experts: &[String]) -> Result<&mut Mglinerx, Box<dyn std::error::Error>> {
         self.last_used = Some(Instant::now());
-        if self.engine.is_none() {
-            self.engine = Some(Mglinerx::open(
-                &self.model_dir,
-                ExecutionBackend::Auto,
-                OnnxRuntimeOptions::default(),
-            )?);
+        let loaded: Option<Vec<String>> = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.loaded().map(String::from).collect());
+        if loaded
+            .as_ref()
+            .is_none_or(|loaded| experts.iter().any(|expert| !loaded.contains(expert)))
+        {
+            let mut wanted = loaded.unwrap_or_default();
+            for expert in experts {
+                if !wanted.contains(expert) {
+                    wanted.push(expert.clone());
+                }
+            }
+            self.engine = None;
+            self.engine = Some(match RemoteMglinerx::new(&self.triton, &wanted)? {
+                Some(remote) => Mglinerx::with_graphs(&self.model_dir, &wanted, Box::new(remote))?,
+                None => Mglinerx::open(
+                    &self.model_dir,
+                    &wanted,
+                    ExecutionBackend::Auto,
+                    OnnxRuntimeOptions::default(),
+                )?,
+            });
         }
         Ok(self
             .engine

@@ -552,13 +552,14 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
         labels: vec!["person".to_string()],
         threshold: 0.6,
         label_thresholds: HashMap::from([("person".to_string(), 0.7)]),
+        experts: vec!["A".to_string(), "K".to_string(), "I".to_string()],
         timeout_ms: 7_000,
         max_timeout_ms: 30_000,
         ..DynamicPiiConfig::default()
     };
     let request: DynamicPiiRequestConfig = serde_json::from_value(serde_json::json!({
         "labels": ["street_address", "person", "street_address"],
-        "label_thresholds": {"street_address": 0.55},
+        "label_thresholds": {"street_address": 0.4},
         "experts": ["K", "A", "K"]
     }))
     .unwrap();
@@ -572,9 +573,9 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
     assert_eq!(config.threshold, 0.6);
     assert_eq!(
         config.label_thresholds,
-        HashMap::from([("street_address".to_string(), 0.55)])
+        HashMap::from([("street_address".to_string(), 0.4)])
     );
-    assert_eq!(config.experts, Some(["K", "A"].map(String::from).to_vec()));
+    assert_eq!(config.experts, ["K", "A"]);
     assert_eq!(config.timeout_ms, 7_000);
     assert_eq!(config.max_timeout_ms, 30_000);
     assert_eq!(config.max_text_bytes, base.max_text_bytes);
@@ -592,15 +593,9 @@ fn request_config_rejects_invalid_blocks() {
     assert!(resolve(serde_json::json!({"labels": ["person"], "timeout_ms": 1})).is_err());
     assert!(resolve(serde_json::json!({"labels": []})).is_err());
     assert!(resolve(serde_json::json!({"labels": ["person"], "threshold": 1.5})).is_err());
-    // mGLiNERx keeps no mention below 0.5.
-    for request in [
-        serde_json::json!({"labels": ["person"], "threshold": 0.4}),
-        serde_json::json!({"labels": ["person"], "label_thresholds": {"person": 0.3}}),
-    ] {
-        let error = resolve(request).unwrap_err();
-        assert!(error.contains("between 0.5 and 1"), "{error}");
-    }
     assert!(resolve(serde_json::json!({"labels": ["person"], "experts": ["Z"]})).is_err());
+    // The gateway loads no expert by default, so a request may name none.
+    assert!(resolve(serde_json::json!({"labels": ["person"], "experts": ["K"]})).is_err());
     assert!(resolve(serde_json::json!({
         "labels": ["person"],
         "conditional_experts": [{"experts": ["K"], "when": {"pipeline": "dlp", "results": ["safe"]}}]
@@ -661,6 +656,7 @@ fn request_config_applies_to_its_own_request_only() {
             conditional_labels: Vec::new(),
             experts: None,
             conditional_experts: Vec::new(),
+            assignments: None,
             execution_gate: Default::default(),
         })
         .unwrap();

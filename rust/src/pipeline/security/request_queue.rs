@@ -1145,7 +1145,15 @@ impl SecurityGateway {
         {
             return None;
         }
-        let config = dynamic_pii.unwrap_or_else(|| self.dynamic_pii_config());
+        // A request or key gate that switches an expert off (`mglinerx:<id>`) keeps it from
+        // running; its labels fall back to the shared span head.
+        let config = dynamic_pii
+            .unwrap_or_else(|| self.dynamic_pii_config())
+            .without_gated_experts(|expert| {
+                execution
+                    .gates()
+                    .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
+            });
         let job_id = self.l3_worker.next_job_id();
         Some(PendingDynamicPii {
             job: L3JobSpec {

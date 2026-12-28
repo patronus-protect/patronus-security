@@ -24,6 +24,7 @@ from .types import (
     AssetProgress,
     AssetReadiness,
     Completion,
+    DynamicPiiAssignment,
     DynamicPiiConditionalExperts,
     DynamicPiiConditionalLabels,
     DynamicPiiRequest,
@@ -43,7 +44,7 @@ __all__ = [
     "SecurityGateway", "GatewayConfig", "GatewayCategory", "ExtensionConfig", "normalize_text",
     "AssetProgress",
     "AssetReadiness",
-    "Completion", "DynamicPiiConditionalExperts", "DynamicPiiConditionalLabels",
+    "Completion", "DynamicPiiAssignment", "DynamicPiiConditionalExperts", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
     "SecurityProgress", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
@@ -150,7 +151,7 @@ class GatewayConfig(ScannerConfig, total=False):
     l3_ttl_secs: int | None
     l3_precision: Literal["quantized", "fp16"] | None
     l3_threads: int | None
-    triton: dict[Literal["gliner", "unified"], TritonConfig]
+    triton: dict[Literal["mglinerx", "unified"], TritonConfig]
     extensions: list[ExtensionConfig]
     licence_file: str
 
@@ -217,9 +218,9 @@ class SecurityGateway:
             `PATRONUS_L3_TTL_SECS`, default 300), `l3_precision` (`quantized`
             or `fp16`, the graph of Ark's own L3 models; mGLiNERx always runs
             FP16; unset: `PATRONUS_L3_PRECISION`), `l3_threads` (threads that
-            run L3 jobs, default 1) and `triton` (`unified`: `url` and
-            `timeout_ms` of Lion Warden's Triton server; unset keys read the
-            `PATRONUS_UNIFIED_TRITON_*` variables). Wolf's Triton server is
+            run L3 jobs, default 1) and `triton` (`mglinerx` and `unified`,
+            each `url` and `timeout_ms` of a Triton server; unset keys read
+            the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
             `wolf.triton`. `extensions` lists signed extensions (`repo`,
             `revision`, `options`) that warmup fetches, verifies and loads;
             `licence_file` is the signed licence that must cover each of them.

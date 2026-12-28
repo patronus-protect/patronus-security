@@ -5,9 +5,14 @@ use std::collections::{HashMap, HashSet};
 #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 use patronus_ark_core::RemovedExecutionGate;
 use patronus_ark_core::{
-    deprecation::map_without_removed_keys, gliner_inference_label, DynamicPiiConditionalExperts,
-    DynamicPiiConditionalLabels, DynamicPiiRequestConfig, DynamicPiiResultCondition,
-    DYNAMIC_PII_REMOVED_KEYS,
+    deprecation::map_without_removed_keys,
+    gliner_inference_label,
+    mglinerx::{
+        routing::{self, PINNED},
+        Assignment, Assignments,
+    },
+    DynamicPiiConditionalExperts, DynamicPiiConditionalLabels, DynamicPiiRequestConfig,
+    DynamicPiiResultCondition, DYNAMIC_PII_REMOVED_KEYS,
 };
 
 #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
@@ -26,7 +31,8 @@ use patronus_ark_core::{
 pub struct DynamicPiiConfig {
     /// Canonical entity labels; mGLiNERx receives underscores as spaces in this order.
     pub labels: Vec<String>,
-    /// Default entity score threshold, 0.5 (mGLiNERx's decision threshold) to 1.
+    /// Default entity score threshold, 0 to 1. mGLiNERx itself keeps no mention below 0.5,
+    /// so a lower threshold keeps every mention it reports.
     pub threshold: f32,
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
@@ -34,13 +40,17 @@ pub struct DynamicPiiConfig {
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
-    /// The mGLiNERx experts that may run; unset: every expert, `[]`: none (the shared span
-    /// head alone). A label is scored by the expert with a BIO tag of its name.
+    /// The mGLiNERx experts that run; none by default (the shared span head alone). The
+    /// gateway loads these and those of `conditional_experts`, and no other. A label is scored
+    /// by a running expert with a BIO tag of its name, or by the one `assignments` names.
     #[serde(default)]
-    pub experts: Option<Vec<String>>,
-    /// Additional experts activated by final source-pipeline results; needs `experts`.
+    pub experts: Vec<String>,
+    /// Additional experts activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_experts: Vec<DynamicPiiConditionalExperts>,
+    /// The expert and BIO tag of a label, keyed by label: set, it replaces the match by name.
+    #[serde(default)]
+    pub assignments: Option<Assignments>,
     /// Maximum accepted UTF-8 input size.
     pub max_text_bytes: usize,
     /// Most words per mGLiNERx window; a window also ends at the model's 8,192 tokens.
@@ -95,8 +105,9 @@ impl Default for DynamicPiiConfig {
             threshold: 0.5,
             label_thresholds: HashMap::new(),
             conditional_labels: Vec::new(),
-            experts: None,
+            experts: Vec::new(),
             conditional_experts: Vec::new(),
+            assignments: None,
             max_text_bytes: 1024 * 1024,
             chunk_size_words: 256,
             chunk_overlap_words: 32,
@@ -118,7 +129,7 @@ impl DynamicPiiConfig {
             threshold: Some(self.threshold),
             label_thresholds: std::mem::take(&mut self.label_thresholds),
             conditional_labels: std::mem::take(&mut self.conditional_labels),
-            experts: self.experts.take(),
+            experts: Some(std::mem::take(&mut self.experts)),
             conditional_experts: std::mem::take(&mut self.conditional_experts),
             assignments: self.assignments.take(),
             execution_gate: RemovedExecutionGate,
@@ -127,8 +138,9 @@ impl DynamicPiiConfig {
         self.labels = entities.labels;
         self.label_thresholds = entities.label_thresholds;
         self.conditional_labels = entities.conditional_labels;
-        self.experts = entities.experts;
+        self.experts = entities.experts.unwrap_or_default();
         self.conditional_experts = entities.conditional_experts;
+        self.assignments = entities.assignments;
         if self.max_text_bytes == 0 {
             return Err("dynamic-pii max_text_bytes must be greater than zero".to_string());
         }
@@ -156,19 +168,91 @@ impl DynamicPiiConfig {
     }
 
     /// Apply a request-local configuration to this gateway configuration and
-    /// validate the result.
+    /// validate the result. A request's experts (its `experts`, or the gateway's when unset,
+    /// and those of its `conditional_experts`) must be ones the gateway loads.
     pub fn with_request(&self, request: DynamicPiiRequestConfig) -> Result<Self, String> {
         let request = request.validated_request()?;
+        let loaded = self.loaded_experts();
+        if let Some(expert) = request
+            .possible_experts()
+            .into_iter()
+            .find(|expert| !loaded.contains(expert))
+        {
+            return Err(format!(
+                "dynamic-pii expert {expert:?} is not loaded by this gateway: it loads {loaded:?} \
+                 (its `experts` and `conditional_experts`)"
+            ));
+        }
         DynamicPiiConfig {
             labels: request.labels,
             threshold: request.threshold.unwrap_or(self.threshold),
             label_thresholds: request.label_thresholds,
             conditional_labels: request.conditional_labels,
-            experts: request.experts,
+            experts: request.experts.unwrap_or_else(|| self.experts.clone()),
             conditional_experts: request.conditional_experts,
+            assignments: request.assignments,
             ..self.clone()
         }
         .validated()
+    }
+
+    /// The experts this config runs at all, in first-seen order: `experts` and those
+    /// `conditional_experts` add. A gateway loads these.
+    pub fn loaded_experts(&self) -> Vec<String> {
+        let mut experts = self.experts.clone();
+        for rule in &self.conditional_experts {
+            add_experts(&mut experts, &rule.experts);
+        }
+        experts
+    }
+
+    /// Drop the experts `allowed` refuses (their `models` gate, `mglinerx:<id>`, is off) from
+    /// `experts`, `conditional_experts` and `assignments`: a label assigned to one falls back to
+    /// the shared span head.
+    pub(crate) fn without_gated_experts(mut self, allowed: impl Fn(&str) -> bool) -> Self {
+        self.experts.retain(|expert| allowed(expert));
+        for rule in &mut self.conditional_experts {
+            rule.experts.retain(|expert| allowed(expert));
+        }
+        self.conditional_experts
+            .retain(|rule| !rule.experts.is_empty());
+        if let Some(assignments) = &mut self.assignments {
+            assignments.retain(|_, assignment| allowed(&assignment.expert));
+        }
+        self
+    }
+
+    /// For each label of this group config, the expert and BIO tag that supplements the shared
+    /// span head (`None`: the head alone), as mGLiNERx routes them.
+    pub(crate) fn routing(&self) -> Vec<(String, Option<Assignment>)> {
+        let labels = self.inference_labels();
+        let active: Vec<usize> = self
+            .experts
+            .iter()
+            .filter_map(|expert| PINNED.index(expert))
+            .collect();
+        let assignments = self.inference_assignments();
+        let routes =
+            routing::routes(&PINNED, &labels, &active, assignments.as_ref()).unwrap_or_default();
+        self.labels
+            .iter()
+            .cloned()
+            .zip(routing::describe(&PINNED, &labels, &routes))
+            .collect()
+    }
+
+    /// The assignments of this group config's labels to its running experts, keyed by the
+    /// label mGLiNERx reads (underscores as spaces).
+    pub(crate) fn inference_assignments(&self) -> Option<Assignments> {
+        self.assignments.as_ref().map(|assignments| {
+            assignments
+                .iter()
+                .filter(|(label, assignment)| {
+                    self.labels.contains(label) && self.experts.contains(&assignment.expert)
+                })
+                .map(|(label, assignment)| (gliner_inference_label(label), assignment.clone()))
+                .collect()
+        })
     }
 
     pub(crate) fn resolve(
@@ -321,13 +405,11 @@ impl DynamicPiiConfig {
     }
 }
 
-/// Add `extra` to the experts that may run; with every expert running (`None`) nothing changes.
-fn add_experts(experts: &mut Option<Vec<String>>, extra: &[String]) {
-    if let Some(experts) = experts {
-        for expert in extra {
-            if !experts.contains(expert) {
-                experts.push(expert.clone());
-            }
+/// Add `extra` to the experts that run.
+fn add_experts(experts: &mut Vec<String>, extra: &[String]) {
+    for expert in extra {
+        if !experts.contains(expert) {
+            experts.push(expert.clone());
         }
     }
 }
@@ -398,8 +480,8 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{
-        DynamicPiiConditionalExperts, DynamicPiiConditionalLabels, DynamicPiiConfig,
-        DynamicPiiResultCondition, DynamicPiiSourceChunk, DynamicPiiTextRange,
+        Assignment, Assignments, DynamicPiiConditionalExperts, DynamicPiiConditionalLabels,
+        DynamicPiiConfig, DynamicPiiResultCondition, DynamicPiiSourceChunk, DynamicPiiTextRange,
     };
 
     #[test]
@@ -516,7 +598,7 @@ mod tests {
     fn conditional_experts_join_the_base_group_or_rescore_matching_chunks() {
         let config = DynamicPiiConfig {
             labels: vec!["person".to_string()],
-            experts: Some(vec!["A".to_string()]),
+            experts: vec!["A".to_string()],
             conditional_experts: vec![
                 DynamicPiiConditionalExperts {
                     experts: vec!["K".to_string()],
@@ -562,15 +644,12 @@ mod tests {
         assert_eq!(groups.len(), 2);
         // The whole-text rule joins the base group, which keeps its labels.
         assert_eq!(groups[0].config.labels, ["person"]);
-        assert_eq!(groups[0].config.experts, Some(vec!["A".into(), "K".into()]));
+        assert_eq!(groups[0].config.experts, ["A", "K"]);
         assert!(groups[0].config.conditional_experts.is_empty());
         assert_eq!(groups[0].ranges, None);
         // The chunk rule rescores the base labels on its chunks with its experts added.
         assert_eq!(groups[1].config.labels, ["person"]);
-        assert_eq!(
-            groups[1].config.experts,
-            Some(vec!["A".into(), "K".into(), "B".into()])
-        );
+        assert_eq!(groups[1].config.experts, ["A", "K", "B"]);
         assert_eq!(
             groups[1].ranges,
             Some(vec![DynamicPiiTextRange {
@@ -579,42 +658,94 @@ mod tests {
             }])
         );
 
-        // With every expert running, a conditional rule adds nothing.
-        let all = DynamicPiiConfig {
-            experts: None,
-            conditional_experts: Vec::new(),
-            ..config
-        };
-        assert_eq!(
-            all.resolve(&HashMap::new(), &chunks)
-                .unwrap()
-                .inference_groups
-                .len(),
-            1
-        );
+        assert_eq!(config.loaded_experts(), ["A", "K", "B"]);
     }
 
-    #[test]
-    fn thresholds_below_the_model_decision_threshold_are_refused() {
-        for config in [
-            DynamicPiiConfig {
-                threshold: 0.49,
-                ..DynamicPiiConfig::default()
-            },
-            DynamicPiiConfig {
-                label_thresholds: HashMap::from([("person".to_string(), 0.2)]),
-                ..DynamicPiiConfig::default()
-            },
-        ] {
-            let error = config.validated().unwrap_err();
-            assert!(error.contains("between 0.5 and 1"), "{error}");
-        }
-        assert!(DynamicPiiConfig {
-            threshold: 0.5,
+    fn experts_config() -> DynamicPiiConfig {
+        DynamicPiiConfig {
+            labels: vec!["person".into(), "birthday".into()],
+            experts: vec!["A".into(), "I".into()],
+            conditional_experts: vec![DynamicPiiConditionalExperts {
+                experts: vec!["K".into()],
+                when: DynamicPiiResultCondition {
+                    pipeline: "injection".into(),
+                    results: vec!["attack".into()],
+                },
+            }],
             ..DynamicPiiConfig::default()
         }
         .validated()
-        .is_ok());
+        .unwrap()
+    }
+
+    #[test]
+    fn experts_default_to_none_and_requests_stay_within_the_loaded_ones() {
+        assert!(DynamicPiiConfig::default().loaded_experts().is_empty());
+        let config = experts_config();
+        let request =
+            |json: serde_json::Value| config.with_request(serde_json::from_value(json).unwrap());
+        // Unset, the request runs the gateway's experts; set, its own within the loaded ones.
+        let inherited = request(serde_json::json!({"labels": ["person"]})).unwrap();
+        assert_eq!(inherited.experts, ["A", "I"]);
+        let narrowed =
+            request(serde_json::json!({"labels": ["person"], "experts": ["K"]})).unwrap();
+        assert_eq!(narrowed.experts, ["K"]);
+        let error =
+            request(serde_json::json!({"labels": ["person"], "experts": ["B"]})).unwrap_err();
+        assert!(error.contains("not loaded"), "{error}");
+        let error = request(
+            serde_json::json!({"labels": ["person"], "conditional_experts":
+            [{"experts": ["D"], "when": {"pipeline": "routing", "classes": ["legal"]}}]}),
+        )
+        .unwrap_err();
+        assert!(error.contains("not loaded"), "{error}");
+    }
+
+    #[test]
+    fn a_gated_off_expert_never_runs_and_its_labels_fall_back_to_the_shared_head() {
+        let config = DynamicPiiConfig {
+            assignments: Some(Assignments::from([(
+                "birthday".to_string(),
+                Assignment {
+                    expert: "I".into(),
+                    tag: "date".into(),
+                },
+            )])),
+            ..experts_config()
+        }
+        .validated()
+        .unwrap();
+        let routing = |config: &DynamicPiiConfig| {
+            config
+                .routing()
+                .into_iter()
+                .map(|(label, route)| (label, route.map(|route| route.expert)))
+                .collect::<Vec<_>>()
+        };
+        // Assignments replace the match by name: `person` is not listed, so the head scores it.
+        assert_eq!(
+            routing(&config),
+            [
+                ("person".to_string(), None),
+                ("birthday".to_string(), Some("I".to_string()))
+            ]
+        );
+        let by_name = DynamicPiiConfig {
+            assignments: None,
+            ..config.clone()
+        };
+        assert_eq!(
+            routing(&by_name)[0],
+            ("person".to_string(), Some("A".to_string()))
+        );
+        let gated = config.without_gated_experts(|expert| expert != "I" && expert != "K");
+        assert_eq!(gated.loaded_experts(), ["A"]);
+        assert!(gated.conditional_experts.is_empty());
+        assert_eq!(gated.assignments, Some(Assignments::new()));
+        assert_eq!(
+            routing(&gated),
+            [("person".to_string(), None), ("birthday".to_string(), None)]
+        );
     }
 
     #[test]

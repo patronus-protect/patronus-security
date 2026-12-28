@@ -62,7 +62,7 @@ LABEL_THRESHOLDS = {
     "medical_condition": 0.8, "medication": 0.6, "religion": 0.7,
     "sexual_orientation": 0.55, "disability": 0.65,
     "political_affiliation": 0.75, "student_identifier": 0.65,
-    "applicant_identifier": 0.5, "research_participant_identifier": 0.55,
+    "applicant_identifier": 0.35, "research_participant_identifier": 0.55,
     "parent_or_guardian": 0.8, "degree_program": 0.6,
 }
 

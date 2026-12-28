@@ -225,6 +225,13 @@ fn run_dynamic_pii_job(
                 "rule_index": group.rule_index,
                 "labels": group.config.labels,
                 "experts": group.config.experts,
+                "routing": group.config.routing().into_iter().map(|(label, route)| {
+                    serde_json::json!({
+                        "label": label,
+                        "expert": route.as_ref().map(|route| &route.expert),
+                        "tag": route.as_ref().map(|route| &route.tag),
+                    })
+                }).collect::<Vec<_>>(),
                 "ranges": group.ranges.as_ref().map(|ranges| {
                     ranges.iter().map(|range| serde_json::json!({
                         "start_byte": range.start_byte,

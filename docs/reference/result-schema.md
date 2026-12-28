@@ -462,10 +462,11 @@ set `details.l1_anchors_truncated` to `true`. Match text is previewed at most 96
 ### Dynamic PII inference groups
 
 Dynamic PII L3 layers expose `details.inference_groups`. Each entry identifies a stable base or
-conditional mGLiNERx call, its labels, the experts it may run (`null`: every expert), the
-conditional rule index, and optional byte ranges inherited from matching final source-pipeline
-chunks. A base group limited to some chunks carries the experts that `conditional_experts` adds
-there. This is diagnostic provenance; the public findings
+conditional mGLiNERx call, its labels, the experts it ran, `routing` (for each label, the
+`expert` and BIO `tag` that scored it with the shared span head, or `null` for both where the
+head scored it alone), the conditional rule index, and optional byte ranges inherited from
+matching final source-pipeline chunks. A base group limited to some chunks carries the experts
+that `conditional_experts` adds there. This is diagnostic provenance; the public findings
 remain the merged `evidence_spans`, with the highest-scoring exact duplicate retained.
 
 ### Injection rule details

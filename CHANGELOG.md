@@ -24,20 +24,23 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Changed
 
 - **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
-  data with mGLiNERx instead of GLiNER small v2.5 (edge). It always runs on the worker's CPU in
-  FP16 and downloads about 360 MiB (`patronus-studio/mGLiNERx`, cache folder
-  `dynamic_pii/mglinerx`); its result `model` and its gate and policy name are `mglinerx`. Request
-  and gateway configs take `experts` and `conditional_experts`, and each inference group in the
-  result details lists the experts it ran. The old GLiNER per-label thresholds of the benchmark
-  scripts were tuned for the old model.
+  data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
+  cache folder `dynamic_pii/mglinerx`, about 360 MiB); its result `model` and its gate and policy
+  name are `mglinerx`. It runs on the worker's CPU, or on Triton as before: `triton.gliner` and
+  `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
+  `prepare_mglinerx.sh` stages its shared graph and each expert's two graphs (a config that still
+  sets `triton.gliner` is refused with that migration). No expert runs by default: a worker loads
+  only the experts its `dynamic_pii` config switches on (`experts` and `conditional_experts`), and
+  a request may choose among those. Request and gateway configs also take `assignments`; an API
+  key or request can switch an expert off with the `models` gate `mglinerx:<id>`. Each inference
+  group in the result details lists its experts and, per label, the expert and tag that scored
+  it. Thresholds stay free to set from 0 to 1, but mGLiNERx reports no mention below 0.5.
 
 ### Removed
 
 - **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
-  `prepare_gliner.sh`) and the `triton.gliner` key with `PATRONUS_GLINER_TRITON_URL` and
-  `PATRONUS_GLINER_TRITON_TIMEOUT_MS` are gone. A config that still sets `triton.gliner` is
-  refused with a message; remove the key and the variables. The internal GLiNER benchmark
-  examples and the GLiNER export script are removed too.
+  `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
+  gone.
 
 ## [0.2.2] - 2026-12-25
 

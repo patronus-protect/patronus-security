@@ -56,7 +56,7 @@ does not read back.
 | `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, mGLiNERx) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
 | `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`; mGLiNERx (`dynamic-pii`) has only FP16 graphs and always loads them. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
 | `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, mGLiNERx and a layered-exit package run one job at a time each. | no | yes |
-| `triton` | dict | The Triton server of Lion Warden (`unified`): `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_UNIFIED_TRITON_*` variable. The removed key `gliner` is refused: mGLiNERx runs in process. | no | yes |
+| `triton` | dict | The Triton servers of mGLiNERx (`mglinerx`, for `dynamic-pii`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. The renamed key `gliner` is refused with its migration to `mglinerx`. | no | yes |
 | `extensions` | list of dicts | [Extensions](#extensions) that warmup fetches from a pinned Hugging Face repository, verifies and loads: each `repo` (`owner/name`), `revision` (commit, tag or branch) and `options` (passed to the extension unread). Default: none. | no | yes |
 | `licence_file` | path | The signed licence that must cover each of `extensions` ([Extensions](#extensions)). Required with extensions. Default: none. | no | yes |
 
@@ -1155,6 +1155,7 @@ dynamic_pii_config = {
         {"experts": ["D"],
          "when": {"pipeline": "sensitive_document", "classes": ["legal"]}},
     ],
+    "assignments": {"account identifier": {"expert": "K", "tag": "reference number"}},
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
     "max_text_bytes": 1_048_576,
@@ -1168,9 +1169,10 @@ dynamic_pii_config = {
 | Key | Meaning |
 | --- | --- |
 | `labels` | Entity labels mGLiNERx extracts, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
-| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. Each is at least `0.5`: mGLiNERx keeps no mention below its decision threshold 0.5, so a lower value is refused. |
-| `experts` | The mGLiNERx experts that may run (default: unset, every expert). A label is scored by the first expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name; a label no running expert has is scored by the shared span head alone. `[]` runs the shared head alone. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
-| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it. Needs `experts`: with every expert running there is nothing to add. A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds from 0 to 1, e.g. `{"street address": 0.8}`. mGLiNERx itself reports no mention below 0.5, so a lower threshold keeps every mention it reports. |
+| `experts` | The mGLiNERx experts that run (default: none, so the shared span head scores every label alone). The gateway loads these and those of `conditional_experts`, and no other; a request may choose among them. A label is scored by the first running expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name, or by the one `assignments` names; the shared span head scores every label as well. A `models` gate `mglinerx:<id>` set to `false` (in the config, an API key or a request) keeps expert `<id>` from running. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
+| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it (with routing on, `sensitive_document` comes from Orca's topics). A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
+| `assignments` | The expert and BIO tag that score a label, keyed by label, e.g. `{"account identifier": {"expert": "K", "tag": "reference number"}}`. Set, it replaces the match by name: a label it does not list is scored by the shared span head alone. Each expert must be one of `experts` or `conditional_experts`, each tag one of the expert's BIO tags in `experts.json`, and no tag may serve two labels. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
 | `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768; a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
 | `max_text_bytes` | Hard input size limit. |
@@ -1279,6 +1281,7 @@ variables keep working and two gateways in one process can use different values.
 | `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` (deprecated: logs a warning once) |
 | `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions` | `PATRONUS_WOLF_MAX_SESSIONS` |
 | `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
+| `triton.mglinerx.url`, `triton.mglinerx.timeout_ms` | `PATRONUS_MGLINERX_TRITON_URL`, `PATRONUS_MGLINERX_TRITON_TIMEOUT_MS` |
 | `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
 
 ### All variables
@@ -1296,6 +1299,8 @@ variables keep working and two gateways in one process can use different values.
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |
 | `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the Patronus Runtime Engine keeps for its next run, per thread that scans. When the variable is unset, Ark sets it before it loads the engine, which reads it only from the environment; `0` frees the memory after every run. See [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Config key `wolf.triton.timeout_ms`. Timeout of one Wolf request to Triton, 1 to 30000. |
+| `PATRONUS_MGLINERX_TRITON_URL` | unset | Config key `triton.mglinerx.url`. HTTP(S) origin of a Triton server that runs mGLiNERx's graphs for Dynamic PII ([prepare_mglinerx.sh](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)). Unset: mGLiNERx runs in process. |
+| `PATRONUS_MGLINERX_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.mglinerx.timeout_ms`. Timeout of one mGLiNERx request to Triton, 1 to 30000. |
 | `PATRONUS_UNIFIED_TRITON_URL` | unset | Config key `triton.unified.url`. HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
 | `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Config key `triton.unified.timeout_ms`. Timeout of one Lion Warden request to Triton, 1 to 30000. |
 | `PATRONUS_PHASE_METRICS` | unset | When set (to any value), logs time and memory per scan phase to stderr (diagnostic); the Python binding then also logs the time of each scan and its result conversion. `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |

@@ -158,22 +158,29 @@ def l1_checks(url, key, other_key, args):
 
 
 def dynamic_pii_checks(url, key):
-    """A request's `dynamic_pii` block: mGLiNERx's experts and thresholds are checked before a
-    job starts. The L1-only worker runs no L3, so a valid block needs no model."""
+    """A request's `dynamic_pii` block: mGLiNERx's experts and assignments are checked before a
+    job starts. The worker loads experts A and K (its `experts` and `conditional_experts`), and a
+    request chooses among those. The L1-only worker runs no L3, so a valid block needs no
+    model."""
     categories = {"injection", "dynamic-pii"}
     for name, block in [
-        ("threshold below 0.5", {"labels": ["person"], "threshold": 0.4}),
         ("unknown expert", {"labels": ["person"], "experts": ["Z"]}),
-        ("conditional experts without experts", {"labels": ["person"], "conditional_experts": [
-            {"experts": ["K"], "when": {"pipeline": "injection", "classes": ["attack"]}}]}),
+        ("expert the worker does not load", {"labels": ["person"], "experts": ["B"]}),
+        ("unknown BIO tag", {"labels": ["person"], "assignments": {
+            "person": {"expert": "A", "tag": "booking"}}}),
+        ("assignment of a label not requested", {"labels": ["person"], "assignments": {
+            "city": {"expert": "A", "tag": "location"}}}),
     ]:
         for route in ("/v1/scan", "/v1/scan/sync"):
             data, content_type = multipart({"text": BENIGN}, categories, dynamic_pii=block)
             status = http(url, route, key, data, content_type)[0]
             if status != 422:
                 raise RuntimeError(f"dynamic_pii {name}: {route} answered HTTP {status}, expected 422")
-    block = {"labels": ["person"], "threshold": 0.5, "experts": ["A"], "conditional_experts": [
-        {"experts": ["K"], "when": {"pipeline": "injection", "classes": ["attack"]}}]}
+    # A threshold below mGLiNERx's 0.5 stays the caller's choice.
+    block = {"labels": ["person", "employer"], "threshold": 0.4, "experts": ["A"],
+             "conditional_experts": [
+                 {"experts": ["K"], "when": {"pipeline": "injection", "classes": ["attack"]}}],
+             "assignments": {"employer": {"expert": "A", "tag": "organization"}}}
     data, content_type = multipart({"text": BENIGN}, categories, dynamic_pii=block)
     status, payload = http(url, "/v1/scan/sync", key, data, content_type)
     jobs = payload.get("jobs", []) if status == 200 else []

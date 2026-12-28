@@ -203,7 +203,12 @@ impl SecurityGateway {
         .then(|| {
             (
                 assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
-                self.dynamic_pii_config(),
+                // The experts the gateway's own gates switch off are never loaded.
+                self.dynamic_pii_config().without_gated_experts(|expert| {
+                    execution
+                        .gates()
+                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
+                }),
             )
         });
         let tiger = self.tiger_guard_config(&execution, &base_dir)?;

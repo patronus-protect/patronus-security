@@ -1501,6 +1501,30 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             })
         }
 
+        /// Level gates and, sometimes, mGLiNERx expert gates (`models: {mglinerx:<id>: bool}`).
+        fn gates() -> impl Strategy<Value = serde_json::Map<String, Value>> {
+            (
+                level_gates(),
+                prop::option::of(prop::collection::btree_map(
+                    prop::sample::select(patronus_ark_core::mglinerx::EXPERT_IDS.to_vec()),
+                    any::<bool>(),
+                    1..=3,
+                )),
+            )
+                .prop_map(|(mut gates, experts)| {
+                    if let Some(experts) = experts {
+                        let models = experts
+                            .into_iter()
+                            .map(|(id, on)| {
+                                (patronus_ark_core::mglinerx::expert_gate(id), on.into())
+                            })
+                            .collect();
+                        gates.insert("models".into(), Value::Object(models));
+                    }
+                    gates
+                })
+        }
+
         fn categories(from: &[SecurityCategory]) -> impl Strategy<Value = Vec<SecurityCategory>> {
             subsequence(from.to_vec(), 0..=from.len())
         }
@@ -1510,7 +1534,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             (
                 prop::option::of(subsequence(CONFIGURED.to_vec(), 1..=3)),
                 prop::option::of(categories(&CONFIGURED)),
-                prop::option::of(level_gates()),
+                prop::option::of(gates()),
                 prop::option::of(level()),
                 prop::option::of(categories(&CONFIGURED)),
             )
@@ -1537,7 +1561,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             prop::option::of(
                 (
                     prop::option::of(categories(&[Injection, Dlp, Jailbreak, Pii])),
-                    prop::option::of(level_gates()),
+                    prop::option::of(gates()),
                     prop::option::of(level()),
                     prop::option::of(categories(&CONFIGURED)),
                 )
@@ -1696,6 +1720,38 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                     let categories: Option<Vec<SecurityCategory>> =
                         serde_json::from_value(forwarded["categories"].clone()).unwrap();
                     prop_assert!(categories.iter().flatten().all(allowed), "{categories:?}");
+                }
+            }
+
+            /// An expert the key switches off (`models: {mglinerx:<id>: false}`) stays off whatever
+            /// the request sets, on the worker and through the coordinator alike.
+            #[test]
+            fn expert_gates_only_narrow(spec in key_spec(), request in request()) {
+                let key = worker_key(&spec);
+                let config = worker_config(key.clone());
+                let (fleet, fleet_key) = coordinator(&spec);
+                let cube_key = worker_key(&KeySpec {
+                    allowed: None,
+                    defaults: None,
+                    gates: None,
+                    max_level: None,
+                    l3_categories: None,
+                });
+                let off: Vec<String> = spec
+                    .gates
+                    .iter()
+                    .filter_map(|gates| gates.get("models")?.as_object())
+                    .flatten()
+                    .filter(|(_, on)| *on == &Value::Bool(false))
+                    .map(|(gate, _)| gate.clone())
+                    .collect();
+                let direct = worker_resolve(&config, &key, request.clone());
+                let through = coordinator_resolve(&fleet, &fleet_key, request)
+                    .and_then(|forwarded| worker_resolve(&config, &cube_key, forwarded));
+                for (_, gates, ..) in [direct, through].into_iter().flatten() {
+                    for gate in &off {
+                        prop_assert_eq!(&gates["models"][gate], &Value::Bool(false), "{}", gate);
+                    }
                 }
             }
 
