@@ -391,18 +391,10 @@ impl DynamicPiiRequestConfig {
 
     /// Unique base and conditional experts in first-seen order: the experts a gateway loads.
     pub fn possible_experts(&self) -> Vec<String> {
-        let mut seen = HashSet::new();
-        self.experts
-            .iter()
-            .flatten()
-            .chain(
-                self.conditional_experts
-                    .iter()
-                    .flat_map(|rule| &rule.experts),
-            )
-            .filter(|expert| seen.insert(expert.as_str()))
-            .cloned()
-            .collect()
+        crate::dynamic_pii::union_experts(
+            self.experts.as_deref().unwrap_or_default(),
+            &self.conditional_experts,
+        )
     }
 
     /// Unique base and conditional labels in first-seen order.

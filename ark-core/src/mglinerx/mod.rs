@@ -5,7 +5,8 @@
 //! BIO tag of a running expert (or that an assignment gives one) is scored by that expert
 //! together with the span head; every other label by the span head alone. The words are
 //! tokenized once with the shared mmBERT tokenizer, and the graphs run in process or through
-//! a caller's [`Graphs`], such as a Triton client. The decoding ports the published
+//! a caller's [`Graphs`], such as a Triton client. [`Runtime`] runs the groups of a dynamic PII
+//! config ([`crate::DynamicPiiConfig`]) on it, for Ark's gateway and Ark Core's scanner. The decoding ports the published
 //! reference loader (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision; the
 //! decision threshold is the published 0.5.
 //!
@@ -20,6 +21,10 @@ pub mod words;
 mod engine;
 #[cfg(feature = "wolf")]
 pub use engine::{Document, Graphs, Mglinerx, SharedInputs, SharedOutputs, FILES, MGLINERX};
+#[cfg(feature = "wolf")]
+mod runtime;
+#[cfg(feature = "wolf")]
+pub use runtime::{Inference, Opener, Runtime, WindowCache, WindowKey};
 
 pub use decode::{flat, Entity};
 pub use routing::{expert_gate, Assignment, Assignments, EXPERT_IDS};
