@@ -554,7 +554,11 @@ fn mglinerx_on_triton_answers_as_in_process() {
                 .windows(&document, 0..document.words.len(), &labels, 256, 32)
                 .unwrap()
             {
-                for entity in engine.predict(&document, window, &labels, &routes).unwrap() {
+                let cuts = vec![0.5; labels.len()];
+                for entity in engine
+                    .predict(&document, window, &labels, &routes, &cuts)
+                    .unwrap()
+                {
                     found.insert((entity.label, entity.start, entity.end), entity.score);
                 }
             }
