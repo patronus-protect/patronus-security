@@ -109,6 +109,28 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
   < "$E2E_DIR/a.key" || true)
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
 
+# Events of finished requests: a worker keeps the async ones the entrypoint follows, within
+# 64 MiB, and nothing of a sync scan once it answered. Asked from inside worker-1 with the
+# worker token on stdin. The stack is idle here, so only the sync scans below could add any.
+worker_status() {
+  # shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+  "${compose[@]}" exec -T worker-1 sh -c 'wget -q -O - --header "Authorization: Bearer $(cat)" \
+    http://127.0.0.1:8080/internal/status' <<< "$worker_token"
+}
+finished() { python3 -c 'import json, sys; f = json.load(sys.stdin)["finished_events"]
+assert 0 <= f["bytes"] <= 64 * 1024 * 1024, f
+print(f["requests"])'; }
+before_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+# shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+"${compose[@]}" exec -T worker-1 sh -c 'token=$(cat); for i in 1 2 3 4 5; do
+  printf -- "--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nsync scan %s\r\n--b--\r\n" "$i" > /tmp/sync.body
+  wget -q -O /dev/null --header "Authorization: Bearer $token" \
+    --header "Content-Type: multipart/form-data; boundary=b" --post-file /tmp/sync.body \
+    http://127.0.0.1:8080/v1/scan/sync || exit 1
+done' <<< "$worker_token" || fail "sync scans on worker-1 failed"
+after_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+[ "$after_sync" -le "$before_sync" ] || fail "worker-1 kept events of answered sync scans ($before_sync -> $after_sync)"
+
 # Outages. A worker killed under a queue of jobs: its running job fails as review, the rest
 # finish on the other. First, while both workers are in the pool. worker-1 runs on a tenth of a
 # CPU meanwhile: an L1-only job then stays running for seconds, so the kill lands during one.

@@ -96,7 +96,7 @@ limit together with the workers'.
 | --- | --- | --- |
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`, and with `routing` on in the pipeline each job's `routing`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id` (also as `job_id`) and `source`. |
-| `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
+| `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. A request of `POST /v1/scan` can be followed while it runs and for 60 seconds after it finished; the worker keeps the events of all finished requests within 64 MiB, the oldest go first, so under heavy load a finished request may be gone sooner. A request of `POST /v1/scan/sync` can be followed only while it runs: its answer holds the results, and the worker keeps nothing of it. |
 | `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
 | `POST /v1/tool/verdict` | key | Husky's assessment of one tool call with its session; `200` with Core's assessment. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
@@ -127,7 +127,7 @@ and may change without a deprecation.
 
 | Route or header | What it does |
 | --- | --- |
-| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions`, `active_jobs` and `l3_threads` (documents the worker scans in L3 at once); `503` while the worker is not ready. |
+| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions`, `active_jobs`, `l3_threads` (documents the worker scans in L3 at once) and `finished_events` (`requests` and `bytes`: the finished async requests whose events the worker keeps for a late subscriber); `503` while the worker is not ready. |
 | `POST /internal/recover` | Starts a new admission epoch when no submission or job is active (`200`, same body as the status), else `409`; `503` while the worker is not ready. |
 | `x-ark-worker-instance`, `x-ark-worker-epoch` | Sent by the gateway on each submission; a submission for another worker process or an older epoch gets `409` (`stale_worker_admission`). Direct clients send neither. |
 
@@ -144,7 +144,7 @@ Each answer carries its [`code`](#error-codes).
 | `400` | A broken multipart body, no non-empty input, a second `config` field, or a verdict body the route cannot read (`invalid_request`). |
 | `401` | A missing or wrong key. |
 | `403` | `POST /admin/reload` with a key without `admin: true`, or a verdict route whose category the key may not use. |
-| `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
+| `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request (a finished sync request, or a finished async one past 60 seconds or the 64 MiB of kept events), or one of another key. |
 | `409` | A gateway submission for an older worker process or admission epoch (`stale_worker_admission`). |
 | `413` | A verdict command or call over `max_input_bytes` (`input_too_large`). |
 | `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, a refused policy reload (`reload_refused`), or a verdict route the pipeline does not run (`not_configured`). |
