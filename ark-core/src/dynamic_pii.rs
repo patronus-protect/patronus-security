@@ -66,6 +66,9 @@ pub struct DynamicPiiConfig {
     pub chunk_size_words: usize,
     /// Repeated whitespace-token count between neighboring chunks.
     pub chunk_overlap_words: usize,
+    /// Run the windows of one text side by side on free places of the process's L3 pool
+    /// ([`crate::l3_pool`]); off, they run one after another. The mentions are the same.
+    pub parallel_windows: bool,
     /// Minimum inference deadline for one resolved L3 job ([`Self::inference_timeout_ms`]).
     pub timeout_ms: u64,
     /// Maximum time the resolved job may wait in Ark's shared L3 queue.
@@ -120,6 +123,7 @@ impl Default for DynamicPiiConfig {
             max_text_bytes: 1024 * 1024,
             chunk_size_words: 256,
             chunk_overlap_words: 32,
+            parallel_windows: false,
             timeout_ms: 5_000,
             queue_timeout_ms: 5_000,
             timeout_per_chunk_ms: 500,

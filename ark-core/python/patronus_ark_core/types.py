@@ -564,7 +564,8 @@ class DynamicPiiRequest(TypedDict):
 class DynamicPiiConfig(TypedDict, total=False):
     """The config's `dynamic_pii`: mGLiNERx's labels and thresholds (0 to 1), the experts it
     loads (none by default: the shared span head alone; `models: {"mglinerx:<id>": False}`
-    leaves one out), the conditional rules, and its input limit and windows."""
+    leaves one out), the conditional rules, and its input limit and windows (`parallel_windows` runs the windows of one text
+    side by side on the process's L3 places; default off)."""
 
     labels: list[str]
     threshold: float
@@ -576,6 +577,7 @@ class DynamicPiiConfig(TypedDict, total=False):
     max_text_bytes: int
     chunk_size_words: int
     chunk_overlap_words: int
+    parallel_windows: bool
     timeout_ms: int
     timeout_per_chunk_ms: int
     max_timeout_ms: int

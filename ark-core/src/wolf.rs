@@ -9,7 +9,6 @@ mod models;
 mod published;
 #[cfg(feature = "wolf-triton")]
 mod remote;
-mod session_pool;
 #[cfg(feature = "wolf-triton")]
 pub use remote::{
     triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutputs,
@@ -185,13 +184,13 @@ pub struct WolfProgress {
 }
 /// One loaded Wolf graph, shared through [`crate::shared_models`] by every
 /// runner of the process that loads the same graph on the same backend; concurrent
-/// scans run on sessions of their own ([`session_pool`]).
+/// scans run on sessions of their own, in the process's L3 pool ([`crate::l3_pool`]).
 struct WolfSession {
-    sessions: session_pool::SessionPool<Session>,
+    sessions: crate::l3_pool::L3Sessions<Session>,
     execution_provider: String,
 }
 
-/// Caps the sessions of one Wolf graph a process loads ([`session_limit`]) when the config's
+/// Caps the sessions of one Wolf graph a process loads when the config's
 /// `execution.max_sessions` is unset: a positive integer, to bound the memory each further
 /// session adds.
 pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
@@ -234,25 +233,6 @@ fn max_sessions(
         })
     })
     .transpose()
-}
-
-/// The most sessions of one Wolf graph a process loads: on the CPU as many as the
-/// machine's cores fit runs of `options.intra_threads` threads (one when ONNX Runtime
-/// picks the count and uses every core), at most `cap` ([`max_sessions`]); one on an
-/// accelerator, which runs one batch at a time anyway.
-fn session_limit(
-    execution_provider: &str,
-    options: crate::OnnxRuntimeOptions,
-    cap: Option<NonZeroUsize>,
-) -> usize {
-    if execution_provider != "cpu" {
-        return 1;
-    }
-    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let limit = options
-        .intra_threads
-        .map_or(1, |threads| (cores / threads.max(1)).max(1));
-    cap.map_or(limit, |cap| limit.min(cap.get()))
 }
 
 /// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
@@ -624,11 +604,11 @@ impl WolfRunner {
                     Ok((session, execution_provider))
                 };
                 let (first, execution_provider) = load()?;
-                let limit = session_limit(&execution_provider, runtime_options, cap);
                 Ok::<_, ScanError>(WolfSession {
-                    sessions: session_pool::SessionPool::new(
+                    sessions: crate::l3_pool::L3Sessions::new(
+                        crate::l3_pool::L3Pool::for_provider(&execution_provider, runtime_options),
                         first,
-                        limit,
+                        cap,
                         Box::new(move || load().map(|(session, _)| session)),
                     ),
                     execution_provider,
@@ -958,9 +938,9 @@ impl WolfRunner {
     }
 
     /// How many window batches of one scan run at once: one unless `execution.parallel_windows`
-    /// is on; then on a local session as many as its graph loads sessions ([`session_limit`]:
-    /// the cores on the CPU, one on an accelerator), and one on an encoder or Triton, which
-    /// batch the windows themselves.
+    /// is on; then on a local session as many as its graph may run at once (the places of the
+    /// L3 pool on the CPU, at most its `max_sessions`; one on an accelerator), and one on an
+    /// encoder or Triton, which batch the windows themselves.
     fn parallel_batches(&self) -> usize {
         match &self.backend {
             WolfBackend::Local(local) if self.options.parallel_windows => local.sessions.limit(),
@@ -979,8 +959,9 @@ impl WolfRunner {
     }
 
     /// [`WolfWindowing::pool_windows`] over `windows` in batches of `batch_size`, with up to
-    /// `parallel` batches inferred at once, each on a session of its own: the answers enter
-    /// `pool` (and `progress`) in window order, as one batch after another would give them.
+    /// `parallel` batches inferred at once, each on a session of its own
+    /// ([`crate::l3_pool::in_order`]): the answers enter `pool` (and `progress`) in window order,
+    /// as one batch after another would give them.
     #[allow(clippy::too_many_arguments)]
     fn pool_in_parallel(
         &self,
@@ -992,50 +973,14 @@ impl WolfRunner {
         control: &ScanControl,
         progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> Result<(), ScanError> {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let windowing = self.windowing.with_batch_size(batch_size);
         let batches: Vec<&[WolfWindow]> = windows.chunks(batch_size).collect();
-        let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let (sent, received) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            for _ in 0..parallel.min(batches.len()) {
-                let (sent, batches, next, stop) = (sent.clone(), &batches, &next, &stop);
-                scope.spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(batch) = batches.get(index) else {
-                            break;
-                        };
-                        if sent
-                            .send((index, self.infer_windows(batch, control)))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                });
-            }
-            drop(sent);
-            // Answers that arrived before the batches in front of them.
-            let mut early = std::collections::HashMap::new();
-            let mut index = 0;
-            let pooled = windowing.pool_windows(windows, pool, total, control, progress, |_, _| {
-                let logits = loop {
-                    if let Some(logits) = early.remove(&index) {
-                        break logits;
-                    }
-                    let (at, logits) = received
-                        .recv()
-                        .map_err(|_| inference("a Wolf batch ended without an answer"))?;
-                    early.insert(at, logits);
-                };
-                index += 1;
-                logits
-            });
-            // An error stops the batches not yet started; the scope waits for the running ones.
-            stop.store(true, Ordering::Relaxed);
-            pooled
-        })
+        crate::l3_pool::in_order(
+            &batches,
+            parallel,
+            |batch| self.infer_windows(batch, control),
+            |next| windowing.pool_windows(windows, pool, total, control, progress, |_, _| next()),
+        )
     }
 
     /// The document result over the windows pooled in `pool`: Core's
