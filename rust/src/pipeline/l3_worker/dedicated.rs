@@ -147,7 +147,7 @@ fn run_dynamic_pii_job(
     let callback_state = Arc::clone(&worker_state);
     let callback_job = job.clone();
     let callback_published = Arc::clone(&first_published);
-    let mut runtime = runtime
+    let runtime = runtime
         .lock()
         .map_err(|error| format!("dynamic-pii runtime mutex poisoned: {error}"))?;
     if let Some(result) = expired_before_inference(&job) {

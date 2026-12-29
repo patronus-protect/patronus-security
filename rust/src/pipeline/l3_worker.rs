@@ -1142,7 +1142,7 @@ fn sweep_expired_models(state: &L3WorkerState) {
     }
     if let Ok(models) = state.dynamic_pii_models.try_lock() {
         for model in models.values() {
-            if let Ok(mut model) = model.try_lock() {
+            if let Ok(model) = model.try_lock() {
                 model.evict_expired();
             }
         }

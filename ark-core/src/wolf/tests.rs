@@ -462,7 +462,7 @@ mod progress_tests {
     /// second one (before, both waited on one session behind a lock).
     #[test]
     fn runners_of_one_graph_scan_concurrently() {
-        if session_limit("cpu", Default::default(), None) < 2 {
+        if crate::l3_pool::cpu_places(Default::default()) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
@@ -532,7 +532,7 @@ mod progress_tests {
             intra_threads: Some(1),
             ..Default::default()
         };
-        if session_limit("cpu", one_thread, None) < 2 {
+        if crate::l3_pool::cpu_places(one_thread) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
@@ -646,29 +646,27 @@ mod progress_tests {
         assert_eq!(result.document_logit, alone.document_logit);
     }
 
+    /// A graph on the CPU runs as many scans at once as the process's L3 pool has places, at
+    /// most its `max_sessions`, and shares that pool with the other L3 models.
     #[test]
-    fn wolf_loads_one_session_per_run_the_cores_fit_on_the_cpu_only() {
-        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-        let threads = |intra_threads| crate::OnnxRuntimeOptions {
-            intra_threads,
+    fn a_graph_runs_as_many_scans_as_the_pool_has_places_at_most_its_cap() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
             ..Default::default()
         };
-        let limit = |provider, intra_threads, cap: Option<usize>| {
-            session_limit(
-                provider,
-                threads(intra_threads),
-                cap.and_then(std::num::NonZeroUsize::new),
-            )
+        let places = crate::l3_pool::cpu_places(one_thread);
+        let bundle = SyntheticBundle::new("pool-places");
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
+        let graph = |config: &WolfConfig| {
+            let runner = WolfRunner::new(config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+            let WolfBackend::Local(graph) = &runner.backend else {
+                panic!("a runner without encoder or Triton loads a local session");
+            };
+            Arc::clone(graph)
         };
-        assert_eq!(limit("cpu", Some(1), None), cores);
-        assert_eq!(limit("cpu", Some(2), None), (cores / 2).max(1));
-        assert_eq!(limit("cpu", Some(cores + 1), None), 1);
-        assert_eq!(limit("cpu", None, None), 1);
-        assert_eq!(limit("cuda", Some(1), None), 1);
-        // The cap lowers the limit, never raises it.
-        assert_eq!(limit("cpu", Some(1), Some(1)), 1);
-        assert_eq!(limit("cpu", Some(1), Some(2)), cores.min(2));
-        assert_eq!(limit("cpu", None, Some(8)), 1);
+        assert_eq!(graph(&config).sessions.limit(), places);
+        config.execution.max_sessions = std::num::NonZeroUsize::new(2);
+        assert_eq!(graph(&config).sessions.limit(), places.min(2));
     }
 
     /// `execution.max_sessions` wins over PATRONUS_WOLF_MAX_SESSIONS, which is read only

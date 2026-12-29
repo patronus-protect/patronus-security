@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Dynamic PII on mGLiNERx: the groups a [`DynamicPiiConfig`] resolves to, run on one loaded
-//! model. Only the experts the groups run are loaded; the model is reopened when a group needs
-//! another expert and dropped when it was idle longer than its TTL. Each text is split and
+//! model, from several threads at once. Only the experts the groups run are loaded; the model is
+//! reopened when a group needs another expert and dropped when it was idle longer than its TTL. Each text is split and
 //! tokenized once for all groups and windows. Ark's gateway and Ark Core's scanner both run
 //! dynamic PII through this runtime; a caller may run the graphs elsewhere (its opener) and
 //! keep an exact cache per window ([`WindowCache`]).
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -48,13 +49,51 @@ pub struct Inference {
     pub windows: usize,
 }
 
-/// mGLiNERx with the experts its groups have run so far, until it is idle for its TTL.
+/// mGLiNERx with the experts its groups have run so far, until it is idle for its TTL. Texts
+/// run on it from several threads at once, and with `parallel_windows` the windows of one text
+/// run side by side on free places of the L3 pool ([`Mglinerx::parallel_windows`]).
 pub struct Runtime {
     dir: PathBuf,
-    open: Opener,
-    engine: Option<Mglinerx>,
+    open: Mutex<Opener>,
+    state: Mutex<State>,
     ttl: Duration,
+}
+
+struct State {
+    /// The loaded model; a text that runs keeps its own handle, so reloading or dropping it
+    /// never stops a text.
+    engine: Option<Arc<Mglinerx>>,
     last_used: Option<Instant>,
+}
+
+/// Where the mentions of a planned window come from.
+enum Source {
+    Cached(Vec<Entity>),
+    /// Run on the model.
+    Run,
+    /// The same window of the same group as the planned window `n` before it, which runs.
+    Same(usize),
+}
+
+/// A group of a text, ready to run: its labels, routes, cuts and cache key parts.
+struct GroupPlan<'g> {
+    config: &'g DynamicPiiConfig,
+    labels: Vec<String>,
+    assignments: Option<Assignments>,
+    routes: Vec<super::routing::Route>,
+    cuts: Vec<f32>,
+}
+
+impl GroupPlan<'_> {
+    fn key(&self) -> WindowKey<'_> {
+        WindowKey {
+            revision: MGLINERX.revision,
+            labels: &self.labels,
+            cuts: &self.cuts,
+            experts: &self.config.experts,
+            assignments: self.assignments.as_ref(),
+        }
+    }
 }
 
 impl Runtime {
@@ -63,10 +102,12 @@ impl Runtime {
     pub fn new(dir: PathBuf, ttl: Duration, open: Opener) -> Self {
         Self {
             dir,
-            open,
-            engine: None,
+            open: Mutex::new(open),
+            state: Mutex::new(State {
+                engine: None,
+                last_used: None,
+            }),
             ttl,
-            last_used: None,
         }
     }
 
@@ -91,14 +132,15 @@ impl Runtime {
 
     /// The experts loaded now; empty when the model is not loaded.
     pub fn loaded(&self) -> Vec<&'static str> {
-        self.engine
+        self.lock()
+            .engine
             .as_ref()
             .map(|engine| engine.loaded().collect())
             .unwrap_or_default()
     }
 
     /// Load the experts `config` runs and run each of its groups once.
-    pub fn warmup(&mut self, config: &DynamicPiiConfig) -> Result<(), ScanError> {
+    pub fn warmup(&self, config: &DynamicPiiConfig) -> Result<(), ScanError> {
         let engine = self.engine(&config.loaded_experts())?;
         let document = engine.document("Patronus security runtime warmup.");
         for group in config.warmup_group_configs() {
@@ -114,17 +156,20 @@ impl Runtime {
                 &labels,
                 &routes,
                 &group.label_cuts(),
+                &ScanControl::default(),
             )?;
         }
-        self.last_used = Some(Instant::now());
+        self.lock().last_used = Some(Instant::now());
         Ok(())
     }
 
     /// The mentions of `text` for `groups` (of `config`): each group on the whole text or its
-    /// ranges, window by window, from `cache` where it holds the window. `on_entity` sees each
-    /// mention at or above its threshold as it is found, before the mentions are merged.
+    /// ranges, window by window, from `cache` where it holds the window. With `config`'s
+    /// `parallel_windows` the windows the model runs run side by side; either way `on_entity`
+    /// sees each mention at or above its threshold in window order, before the mentions are
+    /// merged, and the answer is the same.
     pub fn infer(
-        &mut self,
+        &self,
         text: &str,
         config: &DynamicPiiConfig,
         groups: &[DynamicPiiInferenceGroup],
@@ -149,9 +194,14 @@ impl Runtime {
         let engine = self.engine(&experts)?;
         // One split and tokenization of the text for every group and window.
         let document = engine.document(text);
-        let mut candidates = Vec::new();
-        let (mut cache_hits, mut windows) = (0, 0);
-        for group in groups {
+        let mut plans = Vec::with_capacity(groups.len());
+        // Each window: its group, its words, and where its mentions come from.
+        let mut planned: Vec<(usize, Range<usize>, Source)> = Vec::new();
+        let mut runs = Vec::new();
+        // The first planned window the model runs, by group and window text.
+        let mut first_run: std::collections::HashMap<(usize, &str), usize> = Default::default();
+        let mut cache_hits = 0;
+        for (index, group) in groups.iter().enumerate() {
             let group_config = &group.config;
             let labels = group_config.inference_labels();
             let assignments = group_config.inference_assignments();
@@ -159,52 +209,105 @@ impl Runtime {
                 engine.routes(&labels, Some(&group_config.experts), assignments.as_ref())?;
             // The model decodes at each label's threshold, so no mention below it is kept.
             let cuts = group_config.label_cuts();
-            let key = WindowKey {
-                revision: MGLINERX.revision,
-                labels: &labels,
-                cuts: &cuts,
-                experts: &group_config.experts,
-                assignments: assignments.as_ref(),
-            };
+            plans.push(GroupPlan {
+                config: group_config,
+                labels,
+                assignments,
+                routes,
+                cuts,
+            });
+            let plan = &plans[index];
             for range in group_ranges(group, text)? {
                 for window in engine.windows(
                     &document,
                     document.words_in(range),
-                    &labels,
+                    &plan.labels,
                     group_config.chunk_size_words,
                     group_config.chunk_overlap_words,
                 )? {
                     control.check()?;
-                    windows += 1;
-                    let bytes = document.bytes(window.clone());
-                    let window_text = &text[bytes.clone()];
-                    let cached = cache.and_then(|cache| cache.get(&key, window_text));
-                    let entities = match cached {
-                        Some(entities) => {
-                            cache_hits += 1;
-                            entities
-                        }
-                        None => {
-                            // Offsets in the window, so a window of the same text elsewhere
-                            // reuses them.
-                            let entities: Vec<Entity> = engine
-                                .predict(&document, window, &labels, &routes, &cuts)?
-                                .into_iter()
-                                .map(|entity| Entity {
-                                    start: entity.start - bytes.start,
-                                    end: entity.end - bytes.start,
-                                    ..entity
-                                })
-                                .collect();
-                            if let Some(cache) = cache {
-                                cache.put(&key, window_text, &entities);
+                    let window_text = &text[document.bytes(window.clone())];
+                    let source = match cache {
+                        None => Source::Run,
+                        Some(cache) => {
+                            // A window the model runs earlier in this text is a hit as well.
+                            let earlier = first_run.get(&(index, window_text)).copied();
+                            match (earlier, cache.get(&plan.key(), window_text)) {
+                                (Some(earlier), _) => {
+                                    cache_hits += 1;
+                                    Source::Same(earlier)
+                                }
+                                (None, Some(entities)) => {
+                                    cache_hits += 1;
+                                    Source::Cached(entities)
+                                }
+                                (None, None) => {
+                                    first_run.insert((index, window_text), planned.len());
+                                    Source::Run
+                                }
                             }
+                        }
+                    };
+                    if matches!(source, Source::Run) {
+                        runs.push((index, window.clone()));
+                    }
+                    planned.push((index, window, source));
+                }
+            }
+        }
+        let parallel = if config.parallel_windows {
+            engine.parallel_windows()
+        } else {
+            1
+        };
+        let windows = planned.len();
+        let candidates = crate::l3_pool::in_order(
+            &runs,
+            parallel,
+            |(index, window)| {
+                control.check()?;
+                let plan = &plans[*index];
+                let start = document.bytes(window.clone()).start;
+                // Offsets in the window, so a window of the same text elsewhere reuses them.
+                Ok(engine
+                    .predict(
+                        &document,
+                        window.clone(),
+                        &plan.labels,
+                        &plan.routes,
+                        &plan.cuts,
+                        control,
+                    )?
+                    .into_iter()
+                    .map(|entity| Entity {
+                        start: entity.start - start,
+                        end: entity.end - start,
+                        ..entity
+                    })
+                    .collect::<Vec<Entity>>())
+            },
+            |next| {
+                let mut ran: Vec<Option<Vec<Entity>>> = vec![None; planned.len()];
+                let mut candidates = Vec::new();
+                for (at, (index, window, source)) in planned.iter().enumerate() {
+                    control.check()?;
+                    let plan = &plans[*index];
+                    let bytes = document.bytes(window.clone());
+                    let entities = match source {
+                        Source::Cached(entities) => entities.clone(),
+                        Source::Same(earlier) => ran[*earlier].clone().unwrap_or_default(),
+                        Source::Run => {
+                            let entities = next()?;
+                            if let Some(cache) = cache {
+                                cache.put(&plan.key(), &text[bytes.clone()], &entities);
+                            }
+                            ran[at] = Some(entities.clone());
                             entities
                         }
                     };
                     for entity in entities {
                         let label =
-                            group_config
+                            plan.config
                                 .canonical_label_for(&entity.label)
                                 .ok_or_else(|| {
                                     ScanError::Inference(format!(
@@ -222,9 +325,10 @@ impl Runtime {
                         candidates.push(entity);
                     }
                 }
-            }
-        }
-        self.last_used = Some(Instant::now());
+                Ok(candidates)
+            },
+        )?;
+        self.lock().last_used = Some(Instant::now());
         Ok(Inference {
             evidence_spans: flat(candidates)
                 .iter()
@@ -237,9 +341,10 @@ impl Runtime {
 
     /// The engine with at least `experts` loaded: the one loaded, or a new one with those it
     /// had and `experts`.
-    fn engine(&mut self, experts: &[String]) -> Result<&mut Mglinerx, ScanError> {
-        self.last_used = Some(Instant::now());
-        let loaded: Option<Vec<String>> = self
+    fn engine(&self, experts: &[String]) -> Result<Arc<Mglinerx>, ScanError> {
+        let mut state = self.lock();
+        state.last_used = Some(Instant::now());
+        let loaded: Option<Vec<String>> = state
             .engine
             .as_ref()
             .map(|engine| engine.loaded().map(String::from).collect());
@@ -253,29 +358,40 @@ impl Runtime {
                     wanted.push(expert.clone());
                 }
             }
-            self.engine = None;
-            self.engine = Some((self.open)(&self.dir, &wanted)?);
+            state.engine = None;
+            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            state.engine = Some(Arc::new((*open)(&self.dir, &wanted)?));
         }
-        Ok(self
-            .engine
-            .as_mut()
-            .expect("the mGLiNERx engine was just loaded"))
+        Ok(Arc::clone(
+            state
+                .engine
+                .as_ref()
+                .expect("the mGLiNERx engine was just loaded"),
+        ))
     }
 
     /// Drop the model when it was idle longer than its TTL.
-    pub fn evict_expired(&mut self) {
-        if self
+    pub fn evict_expired(&self) {
+        let mut state = self.lock();
+        if state
             .last_used
             .is_some_and(|last_used| last_used.elapsed() > self.ttl)
         {
-            self.unload();
+            state.engine = None;
+            state.last_used = None;
         }
     }
 
-    /// Drop the model; the next group loads it again.
-    pub fn unload(&mut self) {
-        self.engine = None;
-        self.last_used = None;
+    /// Drop the model; the next group loads it again. A text that runs keeps it until it ends.
+    pub fn unload(&self) {
+        let mut state = self.lock();
+        state.engine = None;
+        state.last_used = None;
+    }
+
+    /// The runtime's state; a text that panicked leaves it consistent, so poisoning is ignored.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -384,7 +500,7 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let opened: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
         let seen = opened.clone();
-        let mut runtime = Runtime::new(
+        let runtime = Runtime::new(
             PathBuf::from("unused"),
             Duration::ZERO,
             Box::new(move |_, experts| {
@@ -421,5 +537,71 @@ mod tests {
             "{error}"
         );
         assert_eq!(opened.lock().unwrap().len(), 1);
+    }
+
+    /// Texts run on one runtime from several threads at once, and the windows of one text side
+    /// by side with `parallel_windows`: the mentions, and the order `on_entity` sees them in,
+    /// are exactly those of one window after another.
+    #[cfg(feature = "download")]
+    #[test]
+    #[ignore = "downloads the pinned mGLiNERx (expert A) into the model cache; the nightly model job runs it"]
+    fn parallel_windows_and_texts_give_the_same_mentions_in_the_same_order() {
+        let experts = vec!["A".to_string()];
+        let dir = crate::warmup::prepare_mglinerx_assets(
+            None,
+            &experts,
+            &crate::WarmupOptions {
+                download: crate::DownloadPolicy::Missing,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let one_thread = OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        let runtime = Runtime::in_process(dir, Duration::MAX, ExecutionBackend::Cpu, one_thread);
+        let mut config = DynamicPiiConfig {
+            labels: ["person", "organization", "city"]
+                .map(String::from)
+                .to_vec(),
+            experts,
+            chunk_size_words: 16,
+            chunk_overlap_words: 4,
+            ..DynamicPiiConfig::default()
+        }
+        .validated()
+        .unwrap();
+        let text = "Jane Doe works at Example Corp in Berlin. ".repeat(40);
+        let run = |config: &DynamicPiiConfig| {
+            let groups = config
+                .resolve(&Default::default(), &Default::default())
+                .unwrap()
+                .inference_groups;
+            let mut seen = Vec::new();
+            let inference = runtime
+                .infer(
+                    &text,
+                    config,
+                    &groups,
+                    None,
+                    &ScanControl::default(),
+                    |span| seen.push(span.clone()),
+                )
+                .unwrap();
+            (inference.evidence_spans, seen, inference.windows)
+        };
+        let alone = run(&config);
+        assert!(alone.2 > 1, "the text spans several windows");
+        assert!(!alone.0.is_empty());
+        config.parallel_windows = true;
+        assert_eq!(run(&config), alone);
+        // Several texts at once on the one runtime.
+        std::thread::scope(|scope| {
+            let texts: Vec<_> = (0..3).map(|_| scope.spawn(|| run(&config))).collect();
+            for text in texts {
+                assert_eq!(text.join().unwrap(), alone);
+            }
+        });
     }
 }

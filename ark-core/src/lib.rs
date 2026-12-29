@@ -46,6 +46,8 @@ pub use wolf_options::{L3WindowOptions, WolfExecutionOptions};
 #[doc(hidden)]
 pub mod l3;
 #[cfg(feature = "wolf")]
+pub mod l3_pool;
+#[cfg(feature = "wolf")]
 pub mod ml;
 #[cfg(feature = "wolf")]
 pub mod tiger_guard;

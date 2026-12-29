@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The mGLiNERx ONNX engine: the shared graph, one BIO graph and one fusion graph per
-//! expert, run on one window at a time as the reference's `OrtRecognizer`.
+//! expert, run on one window at a time as the reference's `OrtRecognizer`. In process each
+//! window runs on a set of sessions of its own in the process's L3 pool ([`crate::l3_pool`]),
+//! so windows and texts run side by side on free places.
 use super::{
     decode::{
         self, Candidates, Entity, ExpertOutputs, Shared, ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH,
@@ -12,7 +14,7 @@ use super::{
 use crate::{
     ml::{mmbert_tokenizer::MmbertPairTokenizer, tokenizer_store::global_tokenizer_store},
     model_assets::ModelSpec,
-    ExecutionBackend, OnnxRuntimeOptions, ScanError,
+    ExecutionBackend, OnnxRuntimeOptions, ScanControl, ScanError,
 };
 use ort::{
     session::{Session, SessionOutputs},
@@ -21,7 +23,7 @@ use ort::{
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 /// The pinned mGLiNERx revision (Apache-2.0), FP16 graphs with every expert.
@@ -157,7 +159,7 @@ pub trait Graphs: Send {
     fn fusion(&mut self, expert: &str, candidates: &Candidates) -> Result<Vec<f32>, ScanError>;
 }
 
-/// The graphs in process: one ONNX Runtime session each.
+/// The graphs in process: one ONNX Runtime session each, a set per run of the L3 pool.
 struct LocalGraphs {
     shared: Session,
     /// The loaded experts' BIO and fusion sessions, by expert id.
@@ -254,6 +256,14 @@ impl Document {
     }
 }
 
+/// Where a loaded mGLiNERx runs its graphs.
+enum GraphRunner {
+    /// In process: a set of sessions per run, in the L3 pool.
+    Local(crate::l3_pool::L3Sessions<LocalGraphs>),
+    /// A caller's graphs (such as a Triton client), one window at a time.
+    Caller(Mutex<Box<dyn Graphs>>),
+}
+
 /// A loaded mGLiNERx: tokenizer, the shared graph and the graphs of the experts it loaded.
 pub struct Mglinerx {
     dir: PathBuf,
@@ -261,7 +271,7 @@ pub struct Mglinerx {
     specials: Specials,
     /// Inventory indices of the loaded experts, in inventory order.
     loaded: Vec<usize>,
-    graphs: Box<dyn Graphs>,
+    graphs: GraphRunner,
 }
 
 fn asset(error: impl std::fmt::Display) -> ScanError {
@@ -313,6 +323,9 @@ fn expert_indices(experts: &[String]) -> Result<Vec<usize>, ScanError> {
 impl Mglinerx {
     /// Load the model in `dir` with the experts `experts` only: the shared graph and the two
     /// graphs of each named expert, in process. Other experts take no memory and never run.
+    /// Runs take sets of these sessions from the process's L3 pool, one more set loaded when a
+    /// run holds a place and every set is busy; the sets of one graph share its prepacked
+    /// weights.
     pub fn open(
         dir: &Path,
         experts: &[String],
@@ -320,35 +333,79 @@ impl Mglinerx {
         options: OnnxRuntimeOptions,
     ) -> Result<Self, ScanError> {
         let loaded = expert_indices(experts)?;
-        let session = |relative: &str| -> Result<Session, ScanError> {
-            let (builder, _) =
-                crate::onnx::configured_session_builder(backend, Some(dir), options, None)
-                    .map_err(asset)?;
-            crate::onnx::commit_session(builder, &dir.join(relative)).map_err(asset)
-        };
         Self::check_dir(dir)?;
-        let graphs = LocalGraphs {
-            shared: session(SHARED_GRAPH)?,
-            experts: loaded
+        let mut graphs = vec![SHARED_GRAPH.to_string()];
+        for &index in &loaded {
+            let id = &PINNED.experts[index].id;
+            graphs.push(format!("onnx/fp16/{id}.onnx"));
+            graphs.push(format!("onnx/fusion/{id}.onnx"));
+        }
+        // One container per graph, kept by the loader for every further set. ort rc.10 (the
+        // macOS Intel wheel) cannot send them to another thread: each session packs its own.
+        #[cfg(not(ort_rc_10))]
+        let weights: Vec<ort::session::builder::PrepackedWeights> = graphs
+            .iter()
+            .map(|_| ort::session::builder::PrepackedWeights::new())
+            .collect();
+        let ids: Vec<String> = loaded
+            .iter()
+            .map(|&index| PINNED.experts[index].id.clone())
+            .collect();
+        let directory = dir.to_path_buf();
+        let load = move || -> Result<(LocalGraphs, String), ScanError> {
+            let mut provider = String::new();
+            let mut sessions = Vec::with_capacity(graphs.len());
+            for (_at, relative) in graphs.iter().enumerate() {
+                let (builder, execution_provider) = crate::onnx::configured_session_builder(
+                    backend,
+                    Some(&directory),
+                    options,
+                    None,
+                )
+                .map_err(asset)?;
+                #[cfg(not(ort_rc_10))]
+                let builder = builder
+                    .with_prepacked_weights(&weights[_at])
+                    .map_err(asset)?;
+                sessions.push(
+                    crate::onnx::commit_session(builder, &directory.join(relative))
+                        .map_err(asset)?,
+                );
+                provider = execution_provider;
+            }
+            let mut sessions = sessions.into_iter();
+            let shared = sessions.next().expect("the shared graph loads first");
+            let experts = ids
                 .iter()
-                .map(|&index| {
-                    let id = PINNED.experts[index].id.clone();
-                    let bio = session(&format!("onnx/fp16/{id}.onnx"))?;
-                    let fusion = session(&format!("onnx/fusion/{id}.onnx"))?;
-                    Ok((id, bio, fusion))
+                .map(|id| {
+                    let bio = sessions.next().expect("each expert loads its BIO graph");
+                    let fusion = sessions.next().expect("each expert loads its fusion graph");
+                    (id.clone(), bio, fusion)
                 })
-                .collect::<Result<_, ScanError>>()?,
+                .collect();
+            Ok((LocalGraphs { shared, experts }, provider))
         };
-        Self::with_graphs(dir, experts, Box::new(graphs))
+        let (first, provider) = load()?;
+        let sessions = crate::l3_pool::L3Sessions::new(
+            crate::l3_pool::L3Pool::for_provider(&provider, options),
+            first,
+            None,
+            Box::new(move || load().map(|(graphs, _)| graphs)),
+        );
+        Self::with_runner(dir, experts, GraphRunner::Local(sessions))
     }
 
     /// The model in `dir` (its configs and tokenizer; no graph is read) with the experts
-    /// `experts`, whose graphs `graphs` runs.
+    /// `experts`, whose graphs `graphs` runs, one window at a time.
     pub fn with_graphs(
         dir: &Path,
         experts: &[String],
         graphs: Box<dyn Graphs>,
     ) -> Result<Self, ScanError> {
+        Self::with_runner(dir, experts, GraphRunner::Caller(Mutex::new(graphs)))
+    }
+
+    fn with_runner(dir: &Path, experts: &[String], graphs: GraphRunner) -> Result<Self, ScanError> {
         let loaded = expert_indices(experts)?;
         Self::check_dir(dir)?;
         let compact = dir.join("tokenizer.mmbpe");
@@ -396,6 +453,15 @@ impl Mglinerx {
     /// The model directory.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// How many windows run at once: on in-process graphs as many as the L3 pool has places
+    /// (one on an accelerator), on a caller's graphs one.
+    pub fn parallel_windows(&self) -> usize {
+        match &self.graphs {
+            GraphRunner::Local(sessions) => sessions.limit(),
+            GraphRunner::Caller(_) => 1,
+        }
     }
 
     /// The ids of the loaded experts, in inventory order.
@@ -504,14 +570,16 @@ impl Mglinerx {
 
     /// The mentions of `document` at or above their label's cut (`cuts`, one per label), split
     /// into windows as [`Self::windows`] and merged by score ([`decode::flat`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn predict_document(
-        &mut self,
+        &self,
         text: &str,
         labels: &[String],
         routes: &[Route],
         cuts: &[f32],
         max_words: usize,
         overlap: usize,
+        control: &ScanControl,
     ) -> Result<Vec<Entity>, ScanError> {
         let document = self.document(text);
         let mut entities = Vec::new();
@@ -522,7 +590,7 @@ impl Mglinerx {
             max_words,
             overlap,
         )? {
-            entities.extend(self.predict(&document, window, labels, routes, cuts)?);
+            entities.extend(self.predict(&document, window, labels, routes, cuts, control)?);
         }
         Ok(decode::flat(entities))
     }
@@ -531,14 +599,16 @@ impl Mglinerx {
     /// ([`Self::routes`]) at or above their label's probability cut (`cuts`, one per label, from
     /// 0 to 1; the reference loader's is 0.5): byte offsets into the document's text, at most
     /// one mention per word, in text order. Fails when the window does not fit the model
-    /// ([`Self::windows`] plans ones that do).
+    /// ([`Self::windows`] plans ones that do). In process the window waits for a place of the
+    /// L3 pool; the wait ends with `control`'s cancellation or deadline.
     pub fn predict(
-        &mut self,
+        &self,
         document: &Document,
         window: Range<usize>,
         labels: &[String],
         routes: &[Route],
         cuts: &[f32],
+        control: &ScanControl,
     ) -> Result<Vec<Entity>, ScanError> {
         let prompt = self.prompt(labels)?;
         let spans = &document.words[window.clone()];
@@ -553,7 +623,24 @@ impl Mglinerx {
                 windows::MAX_TOKENS
             ))
         })?;
-        let kept = self.run(&collated, labels.len(), routes, cuts)?;
+        let kept = match &self.graphs {
+            GraphRunner::Local(sessions) => run(
+                &mut *sessions.checkout(control)?,
+                &self.loaded,
+                &collated,
+                labels.len(),
+                routes,
+                cuts,
+            ),
+            GraphRunner::Caller(graphs) => run(
+                &mut **graphs.lock().unwrap_or_else(PoisonError::into_inner),
+                &self.loaded,
+                &collated,
+                labels.len(),
+                routes,
+                cuts,
+            ),
+        }?;
         Ok(decode::flat(
             kept.into_iter()
                 .map(|((first, last, label), score)| Entity {
@@ -565,51 +652,52 @@ impl Mglinerx {
                 .collect(),
         ))
     }
+}
 
-    fn run(
-        &mut self,
-        collated: &Collated,
-        labels: usize,
-        routes: &[Route],
-        cuts: &[f32],
-    ) -> Result<decode::Scores, ScanError> {
-        let words = collated.words.len();
-        let outputs = self.graphs.shared(&SharedInputs::new(collated))?;
-        let mut experts = Vec::with_capacity(routes.len());
-        for route in routes {
-            let id = &PINNED.experts[route.expert].id;
-            if !self.loaded.contains(&route.expert) {
-                return Err(inference(format!("expert {id} is not loaded")));
-            }
-            experts.push(self.graphs.bio(id, &outputs.tail, words)?);
+/// The scores of one collated window on `graphs`, with the experts `loaded`.
+fn run(
+    graphs: &mut dyn Graphs,
+    loaded: &[usize],
+    collated: &Collated,
+    labels: usize,
+    routes: &[Route],
+    cuts: &[f32],
+) -> Result<decode::Scores, ScanError> {
+    let words = collated.words.len();
+    let outputs = graphs.shared(&SharedInputs::new(collated))?;
+    let mut experts = Vec::with_capacity(routes.len());
+    for route in routes {
+        let id = &PINNED.experts[route.expert].id;
+        if !loaded.contains(&route.expert) {
+            return Err(inference(format!("expert {id} is not loaded")));
         }
-        let shared = Shared {
-            words,
-            labels,
-            span_logits: &outputs.span_logits,
-            presence: &outputs.presence,
-            hidden: &outputs.hidden,
-        };
-        let views: Vec<ExpertOutputs<'_>> = experts
-            .iter()
-            .map(|(state, bio)| ExpertOutputs { state, bio })
-            .collect();
-        let mut failure = None;
-        let graphs = &mut self.graphs;
-        let kept = decode::window_spans(&shared, routes, &views, cuts, |index, candidates| {
-            graphs
-                .fusion(&PINNED.experts[routes[index].expert].id, candidates)
-                .map_err(|error| {
-                    let message = error.to_string();
-                    failure = Some(error);
-                    message
-                })
-        });
-        match (kept, failure) {
-            (_, Some(error)) => Err(error),
-            (Ok(kept), None) => Ok(kept),
-            (Err(error), None) => Err(inference(error)),
-        }
+        experts.push(graphs.bio(id, &outputs.tail, words)?);
+    }
+    let shared = Shared {
+        words,
+        labels,
+        span_logits: &outputs.span_logits,
+        presence: &outputs.presence,
+        hidden: &outputs.hidden,
+    };
+    let views: Vec<ExpertOutputs<'_>> = experts
+        .iter()
+        .map(|(state, bio)| ExpertOutputs { state, bio })
+        .collect();
+    let mut failure = None;
+    let kept = decode::window_spans(&shared, routes, &views, cuts, |index, candidates| {
+        graphs
+            .fusion(&PINNED.experts[routes[index].expert].id, candidates)
+            .map_err(|error| {
+                let message = error.to_string();
+                failure = Some(error);
+                message
+            })
+    });
+    match (kept, failure) {
+        (_, Some(error)) => Err(error),
+        (Ok(kept), None) => Ok(kept),
+        (Err(error), None) => Err(inference(error)),
     }
 }
 
@@ -778,7 +866,8 @@ mod tests {
             },
         )
         .unwrap();
-        let mut model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
+        let model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
+        let control = ScanControl::default();
         assert_eq!(model.loaded().collect::<Vec<_>>(), routing::EXPERT_IDS);
         let reference: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/mglinerx_reference.json"))
@@ -850,7 +939,14 @@ mod tests {
             let cuts = vec![0.5; labels.len()];
             let document = model.document(text);
             let found = model
-                .predict(&document, 0..document.words.len(), &labels, &routes, &cuts)
+                .predict(
+                    &document,
+                    0..document.words.len(),
+                    &labels,
+                    &routes,
+                    &cuts,
+                    &control,
+                )
                 .unwrap();
             let expected = case["spans"].as_array().unwrap();
             assert_eq!(found.len(), expected.len(), "{name}: {found:?}");
@@ -872,11 +968,11 @@ mod tests {
             }
             // One window of the whole text gives the same mentions.
             let whole = model
-                .predict_document(text, &labels, &routes, &cuts, 256, 32)
+                .predict_document(text, &labels, &routes, &cuts, 256, 32, &control)
                 .unwrap();
             assert_eq!(whole, found, "{name}");
             if name == "english_contact" {
-                long_documents_are_read_in_windows(&mut model, text, &labels, &routes, &found);
+                long_documents_are_read_in_windows(&model, text, &labels, &routes, &found);
             }
         }
     }
@@ -884,7 +980,7 @@ mod tests {
     /// Forty copies of a text, read in windows of 64 words: every copy keeps its mentions.
     #[cfg(feature = "download")]
     fn long_documents_are_read_in_windows(
-        model: &mut Mglinerx,
+        model: &Mglinerx,
         text: &str,
         labels: &[String],
         routes: &[Route],
@@ -898,7 +994,15 @@ mod tests {
             .unwrap();
         assert!(windows.len() > copies / 2, "{} windows", windows.len());
         let found = model
-            .predict_document(&long, labels, routes, &vec![0.5; labels.len()], 64, 16)
+            .predict_document(
+                &long,
+                labels,
+                routes,
+                &vec![0.5; labels.len()],
+                64,
+                16,
+                &ScanControl::default(),
+            )
             .unwrap();
         let expected: std::collections::HashSet<(&str, &str)> = once
             .iter()

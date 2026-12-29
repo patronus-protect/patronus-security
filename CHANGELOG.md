@@ -31,6 +31,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
+  models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
+  of a session limit per model. A model running alone gets every place; several models running at
+  once share them, oldest waiting run first. Each model still keeps its weights once and loads
+  another set of sessions only when it needs one; `max_sessions` still caps Wolf's and Tiger
+  Guard's. mGLiNERx now runs texts from several threads at once, and the new
+  `dynamic_pii.parallel_windows` (default off) runs the windows of one text side by side, with the
+  same mentions.
 - **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
   and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
   `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the

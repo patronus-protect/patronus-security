@@ -524,7 +524,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
     let Some(server) = server() else { return };
     let models = models();
     let experts = ["A", "K"].map(String::from);
-    let mut local = Mglinerx::open(
+    let local = Mglinerx::open(
         &models.mglinerx,
         &experts,
         ExecutionBackend::Cpu,
@@ -536,7 +536,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
         timeout_ms: Some(SLOW.parse().unwrap()),
     };
     let remote = RemoteMglinerx::new(&config, &experts).unwrap().unwrap();
-    let mut remote = Mglinerx::with_graphs(&models.mglinerx, &experts, Box::new(remote)).unwrap();
+    let remote = Mglinerx::with_graphs(&models.mglinerx, &experts, Box::new(remote)).unwrap();
     let labels: Vec<String> = ["person", "email", "phone number", "address", "organization"]
         .map(String::from)
         .to_vec();
@@ -546,7 +546,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
     let (mut mentions, mut near, mut max_score) = (0, 0, 0.0_f64);
     let mut windows = 0;
     for (index, text) in texts.iter().enumerate() {
-        let found = |engine: &mut Mglinerx| {
+        let found = |engine: &Mglinerx| {
             let document = engine.document(text);
             let routes = engine.routes(&labels, None, None).unwrap();
             let mut found = std::collections::BTreeMap::new();
@@ -556,7 +556,14 @@ fn mglinerx_on_triton_answers_as_in_process() {
             {
                 let cuts = vec![0.5; labels.len()];
                 for entity in engine
-                    .predict(&document, window, &labels, &routes, &cuts)
+                    .predict(
+                        &document,
+                        window,
+                        &labels,
+                        &routes,
+                        &cuts,
+                        &Default::default(),
+                    )
                     .unwrap()
                 {
                     found.insert((entity.label, entity.start, entity.end), entity.score);
@@ -569,8 +576,8 @@ fn mglinerx_on_triton_answers_as_in_process() {
             .windows(&document, 0..document.words.len(), &labels, 256, 32)
             .unwrap()
             .len();
-        let expected = found(&mut local);
-        let actual = found(&mut remote);
+        let expected = found(&local);
+        let actual = found(&remote);
         for key in expected.keys().chain(actual.keys()) {
             match (expected.get(key), actual.get(key)) {
                 (Some(e), Some(a)) => {

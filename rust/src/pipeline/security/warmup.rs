@@ -254,7 +254,7 @@ impl SecurityGateway {
                     backend,
                     options,
                 )
-                .and_then(|mut runtime| {
+                .and_then(|runtime| {
                     runtime.warmup(&config)?;
                     Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
                 })

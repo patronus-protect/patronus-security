@@ -633,7 +633,7 @@ impl Scanner {
             Some(active) => {
                 config.dynamic_pii = active.validated().map_err(ScanError::Config)?;
                 let root = crate::warmup::model_cache_root(config.cache_root.as_deref())?;
-                let mut runtime = crate::mglinerx::Runtime::in_process(
+                let runtime = crate::mglinerx::Runtime::in_process(
                     crate::mglinerx::MGLINERX.dir(&root),
                     l3_ttl(config.l3_ttl_secs).map_err(ScanError::Config)?,
                     config.execution_backend,
@@ -849,7 +849,7 @@ impl Scanner {
         decisions: &[ModuleDecision],
         control: &crate::ScanControl,
     ) -> Result<Option<NativeResult>, ScanError> {
-        let Some(runtime) = self.dynamic_pii.as_mut() else {
+        let Some(runtime) = self.dynamic_pii.as_ref() else {
             return match request {
                 Some(_) => Err(ScanError::Config(
                     "dynamic_pii is not loaded: scan `dynamic_pii` with L3 allowed".into(),
