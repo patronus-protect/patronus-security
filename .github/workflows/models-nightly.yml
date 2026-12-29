@@ -1,8 +1,9 @@
 name: Models nightly
 
 # The ignored tests and the L3 examples with the real public models (Wolf, Wolf Edge, Tiger
-# Guard, Cat, Husky), once a night on main and on demand. No pull_request trigger, no token, no
-# GLiNER. Every step runs even when an earlier one fails, so one broken model never hides another.
+# Guard, Cat, Husky, mGLiNERx), once a night on main and on demand. No pull_request trigger, no
+# token, no GLiNER. Every step runs even when an earlier one fails, so one broken model never
+# hides another.
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -37,7 +38,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .models
-          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'ark-core/src/model_assets.rs', 'rust/src/assets/specs.rs', 'ark-core/tests/fixtures/wolf_published_reference.json') }}
+          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'ark-core/src/model_assets.rs', 'ark-core/src/mglinerx/engine.rs', 'rust/src/assets/specs.rs', 'ark-core/tests/fixtures/wolf_published_reference.json') }}
       # The published-reference tests compare Wolf Small at the fixture's revision; the
       # tokenizer tests use its full mmBERT tokenizer and Wolf Edge's pruned one.
       - name: Wolf Small (reference revision) and Wolf Edge (pinned) bundles
@@ -67,6 +68,9 @@ jobs:
       - name: Wolf, Edge, tokenizer and Tiger Guard
         if: ${{ !cancelled() }}
         run: "cargo test -p patronus-ark-core --features download --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab tiger_guard::"
+      - name: mGLiNERx against the reference loader
+        if: ${{ !cancelled() }}
+        run: "cargo test -p patronus-ark-core --features download --lib -- --ignored mglinerx"
       - name: Wolf export profiles
         if: ${{ !cancelled() }}
         run: cargo test -p patronus-ark-core --features download --test wolf_profiles -- --ignored

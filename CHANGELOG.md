@@ -9,6 +9,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
+  finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
+  the experts you load are read; without any, the shared span head scores every label. Each label
+  is scored by a loaded expert trained for it, or by the expert and tag you assign it, and is
+  decoded at its own threshold. Long texts are read in windows, and each word is tokenized once.
+  The graphs run in process or through a caller's runner, such as a Triton client.
+
 ## [0.2.2] - 2026-12-25
 
 This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less

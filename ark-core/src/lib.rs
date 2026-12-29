@@ -18,6 +18,7 @@ pub use types::*;
 mod control;
 #[doc(hidden)]
 pub mod injection_l1;
+pub mod mglinerx;
 #[doc(hidden)]
 pub mod post_prediction;
 #[cfg(feature = "wolf")]

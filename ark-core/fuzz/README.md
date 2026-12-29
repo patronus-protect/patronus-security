@@ -13,6 +13,10 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
 - `orca_text`: Orca Sonar Commander's structural features, text parts, cues and markers (its JSON,
   CSV, XML and diff checks included) never panic on any text; features are finite and parts are slices
   of the text.
+- `mglinerx_decode`: mGLiNERx's model-free steps (the word splitter, window planning, prompt and
+  collation, and the decoding of graph outputs built from the bytes) never panic; words are slices on
+  char boundaries, windows cover every word, decoded spans stay inside the window and merged mentions
+  never overlap.
 - `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
   bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
 
