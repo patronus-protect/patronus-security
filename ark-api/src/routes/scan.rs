@@ -1293,8 +1293,9 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
+            let owner = format!("{:x}", Sha256::digest(b"correct-secret"));
             let (events, _) = state
-                .subscribe(request_id)
+                .subscribe_for_key(request_id, &owner)
                 .expect("request must be registered");
             if events
                 .iter()
