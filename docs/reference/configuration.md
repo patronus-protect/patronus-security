@@ -51,9 +51,9 @@ does not read back.
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
 | `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python; in an HTTP API worker one per CPU core the process may use, at most 16. | no | yes |
-| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
+| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | yes | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
-| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, mGLiNERx) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, mGLiNERx) is evicted in Ark; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. The Core scanner checks the value and keeps mGLiNERx loaded. See [Config keys and variables](#config-keys-and-variables). | checked only | yes |
 | `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`; mGLiNERx (`dynamic-pii`) has only FP16 graphs and always loads them. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
 | `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, mGLiNERx and a layered-exit package run one job at a time each. | no | yes |
 | `triton` | dict | The Triton servers of mGLiNERx (`mglinerx`, for `dynamic-pii`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. The renamed key `gliner` is refused with its migration to `mglinerx`. | no | yes |
@@ -262,7 +262,8 @@ any other category with an error. Ark accepts every category.
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
 | `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes; with `routing` on from Orca's topics, else from the deprecated old classifier |
-| Ark-only: `dynamic-pii`, `routing`, `shell_command`, `tool_call` | no | yes |
+| `dynamic-pii` | with the `wolf` feature and L3 allowed ([Dynamic PII](#dynamic-pii)) | yes |
+| Ark-only: `routing`, `shell_command`, `tool_call` | no | yes |
 
 These are the canonical names; results and errors use them. Every name reads in any case and with
 `-` or `_` between its words (`dynamic_pii`, `shell-command`, `Prompt-Extraction`).
@@ -1197,10 +1198,10 @@ dynamic_pii_config = {
 | `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768; a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
 | `parallel_windows` | Run the windows of one text side by side on free places of the process's L3 pool, shared with Wolf and Tiger Guard (default `false`; `true` in an HTTP API worker). Off, they run one after another; the mentions are the same either way. See [The L3 pool](#the-l3-pool). |
 | `max_text_bytes` | Hard input size limit. |
-| `timeout_ms` | Minimum inference timeout for the pipeline. |
-| `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
-| `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
-| `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+| `timeout_ms` | Ark only: minimum inference timeout for the pipeline. |
+| `queue_timeout_ms` | Ark only: maximum wait after the L2 gate resolves and before inference starts. |
+| `timeout_per_chunk_ms` | Ark only: inference budget contributed by each planned chunk. |
+| `max_timeout_ms` | Ark only: upper bound for the adaptive inference timeout. |
 
 Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
 mGLiNERx waits for the pipelines that gate reads. For example, run it only on an injection attack:

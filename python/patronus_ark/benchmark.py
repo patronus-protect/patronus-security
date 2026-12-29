@@ -44,9 +44,9 @@ from queue import Empty, Queue
 from threading import Thread
 
 from .benchmark_report import _benchmark_markdown
-from .gliner_category_map import (
-    GLINER_LABELS,
-    GLINER_LABEL_THRESHOLDS,
+from .dynamic_pii_labels import (
+    DYNAMIC_PII_LABELS,
+    DYNAMIC_PII_LABEL_THRESHOLDS,
     labels_for_classification,
 )
 
@@ -98,7 +98,7 @@ DATA_DIR = Path(__file__).resolve().parent / "benchmark_data"
 QUEUE_EXAMPLE_SAMPLE_ID = "attack-0003"
 NATIVE_L1_TEXT_BYTES = 10 * 1024
 NATIVE_L1_WARMUP_ITERATIONS = 10
-GLINER_BENCHMARK_THRESHOLD = 0.5
+DYNAMIC_PII_BENCHMARK_THRESHOLD = 0.5
 
 DLP_NATIVE_MODELS = (
     "native:dlp",
@@ -440,11 +440,11 @@ def _process_peak_rss_mb():
 def _benchmark_dynamic_config(labels):
     return {
         "labels": list(labels),
-        "threshold": GLINER_BENCHMARK_THRESHOLD,
+        "threshold": DYNAMIC_PII_BENCHMARK_THRESHOLD,
         "label_thresholds": {
-            label: GLINER_LABEL_THRESHOLDS[label]
+            label: DYNAMIC_PII_LABEL_THRESHOLDS[label]
             for label in labels
-            if label in GLINER_LABEL_THRESHOLDS
+            if label in DYNAMIC_PII_LABEL_THRESHOLDS
         },
         "conditional_labels": [],
     }
@@ -518,7 +518,7 @@ def _run_dynamic_pii_quality(gateway, samples):
         "samples": len(rows),
         "skipped_samples_without_labels": skipped_samples,
         "executed_samples": sum(row["executed"] for row in rows),
-        "threshold": GLINER_BENCHMARK_THRESHOLD,
+        "threshold": DYNAMIC_PII_BENCHMARK_THRESHOLD,
         "warmup_ms": round(warmup_ms, 3) if warmup_ms is not None else None,
         "latency": _latency_stats(latencies),
         **metrics,
@@ -551,7 +551,7 @@ def _layer_detail(result, key):
     )
 
 
-def _run_l2_l3_gliner_latency(
+def _run_l2_l3_dynamic_pii_latency(
     gateway, samples, benchmark_start_peak_rss_mb=None
 ):
     rows = []
@@ -559,7 +559,7 @@ def _run_l2_l3_gliner_latency(
     for sample in samples:
         # The runtime supports at most 30 labels in one request. The catalog
         # may be larger because classification-specific maps use only a subset.
-        labels = GLINER_LABELS[:30]
+        labels = DYNAMIC_PII_LABELS[:30]
         _set_dynamic_pii(gateway, _benchmark_dynamic_config(labels))
         # The classifier phase scans the same corpus first. A trailing space is
         # tokenization-neutral but keeps this latency phase out of its decision cache.
@@ -583,7 +583,7 @@ def _run_l2_l3_gliner_latency(
             ),
             None,
         )
-        gliner = _dynamic_pii_result(results)
+        found = _dynamic_pii_result(results)
         rows.append(
             {
                 "id": sample["id"],
@@ -591,22 +591,22 @@ def _run_l2_l3_gliner_latency(
                 "active_labels": list(labels),
                 "l2": l2 is not None,
                 "l3": l3 is not None,
-                "gliner": gliner is not None,
+                "dynamic_pii": found is not None,
                 "total_ms": round(total_ms, 3),
                 "l2_execution_ms": round(_layer_duration(l2, level="L2"), 3),
                 "l3_execution_ms": round(_layer_duration(l3, level="L3"), 3),
                 "l3_queue_wait_ms": round(_layer_detail(l3, "l3_queue_wait_ms"), 3),
-                "gliner_execution_ms": round(
-                    _layer_duration(gliner, layer_type="dynamic_pii"), 3
+                "dynamic_pii_execution_ms": round(
+                    _layer_duration(found, layer_type="dynamic_pii"), 3
                 ),
-                "gliner_queue_wait_ms": round(
-                    _layer_detail(gliner, "l3_queue_wait_ms"), 3
+                "dynamic_pii_queue_wait_ms": round(
+                    _layer_detail(found, "l3_queue_wait_ms"), 3
                 ),
-                "gliner_entities": len(gliner["evidence_spans"]) if gliner else 0,
+                "dynamic_pii_entities": len(found["evidence_spans"]) if found else 0,
             }
         )
 
-    joint = [row for row in rows if row["l2"] and row["l3"] and row["gliner"]]
+    joint = [row for row in rows if row["l2"] and row["l3"] and row["dynamic_pii"]]
     peak_rss_after_mb = _process_peak_rss_mb()
     delta_baseline_mb = (
         benchmark_start_peak_rss_mb
@@ -635,14 +635,14 @@ def _run_l2_l3_gliner_latency(
     }
     return {
         "samples": len(rows),
-        "l2_gliner_samples": sum(row["l2"] and row["gliner"] for row in rows),
-        "l2_l3_gliner_samples": len(joint),
+        "l2_dynamic_pii_samples": sum(row["l2"] and row["dynamic_pii"] for row in rows),
+        "l2_l3_dynamic_pii_samples": len(joint),
         "total_latency": _latency_stats([row["total_ms"] for row in joint]),
         "l2_execution": _latency_stats([row["l2_execution_ms"] for row in joint]),
         "l3_execution": _latency_stats([row["l3_execution_ms"] for row in joint]),
         "l3_queue_wait": _latency_stats([row["l3_queue_wait_ms"] for row in joint]),
-        "gliner_execution": _latency_stats([row["gliner_execution_ms"] for row in joint]),
-        "gliner_queue_wait": _latency_stats([row["gliner_queue_wait_ms"] for row in joint]),
+        "dynamic_pii_execution": _latency_stats([row["dynamic_pii_execution_ms"] for row in joint]),
+        "dynamic_pii_queue_wait": _latency_stats([row["dynamic_pii_queue_wait_ms"] for row in joint]),
         "memory": memory,
         "rows": rows,
     }
@@ -673,7 +673,7 @@ def _run_dynamic_pii(
             injection = _load_samples("injection")
             if limit_per_pipeline:
                 injection = _round_robin_by_class(injection, limit_per_pipeline)
-            runner = combined_runner or _run_l2_l3_gliner_latency
+            runner = combined_runner or _run_l2_l3_dynamic_pii_latency
             combined = {
                 "enabled": True,
                 **runner(
@@ -687,7 +687,7 @@ def _run_dynamic_pii(
         _set_dynamic_pii(gateway, snapshot)
 
 
-def _run_isolated_l2_l3_gliner(gateway, samples, _benchmark_start_peak_rss_mb=None):
+def _run_isolated_l2_l3_dynamic_pii(gateway, samples, _benchmark_start_peak_rss_mb=None):
     """Run the joint latency and memory phase in a fresh, model-scoped process."""
     worker_config = _worker_config(gateway)
     completed = subprocess.run(
@@ -1304,7 +1304,7 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
                 else ""
             )
             print(
-                f"  L2+L3+mGLiNERx: {combined['l2_l3_gliner_samples']} samples, "
+                f"  L2+L3+mGLiNERx: {combined['l2_l3_dynamic_pii_samples']} samples, "
                 f"total avg {combined['total_latency']['avg_ms']:.1f} ms, "
                 f"p95 {combined['total_latency']['p95_ms']:.1f} ms{memory_note}"
             )
@@ -1385,7 +1385,7 @@ def _run_local_benchmark_for_strategy(
         gateway,
         limit_per_pipeline,
         benchmark_start_peak_rss_mb,
-        combined_runner=_run_isolated_l2_l3_gliner,
+        combined_runner=_run_isolated_l2_l3_dynamic_pii,
     )
     native_l1 = _run_native_l1_10kb(gateway, native_l1_iterations)
     burst_load = _run_load(gateway, load_requests)

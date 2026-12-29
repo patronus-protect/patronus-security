@@ -14,12 +14,13 @@ use crate::pipeline::{
 #[cfg(any(test, feature = "test-util"))]
 use crate::LayerResult;
 use crate::{
-    assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling,
-    ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind,
-    SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
+    ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult, ModuleDecision,
+    QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling, ScanExecution,
+    ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind, SecurityFailureStage,
+    SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
 use patronus_ark_core::cascade::PendingModule;
+use patronus_ark_core::mglinerx::MGLINERX;
 use patronus_ark_core::DynamicPiiSourceChunk;
 use patronus_ark_core::{ScanControl, ScanError, ScanReport};
 
@@ -1145,34 +1146,27 @@ impl SecurityGateway {
         {
             return None;
         }
-        // Only the experts the gateway loads run: a request or key gate that switches one off
-        // (`mglinerx:<id>`) keeps it from running, and gates that replace the gateway's cannot
-        // switch on one the gateway's own gates keep unloaded. Their labels fall back to the
-        // shared span head.
-        let loaded = self
-            .loaded_dynamic_pii(&self.scan_execution())
-            .loaded_experts();
+        // Only the experts the gateway loads run (a request names no other, `with_request`):
+        // a request or key gate that switches one off (`mglinerx:<id>`) keeps it from running,
+        // and gates that replace the gateway's cannot switch on one the gateway's own gates
+        // keep unloaded. Their labels fall back to the shared span head.
         let config = dynamic_pii
             .unwrap_or_else(|| self.dynamic_pii_config())
-            .without_gated_experts(|expert| {
-                loaded.iter().any(|id| id == expert)
-                    && execution
-                        .gates()
-                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
-            });
+            .without_experts_gated_by(self.scan_execution().gates())
+            .without_experts_gated_by(execution.gates());
         let job_id = self.l3_worker.next_job_id();
         Some(PendingDynamicPii {
             job: L3JobSpec {
                 job_id,
                 request_id: request_id.to_string(),
-                category: DYNAMIC_PII_ASSET.category.as_str().to_string(),
-                model: DYNAMIC_PII_ASSET.spec.id.to_string(),
+                category: SecurityCategory::DynamicPii.as_str().to_string(),
+                model: MGLINERX.id.to_string(),
                 text: Arc::clone(&text),
                 fallback: dynamic_pii_pending_result(execution),
                 priority: job_priority(
                     execution,
-                    DYNAMIC_PII_ASSET.category.as_str(),
-                    DYNAMIC_PII_ASSET.spec.id,
+                    SecurityCategory::DynamicPii.as_str(),
+                    MGLINERX.id,
                 ),
                 ttl_ms: config.queue_timeout_ms,
                 inference_timeout_ms: config.inference_timeout_ms(text.as_ref()),
@@ -1822,7 +1816,7 @@ pub fn scan_report(
 pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
     execution.allows_level(SecurityLevel::L3)
         && execution.allows_l3_category(SecurityCategory::DynamicPii)
-        && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
+        && execution.gates().allows_model(MGLINERX.id)
 }
 
 /// The chunks of `results` that the conditional dynamic-PII rules read, by pipeline, with

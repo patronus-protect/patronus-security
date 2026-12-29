@@ -11,7 +11,7 @@ pub use download::{
 };
 pub(crate) use specs::prefer_fp16_l3;
 pub use specs::{
-    dedicated_l3_asset, PipelineModelAssetSpec, DEDICATED_L3_ASSETS, DYNAMIC_PII_ASSET,
+    dedicated_l3_asset, prepare_mglinerx, PipelineModelAssetSpec, DEDICATED_L3_ASSETS,
     NTDB_L2_PACKAGE_MANIFEST, NTDB_PACKAGE_MANIFEST, UNIFIED_L3_ASSET, WOLF_PIPELINE_MODEL,
 };
 

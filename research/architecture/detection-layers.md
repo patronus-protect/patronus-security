@@ -68,8 +68,8 @@ Contents:
 ![Client to coordinator to several ark-api setups running L1, L2 and the L3 worker thread; Wolf with NTDB exits 4/10/16 and Lion Warden on a Triton GPU; mGLiNERx in the L3 worker thread](img/deployment.svg)
 
 - **ark-api and the coordinator only distribute; they never decide.** The coordinator splits large texts over ark-api workers. Each worker runs the queue/async stream for throughput.
-- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`).
-- **L3 worker thread:** it runs Tiger Guard, mGLiNERx (dynamic PII, always on the CPU) and the other old-path L3 models, and Wolf with the engine and Lion Warden when they are not on Triton.
+- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`) and mGLiNERx's graphs (`PATRONUS_MGLINERX_TRITON_URL`).
+- **L3 worker thread:** it runs Tiger Guard and the other old-path L3 models, and Wolf with the engine, Lion Warden and mGLiNERx (dynamic PII) when they are not on Triton.
 - **The coordinator sends work to whole ark-api setups** (gateway plus its workers), not to single workers.
 
 ## 5. Models and their path
@@ -83,7 +83,7 @@ Contents:
 | Unsafe action / threat | rules + L1 model `unsafe_action` | `threat_current` | threat classifier (`multi`: Lion) | old |
 | Toxic / harmful | rules + L1 models `toxic_language`, `harmful_content` | – | Tiger Guard | Core L1 → L3 |
 | Jailbreak, prompt extraction, tool poisoning, config tampering, memory poisoning, exfiltration, resource exhaustion | rules + one L1 model each | – | – | L1 only |
-| PII, DLP, secrets | rules | – | mGLiNERx (dynamic PII), L3 worker thread | L1 + mGLiNERx |
+| PII, DLP, secrets | rules | – | mGLiNERx (dynamic PII), L3 worker thread or Triton | L1 + mGLiNERx |
 | Shell | Cat (TF-IDF model + Cedar policies) | – | – | L1 only |
 | Tool calls | Husky (TF-IDF model + Cedar policies) | – | – | L1 only |
 

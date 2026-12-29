@@ -100,7 +100,7 @@ def parse_assets() -> list[Asset]:
     """The assets known from the source alone; the files of the NTDB L2 packages come
     from their manifests ([`ntdb_package_assets`])."""
     full_source = (ROOT / "rust/src/assets/specs.rs").read_text()
-    assets = _pipeline_bundle_assets(full_source, "DYNAMIC_PII_ASSET", "L3")
+    assets = _mglinerx_assets()
     assets.extend(_dedicated_l3_bundle_assets(full_source))
     assets.extend(_wolf_default_assets())
     assets.extend(_core_block_assets("ShellCommand", "SHELL", "shell_block_path"))
@@ -212,8 +212,6 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
     _, repo, revision, destination = _model_spec(block)
     if "files: &[" in block:
         files_block = block.split("files: &[", 1)[1].split("],", 1)[0]
-    elif "mglinerx::FILES" in block:
-        files_block = _mglinerx_files_block()
     else:
         # A `&[&str]` constant of `ark-core/src/warmup.rs`.
         name = _field(block, "files").removeprefix("patronus_ark_core::warmup::")
@@ -237,13 +235,34 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
 MGLINERX_ENGINE = ROOT / "ark-core/src/mglinerx/engine.rs"
 
 
-def _mglinerx_files_block() -> str:
-    """Core's `mglinerx::FILES`, its `&str` constants written out as literals."""
+MGLINERX_EXPERTS = ROOT / "ark-core/src/mglinerx/experts.json"
+
+
+def _mglinerx_assets() -> list[Asset]:
+    """Core's `mglinerx::FILES`: the support files, which dynamic PII always downloads, then the
+    BIO and fusion graph of each expert of `experts.json`, in its order, which it downloads only
+    for the experts its config switches on (none by default)."""
     source = MGLINERX_ENGINE.read_text()
-    block = source.split("pub const FILES: [&str; ", 1)[1].split("= [", 1)[1].split("];", 1)[0]
+    support = source.split("const SUPPORT_FILES: [&str; ", 1)[1].split("= [", 1)[1].split("];", 1)[0]
     for constant, literal in re.findall(r'^const (\w+): &str = ("[^"\n]+");', source, re.M):
-        block = re.sub(rf"\b{constant}\b", literal, block)
-    return block
+        support = re.sub(rf"\b{constant}\b", literal, support)
+    experts = json.loads(MGLINERX_EXPERTS.read_text())["labels"]
+    graphs = [f"onnx/{kind}/{expert}.onnx" for expert in experts for kind in ("fp16", "fusion")]
+    _, repo, revision, destination = _model_spec("mglinerx::MGLINERX")
+    return [
+        Asset(
+            category="DynamicPii",
+            level="L3",
+            repo=repo,
+            revision=revision,
+            source_path=filename,
+            destination_path=f"{destination}/{filename}",
+            required=required,
+            bundle=True,
+        )
+        for files, required in ((re.findall(r'"([^"]+)"', support), True), (graphs, False))
+        for filename in files
+    ]
 
 
 # The fp16 graph of a bundle; it is loaded only with `PATRONUS_L3_PRECISION=fp16`.
@@ -1168,7 +1187,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "- Failed downloads for required assets return an error from `prepare_assets()` and therefore from compatibility `warmup()`.",
         "- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode. Other values change only Wolf (see below); the other L3 models keep their quantized graph and Ark logs a warning once. Dynamic PII's mGLiNERx has only FP16 graphs and always loads them.",
         "- PII is native L1-only and has no model assets.",
-        "- `dynamic-pii` is L3-only and requires the revision-pinned `mGLiNERx` bundle (the shared FP16 graph and every expert's two graphs) below the regular `cache_root` asset root.",
+        "- `dynamic-pii` is L3-only and requires the revision-pinned `mGLiNERx` bundle (its configs, tokenizer and shared FP16 graph, plus the two graphs of each expert the `dynamic_pii` config switches on; with `triton.mglinerx` set, no graph) below the regular `cache_root` asset root.",
         "- L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident. Any other value that is not whole seconds is a config error.",
         "- Set `HF_TOKEN` when a model repository requires authenticated or rate-limited Hugging Face access.",
         "",
@@ -1196,7 +1215,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(
         [
             "",
-            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above).",
+            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above), and `dynamic-pii` counts mGLiNERx without experts: each expert its config switches on adds its two graphs.",
             "",
             "| Category | L1 required | L2 required | L3 required | Repositories |",
             "| --- | ---: | ---: | ---: | --- |",

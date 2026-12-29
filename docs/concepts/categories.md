@@ -151,7 +151,7 @@ source chunks. See the
 | `pii`, `dlp` and the attack classes other than `injection` and `unsafe_action` | none; L1 only (`harmful_content` and `toxic_language` need Tiger Guard only when `tiger_guard` is set) |
 | `injection`, `unsafe_action` | none at `max_level` `l1`; the L2 package, and the L3 model, above that |
 | `sensitive_document`, `routing` | their L2 package (and L3 model); with no cached files they give no verdict |
-| `dynamic-pii` | its mGLiNERx bundle (about 360 MiB); it cannot run without it |
+| `dynamic-pii` | its mGLiNERx bundle (about 320 MB, plus about 6 MB per expert); it cannot run without it |
 | `shell_command`, `tool_call` | the Cat or Husky block, even at `max_level` `l1`; with downloads off and the block missing, warmup fails |
 
 For guaranteed coverage without network, prefer categories with an L1 stage or copy the model

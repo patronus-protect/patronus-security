@@ -8,7 +8,6 @@ pub mod assets;
 mod cache;
 mod config;
 pub mod extensions;
-#[doc(hidden)]
 #[cfg(feature = "test-util")]
 #[doc(hidden)]
 pub mod golden_recipes;

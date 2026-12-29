@@ -88,11 +88,7 @@ fn resolve_request_config(
             worker
                 .dynamic_pii
                 .clone()
-                .without_gated_experts(|expert| {
-                    worker
-                        .gates
-                        .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
-                })
+                .without_experts_gated_by(&worker.gates)
                 .with_request(dynamic_pii)
                 .map_err(|error| format!("config.dynamic_pii: {error}"))
         })

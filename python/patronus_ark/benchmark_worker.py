@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Fresh-process worker for isolated Injection L2/L3 plus GLiNER benchmarks."""
+"""Fresh-process worker for isolated Injection L2/L3 plus dynamic PII benchmarks."""
 
 import json
 import sys
 
 from . import SecurityGateway
 from .benchmark import (
-    GLINER_LABELS,
+    DYNAMIC_PII_LABELS,
     _benchmark_dynamic_config,
     _process_peak_rss_mb,
-    _run_l2_l3_gliner_latency,
+    _run_l2_l3_dynamic_pii_latency,
 )
 
 
@@ -23,7 +23,7 @@ def main():
             "categories": ["injection", "dynamic-pii"],
             "max_level": "l3",
             "download": "never",
-            "dynamic_pii": _benchmark_dynamic_config(GLINER_LABELS[:30]),
+            "dynamic_pii": _benchmark_dynamic_config(DYNAMIC_PII_LABELS[:30]),
         }
     )
     gateway.warmup()
@@ -32,7 +32,7 @@ def main():
     for _ in range(2):
         gateway.scan(warmup_text, categories=["injection", "dynamic-pii"])
 
-    result = _run_l2_l3_gliner_latency(
+    result = _run_l2_l3_dynamic_pii_latency(
         gateway,
         payload["samples"],
         process_start_peak_rss_mb,

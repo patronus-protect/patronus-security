@@ -98,12 +98,12 @@ def _benchmark_markdown(
                     "",
                     "| Samples | Joint samples | Total avg/p95 | L2 avg/p95 | L3 avg/p95 | mGLiNERx avg/p95 | mGLiNERx queue avg/p95 | Peak RSS | From start | Joint delta |",
                     "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-                    f"| {combined['samples']} | {combined['l2_l3_gliner_samples']} | "
+                    f"| {combined['samples']} | {combined['l2_l3_dynamic_pii_samples']} | "
                     f"{value(combined['total_latency'])}/{value(combined['total_latency'], 'p95_ms')} ms | "
                     f"{value(combined['l2_execution'])}/{value(combined['l2_execution'], 'p95_ms')} ms | "
                     f"{value(combined['l3_execution'])}/{value(combined['l3_execution'], 'p95_ms')} ms | "
-                    f"{value(combined['gliner_execution'])}/{value(combined['gliner_execution'], 'p95_ms')} ms | "
-                    f"{value(combined['gliner_queue_wait'])}/{value(combined['gliner_queue_wait'], 'p95_ms')} ms | "
+                    f"{value(combined['dynamic_pii_execution'])}/{value(combined['dynamic_pii_execution'], 'p95_ms')} ms | "
+                    f"{value(combined['dynamic_pii_queue_wait'])}/{value(combined['dynamic_pii_queue_wait'], 'p95_ms')} ms | "
                     f"{memory['after_mb'] or 0.0:.1f} MiB | "
                     f"{memory['delta_mb'] or 0.0:.1f} MiB | "
                     f"{memory.get('phase_delta_mb') or 0.0:.1f} MiB |",

@@ -190,9 +190,7 @@ fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
     }))
     .collect();
     assert_eq!(staged, expected);
-    assert!(staged
-        .iter()
-        .all(|(_, file)| FILES.contains(&file.as_str())));
+    assert!(staged.iter().all(|(_, file)| FILES.contains(file)));
 }
 
 /// Regression: every tensor of a fusion graph has a variable first dimension, so Triton's ONNX

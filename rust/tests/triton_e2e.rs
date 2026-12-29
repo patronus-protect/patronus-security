@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use patronus_ark::assets::{DYNAMIC_PII_ASSET, UNIFIED_L3_ASSET};
+use patronus_ark::assets::{prepare_mglinerx, UNIFIED_L3_ASSET};
 use patronus_ark::ml::layered::encoder::TokenBatch;
 use patronus_ark::ml::layered::engine::{read_manifest, LayeredExit0, LayeredExitEngine};
 use patronus_ark::ml::layered::remote::engine_model_name;
@@ -156,9 +156,18 @@ fn models() -> Models {
     prepare_wolf_assets(&wolf(), &options).unwrap();
     let root = model_cache_root(None).unwrap();
     Models {
-        mglinerx: DYNAMIC_PII_ASSET
-            .prepare(&root, DownloadPolicy::Missing, true, None)
-            .unwrap(),
+        mglinerx: prepare_mglinerx(
+            &root,
+            &patronus_ark_core::mglinerx::EXPERT_IDS
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>(),
+            false,
+            DownloadPolicy::Missing,
+            true,
+            None,
+        )
+        .unwrap(),
         lion: UNIFIED_L3_ASSET
             .prepare(&root, DownloadPolicy::Missing, true, None)
             .unwrap(),
@@ -545,25 +554,19 @@ fn mglinerx_on_triton_answers_as_in_process() {
     let texts = benchmark("dynamic_pii.jsonl", 40);
     let (mut mentions, mut near, mut max_score) = (0, 0, 0.0_f64);
     let mut windows = 0;
+    let query = local
+        .query(&labels, None, None, vec![0.5; labels.len()])
+        .unwrap();
     for (index, text) in texts.iter().enumerate() {
         let found = |engine: &Mglinerx| {
             let document = engine.document(text);
-            let routes = engine.routes(&labels, None, None).unwrap();
             let mut found = std::collections::BTreeMap::new();
             for window in engine
-                .windows(&document, 0..document.words.len(), &labels, 256, 32)
+                .windows(&document, 0..document.words.len(), &query, 256, 32)
                 .unwrap()
             {
-                let cuts = vec![0.5; labels.len()];
                 for entity in engine
-                    .predict(
-                        &document,
-                        window,
-                        &labels,
-                        &routes,
-                        &cuts,
-                        &Default::default(),
-                    )
+                    .predict(&document, window, &query, &Default::default())
                     .unwrap()
                 {
                     found.insert((entity.label, entity.start, entity.end), entity.score);
@@ -573,7 +576,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
         };
         let document = local.document(text);
         windows += local
-            .windows(&document, 0..document.words.len(), &labels, 256, 32)
+            .windows(&document, 0..document.words.len(), &query, 256, 32)
             .unwrap()
             .len();
         let expected = found(&local);
@@ -855,9 +858,28 @@ fn triton_failures_are_clear_and_recover() {
     })
     .unwrap();
     let lion_texts = vec![text.clone()];
+    let experts = ["A".to_string()];
+    let mglinerx_config = patronus_ark_core::wolf::TritonConfig {
+        url: Some(url.to_string()),
+        timeout_ms: Some(SLOW.parse().unwrap()),
+    };
+    let mut mglinerx = Mglinerx::with_graphs(
+        &models.mglinerx,
+        &experts,
+        Box::new(
+            RemoteMglinerx::new(&mglinerx_config, &experts)
+                .unwrap()
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let pii_labels = ["person".to_string()];
+    let pii_query = mglinerx.query(&pii_labels, None, None, vec![0.5]).unwrap();
+    let pii_text = "Contact Jane Doe at jane.doe@example.com.";
     let answers = |runner: &mut WolfRunner,
                    engine: &mut LayeredExitEngine,
-                   lion: &mut LazyUnifiedOnnxClassifier| {
+                   lion: &mut LazyUnifiedOnnxClassifier,
+                   mglinerx: &mut Mglinerx| {
         [
             runner
                 .scan(&text)
@@ -870,22 +892,42 @@ fn triton_failures_are_clear_and_recover() {
             lion.infer_batch(&lion_texts, backend, Default::default())
                 .map(|rows| format!("{:?}", rows[0].heads["injection"].class_name))
                 .map_err(|error| error.to_string()),
+            {
+                let document = mglinerx.document(pii_text);
+                mglinerx
+                    .windows(&document, 0..document.words.len(), &pii_query, 256, 32)
+                    .and_then(|windows| {
+                        windows
+                            .into_iter()
+                            .try_fold(Vec::new(), |mut found, window| {
+                                found.extend(
+                                    mglinerx.predict(&document, window, &pii_query, &control)?,
+                                );
+                                Ok(found)
+                            })
+                    })
+                    .map(|found| format!("{found:?}"))
+                    .map_err(|error| error.to_string())
+            },
         ]
     };
-    let before = answers(&mut runner, &mut engine, &mut lion).map(|answer| answer.unwrap());
+    let before =
+        answers(&mut runner, &mut engine, &mut lion, &mut mglinerx).map(|answer| answer.unwrap());
     let engine_model =
         engine_model_name(&package, &read_manifest(&package).unwrap(), &wolf).unwrap();
     let lion_model = lion_model();
+    let shared_model = mglinerx_model(MglinerxGraph::Shared);
     let served = [
         wolf_model.as_str(),
         engine_model.as_str(),
         lion_model.as_str(),
+        shared_model.as_str(),
     ];
     for model in served {
         repository(url, model, "unload");
     }
     wait_until(|| served.iter().all(|model| !ready(url, model)));
-    let down = answers(&mut runner, &mut engine, &mut lion);
+    let down = answers(&mut runner, &mut engine, &mut lion, &mut mglinerx);
     for (model, answer) in served.iter().zip(&down) {
         let error = answer.as_ref().unwrap_err().to_string();
         assert!(error.contains(model), "{model}: {error}");
@@ -906,7 +948,8 @@ fn triton_failures_are_clear_and_recover() {
         repository(url, model, "load");
     }
     wait_until(|| served.iter().all(|model| ready(url, model)));
-    let again = answers(&mut runner, &mut engine, &mut lion).map(|answer| answer.unwrap());
+    let again =
+        answers(&mut runner, &mut engine, &mut lion, &mut mglinerx).map(|answer| answer.unwrap());
     assert_eq!(again, before, "the same answers once the models are back");
     println!("{}", json!({"test": "failures", "errors": report}));
 }

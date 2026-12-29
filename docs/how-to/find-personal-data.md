@@ -20,7 +20,7 @@ scanned first, and every finding is replaced by its label.
 - Install the Python package (`pip install patronus-ark`) or add the Rust crates
   `patronus-ark` and `patronus-ark-core`; see [Installation](../getting-started/installation.md).
 - Steps 1 to 5 and the rule fixes of Step 7 use only **L1**: fast rules with validators (check
-  digits, formats), no model files and no network. Steps 6 to 10 use a model of about 360 MiB,
+  digits, formats), no model files and no network. Steps 6 to 10 use a model of about 320 MB,
   downloaded from Hugging Face on first use; Step 10 also downloads Orca Sonar Commander.
 - Two terms used throughout:
     - A **category** is one kind of risk the scanner checks. This guide uses `pii` (personal
@@ -368,7 +368,7 @@ Names, cities and street addresses have no fixed form, so no rule can find them 
 you choose at runtime (`person`, `city`, `street address`, `organization`, `date`, …). It runs
 next to `pii`, which keeps finding the structured identifiers.
 
-`dynamic-pii` needs `max_level` `l3` and its model files (about 360 MiB, downloaded once with
+`dynamic-pii` needs `max_level` `l3` and its model files (about 320 MB plus about 6 MB per expert, downloaded once with
 `"download": "missing"`). Call `warmup()` before the first scan; without the loaded model, Python
 raises an error instead of silently returning no result.
 

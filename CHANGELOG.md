@@ -11,23 +11,26 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
-- **mGLiNERx engine (Ark Core):** Ark Core can load mGLiNERx, the new model for finding personal
-  data by label, and run it in FP16 with any of its ten specialist experts. Only the experts you
-  switch on are loaded; without any, the general model scores every label. Each requested label
-  is handled by a running expert trained for it, or by the expert and tag you assign it. Long
-  texts are read in windows, and each word is tokenized once. The `dynamic_pii` settings take
-  `experts`, `conditional_experts` (experts added when another category's result matches, like
-  `conditional_labels`) and `assignments` (label → expert and tag). Each expert is also a
-  `models` gate, `mglinerx:<id>`, so an API key can keep one off. The graphs can run in process
-  or through a caller's runner, such as a Triton client.
+- **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
+  finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
+  the experts you load are read; without any, the shared span head scores every label. Each label
+  is scored by a loaded expert trained for it, or by the expert and tag you assign it, and is
+  decoded at its own threshold. Long texts are read in windows, and each word is tokenized once.
+  The graphs run in process or through a caller's runner, such as a Triton client.
 - **Names and addresses in Ark Core:** the Ark Core scanner now runs the `dynamic_pii` category
-  with mGLiNERx, configured exactly as in Ark (labels, thresholds, experts, assignments and the
-  conditional rules), in Rust, Python and Node. It loads only the experts you switch on and
-  unloads the model after `l3_ttl_secs` idle seconds (default 300). A single scan can bring its own
-  labels and thresholds: `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in
-  Python and `scan(text, { dynamicPii })` in Node. Only the shared model and the experts you
-  switch on are downloaded, and the Python preset `privacy_config()` takes `labels`, `experts`,
-  `threshold` and `label_thresholds`. Ark now uses the same code from Ark Core.
+  with mGLiNERx. It is configured as in Ark (labels, thresholds, conditional rules) plus
+  `experts`, `conditional_experts` (experts added when another category's result matches) and
+  `assignments` (label → expert and tag), in Rust, Python and Node. Only the shared model and the
+  experts you switch on are downloaded and loaded; without any expert the shared model scores
+  every label. Each expert is also a `models` gate, `mglinerx:<id>`. Thresholds are free from 0
+  to 1: mGLiNERx decodes at each label's threshold, and the model stays loaded while the scanner
+  lives. A single scan can bring its own labels and thresholds:
+  `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
+  `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
+  `experts`, `threshold` and `label_thresholds`.
+- **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
+  Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
+  checking each output by its number of values.
 
 ### Changed
 
@@ -49,22 +52,30 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
   config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
   an error. Rust adds `redaction::PRIVACY_CATEGORIES`.
+- **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
+  keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
+  `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come
+  from Ark Core (`DynamicPiiConfig` is still re-exported).
+- **`gliner_inference_label` is internal (Ark Core, Rust breaking):** it only turned a label's
+  underscores into spaces; `DynamicPiiConfig::inference_labels` gives a config's labels so.
 - **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
   data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
-  cache folder `dynamic_pii/mglinerx`, about 360 MiB); its result `model` and its gate and policy
-  name are `mglinerx`. It runs on the worker's CPU, or on Triton as before: `triton.gliner` and
-  `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
+  cache folder `dynamic_pii/mglinerx`, about 320 MB plus about 6 MB per expert); its result
+  `model` and its gate and policy name are `mglinerx`. It runs on the worker's CPU, or on Triton
+  as before: `triton.gliner` and `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
   `prepare_mglinerx.sh` stages its shared graph and each expert's two graphs (a config that still
-  sets `triton.gliner` is refused with that migration). No expert runs by default: a worker downloads
-  and loads only the experts its `dynamic_pii` config switches on (`experts` and `conditional_experts`), and
-  a request may choose among those. Request and gateway configs also take `assignments`; an API
-  key or request can switch an expert off with the `models` gate `mglinerx:<id>`. Each inference
-  group in the result details lists its experts and, per label, the expert and tag that scored
-  it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at each label's threshold, so a
-  threshold below 0.5 also reports mentions scored below 0.5. mGLiNERx runs on the worker's
-  `execution_backend` and `onnx_runtime` threads, stops at its inference budget (`timeout_ms`),
-  and an expert the worker's own `mglinerx:<id>: false` gate switches off can't be asked for
-  (`422`), whatever gates the key or request sets.
+  sets `triton.gliner` is refused with that migration); a worker whose graphs run on Triton
+  downloads only mGLiNERx's configs and tokenizer. No expert runs by default: a worker
+  downloads and loads only the experts its `dynamic_pii` config switches on (`experts` and
+  `conditional_experts`), and a request may choose among those. Request and gateway configs also
+  take `assignments`; an API key or request can switch an expert off with the `models` gate
+  `mglinerx:<id>`. Each inference group in the result details lists its experts and, per label,
+  the expert and tag that scored it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at
+  each label's threshold, so a threshold below 0.5 also reports mentions scored below 0.5.
+  mGLiNERx runs on the worker's `execution_backend` and `onnx_runtime` threads, stops at its
+  inference budget (`timeout_ms`), and an expert the worker's own `mglinerx:<id>: false` gate
+  switches off can't be asked for (`422` in the HTTP API, `ValueError` in Python), whatever
+  gates the key or request sets.
 
 ### Removed
 
@@ -72,7 +83,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   dynamic PII model's pin.
 - **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
   `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
-  gone.
+  gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
+  prepares only the chosen experts' files.
 
 ## [0.2.2] - 2026-12-25
 

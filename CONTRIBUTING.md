@@ -37,7 +37,7 @@ Re-run it after changing Rust code that the Python bindings touch.
 | `rust/src/ml/`, `rust/src/assets/` | ONNX/NTDB execution and asset download/verify/cache. |
 | `rust/examples/`, `python/examples/` | Runnable examples for the main flows. |
 | `rust/tests/`, `python/tests/` | Integration and unit tests. |
-| `python/patronus_ark/` | Python wrapper, benchmark harness, GLiNER category map. |
+| `python/patronus_ark/` | Python wrapper, benchmark harness, dynamic PII label map. |
 | `scripts/generate_docs.py` | **Generates** `docs/{rust-api,python-api,assets}.md` and `docs/reference/{l1-rule-catalog,l1-capabilities,threat-classes}.md`, and `docs/llms.txt` from the navigation and each page's `description` — do not hand-edit those. |
 | `docs/` | The documentation site (MkDocs Material). |
 
@@ -160,7 +160,7 @@ use it to validate performance changes, not as part of the PR gate. Do **not** c
 output (it is machine-specific and git-ignored).
 
 Separately, `scripts/ark_api_throughput_benchmark.py` measures sustained throughput of an
-installed release wheel against the real L1/L2/unified-L3 profile, without GLiNER. One
+installed release wheel against the real L1/L2/unified-L3 profile, without dynamic PII. One
 warm-up round runs before timing starts, and every round sends new texts, so the result is
 uncached steady-state throughput. It is a local measurement tool, not a CI gate.
 

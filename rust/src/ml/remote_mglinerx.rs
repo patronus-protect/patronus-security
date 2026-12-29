@@ -1,22 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! mGLiNERx's graphs through Triton's HTTP V2 endpoint (`triton.mglinerx`): its shared graph and
+//! Ark's dynamic PII L3: Ark Core's mGLiNERx runtime under the gateway's L3 settings
+//! ([`runtime`]), with mGLiNERx's graphs through Triton's HTTP V2 endpoint (`triton.mglinerx`): its shared graph and
 //! the BIO and fusion graph of each expert the gateway loads, one Triton model each, as
 //! `ark-api/deploy/l3-triton/prepare_mglinerx.sh` stages them.
-use std::io::Read;
+use std::path::PathBuf;
 
 use patronus_ark_core::{
     mglinerx::{
         decode::{Candidates, ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH},
         routing::PINNED,
-        Graphs, SharedInputs, SharedOutputs, MGLINERX,
+        Graphs, Mglinerx, Runtime, SharedInputs, SharedOutputs, MGLINERX,
     },
-    wolf::{triton_request_error, TritonConfig},
-    ScanError,
+    wolf::{TritonClient, TritonConfig, TritonInput, TritonOutputs},
+    ExecutionBackend, OnnxRuntimeOptions, ScanControl, ScanError,
 };
-use serde::Deserialize;
-use serde_json::json;
 
-use super::l3_settings::MGLINERX_TRITON;
+use super::l3_settings::{L3ModelSettings, MGLINERX_TRITON};
+
+/// The runtime of the model in `dir` under the gateway's L3 `settings`: its idle TTL, and its
+/// graphs on Triton when `triton.mglinerx` names a server, else in process on `backend` with the
+/// worker's ONNX Runtime `options`, as Core's scanner opens it.
+pub(crate) fn runtime(
+    dir: PathBuf,
+    settings: &L3ModelSettings,
+    backend: ExecutionBackend,
+    options: OnnxRuntimeOptions,
+) -> Result<Runtime, String> {
+    let triton = settings.triton.mglinerx.clone();
+    Ok(Runtime::new(
+        dir,
+        settings.ttl()?,
+        Box::new(
+            move |dir, experts| match RemoteMglinerx::new(&triton, experts)? {
+                Some(remote) => Mglinerx::with_graphs(dir, experts, Box::new(remote)),
+                None => Mglinerx::open(dir, experts, backend, options),
+            },
+        ),
+    ))
+}
 
 /// The graphs of mGLiNERx, as Triton serves them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +60,9 @@ pub fn triton_model(graph: Graph) -> String {
     }
 }
 
+/// mGLiNERx's graphs on its Triton server, through Core's Triton client.
 pub struct RemoteMglinerx {
-    agent: ureq::Agent,
-    endpoint: String,
+    client: TritonClient,
 }
 
 impl RemoteMglinerx {
@@ -49,15 +70,8 @@ impl RemoteMglinerx {
     /// graphs run in process. The shared graph and both graphs of each of `experts` must report
     /// ready.
     pub fn new(config: &TritonConfig, experts: &[String]) -> Result<Option<Self>, ScanError> {
-        let Some(endpoint) = config.endpoint(&MGLINERX_TRITON)? else {
+        let Some(client) = TritonClient::at(config, &MGLINERX_TRITON)? else {
             return Ok(None);
-        };
-        let remote = Self {
-            agent: ureq::AgentBuilder::new()
-                .timeout(endpoint.timeout)
-                .redirects(0)
-                .build(),
-            endpoint: endpoint.origin,
         };
         let graphs = std::iter::once(Graph::Shared).chain(
             experts
@@ -65,42 +79,25 @@ impl RemoteMglinerx {
                 .flat_map(|expert| [Graph::Bio(expert), Graph::Fusion(expert)]),
         );
         for graph in graphs {
-            let model = triton_model(graph);
-            remote
-                .agent
-                .get(&format!(
-                    "{}/v2/models/{model}/versions/1/ready",
-                    remote.endpoint
-                ))
-                .call()
-                .map_err(|error| ScanError::Inference(triton_request_error(&model, error)))?;
+            client.ready(&triton_model(graph))?;
         }
-        Ok(Some(remote))
+        Ok(Some(Self { client }))
     }
 
-    /// Run `graph` on `inputs`; each output of `outputs` with its expected element count.
+    /// Run `graph` on `inputs`, each with its shape; each output of `outputs` with its number
+    /// of values. The graphs take no scan control, so the server's timeout bounds a request.
     fn infer(
         &self,
         graph: Graph,
-        inputs: serde_json::Value,
+        inputs: &[(&TritonInput<'_>, &[usize])],
         outputs: &[(&str, usize)],
-    ) -> Result<Vec<Vec<f32>>, ScanError> {
-        let model = triton_model(graph);
-        let response = self
-            .agent
-            .post(&format!("{}/v2/models/{model}/versions/1/infer", self.endpoint))
-            .send_json(json!({
-                "inputs": inputs,
-                "outputs": outputs.iter().map(|(name, _)| json!({"name": name})).collect::<Vec<_>>(),
-            }))
-            .map_err(|error| ScanError::Inference(triton_request_error(&model, error)))?;
-        // Bound the response by the values it must carry, at most 40 bytes of JSON each.
-        let values: usize = outputs.iter().map(|(_, count)| count).sum();
-        let limit = values.saturating_mul(40).saturating_add(64 * 1024);
-        let response: InferResponse =
-            serde_json::from_reader(response.into_reader().take(limit as u64))
-                .map_err(|error| invalid(&model, error))?;
-        response.validate(&model, outputs)
+    ) -> Result<TritonOutputs, ScanError> {
+        self.client.infer_tensors(
+            &triton_model(graph),
+            inputs,
+            outputs,
+            &ScanControl::default(),
+        )
     }
 }
 
@@ -108,31 +105,31 @@ impl Graphs for RemoteMglinerx {
     fn shared(&mut self, inputs: &SharedInputs) -> Result<SharedOutputs, ScanError> {
         let words = inputs.words.len();
         let labels = inputs.labels.len();
-        let tensors = inputs
-            .tensors()
-            .into_iter()
-            .map(|(name, shape, data)| {
-                json!({"name": name, "shape": shape, "datatype": "INT64", "data": data})
-            })
-            .collect::<Vec<_>>();
-        let mut outputs = self
-            .infer(
-                Graph::Shared,
-                json!(tensors),
-                &[
-                    ("span_logits", words * MAX_WIDTH * labels),
-                    ("presence_logits", labels),
-                    ("shared", words * HIDDEN),
-                    ("tail", 5 * words * HIDDEN),
-                ],
-            )?
-            .into_iter();
-        let mut next = || outputs.next().expect("validated output count");
+        let tensors = inputs.tensors();
+        let values: Vec<_> = tensors
+            .iter()
+            .map(|(name, _, data)| TritonInput::Int64(name, data))
+            .collect();
+        let inputs: Vec<_> = values
+            .iter()
+            .zip(&tensors)
+            .map(|(input, (_, shape, _))| (input, &shape[..]))
+            .collect();
+        let mut outputs = self.infer(
+            Graph::Shared,
+            &inputs,
+            &[
+                ("span_logits", words * MAX_WIDTH * labels),
+                ("presence_logits", labels),
+                ("shared", words * HIDDEN),
+                ("tail", 5 * words * HIDDEN),
+            ],
+        )?;
         Ok(SharedOutputs {
-            span_logits: next(),
-            presence: next(),
-            hidden: next(),
-            tail: next(),
+            span_logits: outputs.fp32("span_logits")?,
+            presence: outputs.fp32("presence_logits")?,
+            hidden: outputs.fp32("shared")?,
+            tail: outputs.fp32("tail")?,
         })
     }
 
@@ -148,79 +145,30 @@ impl Graphs for RemoteMglinerx {
             .ok_or_else(|| ScanError::Inference(format!("unknown mGLiNERx expert {expert}")))?;
         let mut outputs = self.infer(
             Graph::Bio(expert),
-            json!([{"name": "tail", "shape": [5, 1, words, HIDDEN], "datatype": "FP32", "data": tail}]),
+            &[(&TritonInput::Fp32("tail", tail), &[5, 1, words, HIDDEN])],
             &[("state", words * HIDDEN), ("bio", words * (1 + 2 * tags))],
         )?;
-        let bio = outputs.pop().expect("validated output count");
-        Ok((outputs.pop().expect("validated output count"), bio))
+        Ok((outputs.fp32("state")?, outputs.fp32("bio")?))
     }
 
     fn fusion(&mut self, expert: &str, candidates: &Candidates) -> Result<Vec<f32>, ScanError> {
         let count = candidates.keys.len();
-        Ok(self
-            .infer(
-                Graph::Fusion(expert),
-                json!([
-                    {"name": "endpoints", "shape": [count, ENDPOINTS], "datatype": "FP32", "data": candidates.endpoints},
-                    {"name": "tags", "shape": [count], "datatype": "INT64", "data": candidates.tags},
-                    {"name": "features", "shape": [count, FEATURES], "datatype": "FP32", "data": candidates.features},
-                ]),
-                &[("scores", count)],
-            )?
-            .remove(0))
-    }
-}
-
-fn invalid(model: &str, reason: impl std::fmt::Display) -> ScanError {
-    ScanError::Inference(format!("Triton model {model}: invalid response: {reason}"))
-}
-
-#[derive(Deserialize)]
-struct InferResponse {
-    model_name: String,
-    model_version: String,
-    outputs: Vec<Output>,
-}
-
-#[derive(Deserialize)]
-struct Output {
-    name: String,
-    datatype: String,
-    data: Vec<f32>,
-}
-
-impl InferResponse {
-    /// The values of each of `expected` (name, element count), in its order: finite FP32 of
-    /// the model and version asked for.
-    fn validate(
-        mut self,
-        model: &str,
-        expected: &[(&str, usize)],
-    ) -> Result<Vec<Vec<f32>>, ScanError> {
-        if self.model_name != model || self.model_version != "1" {
-            return Err(invalid(model, "another model or version answered"));
-        }
-        expected
-            .iter()
-            .map(|&(name, count)| {
-                let index = self
-                    .outputs
-                    .iter()
-                    .position(|output| output.name == name)
-                    .ok_or_else(|| invalid(model, format!("no output {name}")))?;
-                let output = self.outputs.swap_remove(index);
-                if output.datatype != "FP32"
-                    || output.data.len() != count
-                    || output.data.iter().any(|value| !value.is_finite())
-                {
-                    return Err(invalid(
-                        model,
-                        format!("output {name} is not {count} finite FP32 values"),
-                    ));
-                }
-                Ok(output.data)
-            })
-            .collect()
+        self.infer(
+            Graph::Fusion(expert),
+            &[
+                (
+                    &TritonInput::Fp32("endpoints", &candidates.endpoints),
+                    &[count, ENDPOINTS],
+                ),
+                (&TritonInput::Int64("tags", &candidates.tags), &[count]),
+                (
+                    &TritonInput::Fp32("features", &candidates.features),
+                    &[count, FEATURES],
+                ),
+            ],
+            &[("scores", count)],
+        )?
+        .fp32("scores")
     }
 }
 
@@ -228,6 +176,7 @@ impl InferResponse {
 pub(crate) mod tests {
     use super::*;
     use crate::ml::remote_unified::tests::one_request_server;
+    use serde_json::json;
     use std::time::Duration;
 
     /// The request the client sends to expert A's fusion graph for `count` candidates.
@@ -247,11 +196,14 @@ pub(crate) mod tests {
     }
 
     fn remote(endpoint: String) -> RemoteMglinerx {
+        let config = TritonConfig {
+            url: Some(endpoint),
+            timeout_ms: Some(2_000),
+        };
         RemoteMglinerx {
-            agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(2))
-                .build(),
-            endpoint,
+            client: TritonClient::at(&config, &MGLINERX_TRITON)
+                .unwrap()
+                .unwrap(),
         }
     }
 
@@ -325,7 +277,7 @@ pub(crate) mod tests {
                 one_request_server(&model, "200 OK", &body.to_string(), Duration::ZERO);
             let error = remote(endpoint).fusion("A", &candidates).unwrap_err();
             server.join().unwrap();
-            assert!(error.to_string().contains("invalid response"), "{error}");
+            assert!(error.to_string().contains(&model), "{error}");
         }
     }
 

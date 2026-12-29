@@ -758,10 +758,11 @@ explains why.
 Rules find identifiers with a fixed form (Step 3). Names, cities and street addresses have none.
 The category `dynamic_pii` runs **mGLiNERx**, a multilingual transformer at L3, for the labels
 you choose (`person`, `city`, `street address`, `organization`, …). It needs the default
-(`wolf`) feature and about 360 MiB of model files, downloaded on first use with
+(`wolf`) feature and about 320 MB of model files, downloaded on first use with
 `"download": "missing"`. By default it downloads and loads only its shared graph. Each expert
-you list in `experts` adds its two graphs (Step 8 of [Find personal data](../how-to/find-personal-data.md) lists
-them), and a scan can bring its own labels.
+you list in `experts` adds its two graphs, about 6 MB (the `experts` row of
+[Dynamic PII](../reference/configuration.md#dynamic-pii) lists them), and a scan can bring its
+own labels.
 
 === "Python"
 
@@ -850,8 +851,7 @@ What you should know about mGLiNERx:
   out one expert.
 - **A scan's labels may change, its experts may not grow.** A scan's `experts` must be ones the
   scanner loaded (`experts` and `conditional_experts` of the config).
-- **Idle, it unloads.** After `l3_ttl_secs` idle seconds (default 300; `-1` keeps it loaded) the
-  next scan loads it again.
+- **It stays loaded** while the scanner lives. `l3_ttl_secs` unloads idle L3 models in Ark only.
 - `conditional_labels` and `conditional_experts` add labels or experts when another category's
   result matches, and a conditional gate on `dynamic-pii` runs it only then; see
   [Dynamic PII](../reference/configuration.md#dynamic-pii).

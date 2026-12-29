@@ -9,10 +9,10 @@ use std::time::Instant;
 use crate::{
     assets,
     ml::{
-        dynamic_pii,
-        l3_settings::L3ModelSettings,
+        l3_settings::{L3ModelSettings, MGLINERX_TRITON},
         ntdb_executor::{manifest::PackageManifest, NtdbExecutor, NtdbPackageSpec},
         onnx::LazyOnnxTextClassifier,
+        remote_mglinerx,
         unified_onnx::LazyUnifiedOnnxClassifier,
     },
     L3Strategy, SecurityAssetProgressCallback, SecurityAssetReadiness, SecurityCategory,
@@ -202,7 +202,7 @@ impl SecurityGateway {
             && super::request_queue::dynamic_pii_runs(&execution))
         .then(|| {
             (
-                assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
+                patronus_ark_core::mglinerx::MGLINERX.cache_dir(&base_dir),
                 self.loaded_dynamic_pii(&execution),
             )
         });
@@ -247,18 +247,10 @@ impl SecurityGateway {
         if let Some((bundle_dir, config)) = dynamic_pii {
             let (backend, options) = (execution.backend(), execution.onnx_runtime_options());
             builds.push(Box::new(move || {
-                dynamic_pii::runtime(
-                    &bundle_dir,
-                    &config.loaded_experts(),
-                    l3_models,
-                    backend,
-                    options,
-                )
-                .and_then(|runtime| {
-                    runtime.warmup(&config)?;
-                    Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
-                })
-                .map_err(|error| error.to_string())
+                let runtime =
+                    remote_mglinerx::runtime(bundle_dir.clone(), l3_models, backend, options)?;
+                runtime.warmup(&config).map_err(|error| error.to_string())?;
+                Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
             }));
         }
         if let Some(tiger) = tiger {
@@ -340,7 +332,7 @@ impl SecurityGateway {
                 }
                 L3Session::DynamicPii(runtime, bundle_dir) => {
                     self.l3_worker
-                        .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, *runtime);
+                        .register_dynamic_pii(patronus_ark_core::mglinerx::MGLINERX.id, *runtime);
                     metrics.checkpoint("dynamic_pii_l3", "");
                     log::info!(
                         "dynamic-pii L3 worker model registered from {}",
@@ -543,11 +535,13 @@ impl SecurityGateway {
                 if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
-                // Only the files of the experts the gateway loads.
+                // Only the files of the experts the gateway loads, and no graph when Triton
+                // serves them.
                 let experts = self.loaded_dynamic_pii(&execution).loaded_experts();
-                assets::DYNAMIC_PII_ASSET.prepare_files(
+                assets::prepare_mglinerx(
                     &base_dir,
-                    &patronus_ark_core::mglinerx::files_for(&experts),
+                    &experts,
+                    self.l3_models.triton.mglinerx.enabled(&MGLINERX_TRITON),
                     download_policy(allow_download && self.should_download_assets_for(*category)),
                     allow_download,
                     progress,
@@ -889,11 +883,8 @@ impl SecurityGateway {
         &self,
         execution: &crate::ScanExecution,
     ) -> crate::DynamicPiiConfig {
-        self.dynamic_pii_config().without_gated_experts(|expert| {
-            execution
-                .gates()
-                .allows_model(&patronus_ark_core::mglinerx::expert_gate(expert))
-        })
+        self.dynamic_pii_config()
+            .without_experts_gated_by(execution.gates())
     }
 
     /// Whether Wolf answers what `execution`'s cascade escalates for

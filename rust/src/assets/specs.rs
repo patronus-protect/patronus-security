@@ -22,12 +22,6 @@ pub struct PipelineModelAssetSpec {
     pub files: &'static [&'static str],
 }
 
-pub const DYNAMIC_PII_ASSET: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::DynamicPii,
-    spec: patronus_ark_core::mglinerx::MGLINERX,
-    files: &patronus_ark_core::mglinerx::FILES,
-};
-
 pub const UNIFIED_L3_ASSET: PipelineModelAssetSpec = PipelineModelAssetSpec {
     category: SecurityCategory::Injection,
     spec: ModelSpec::new(
@@ -94,23 +88,10 @@ impl PipelineModelAssetSpec {
         progress: Option<&SecurityAssetProgressCallback>,
         fp16: bool,
     ) -> Result<PathBuf, ScanError> {
-        self.prepare_files(root, &self.files_at(fp16), download, generate, progress)
-    }
-
-    /// [`Self::prepare`] of `files`, some of this bundle's: mGLiNERx's for the experts a
-    /// gateway loads ([`patronus_ark_core::mglinerx::files_for`]).
-    pub(crate) fn prepare_files(
-        &self,
-        root: &Path,
-        files: &[&str],
-        download: DownloadPolicy,
-        generate: bool,
-        progress: Option<&SecurityAssetProgressCallback>,
-    ) -> Result<PathBuf, ScanError> {
         let report = super::progress_reporter(progress, self.category, self.spec.id);
         self.spec.prepare(
             root,
-            files,
+            &self.files_at(fp16),
             &PrepareOptions {
                 download,
                 generate,
@@ -118,6 +99,35 @@ impl PipelineModelAssetSpec {
             },
         )
     }
+}
+
+/// Prepare mGLiNERx (dynamic PII) with the experts `experts` below the model cache `root`: its
+/// shared files and the graphs of those experts, no other expert's
+/// ([`patronus_ark_core::mglinerx::files_for`]); with `remote` (its graphs run on Triton) only
+/// its configs and tokenizer. Fetch progress is reported as the `dynamic-pii` asset progress.
+pub fn prepare_mglinerx(
+    root: &Path,
+    experts: &[String],
+    remote: bool,
+    download: DownloadPolicy,
+    generate: bool,
+    progress: Option<&SecurityAssetProgressCallback>,
+) -> Result<PathBuf, ScanError> {
+    let model = &patronus_ark_core::mglinerx::MGLINERX;
+    let report = super::progress_reporter(progress, SecurityCategory::DynamicPii, model.id);
+    let files: Vec<&str> = patronus_ark_core::mglinerx::files_for(experts)
+        .into_iter()
+        .filter(|file| !remote || !file.ends_with(".onnx"))
+        .collect();
+    model.prepare(
+        root,
+        &files,
+        &PrepareOptions {
+            download,
+            generate,
+            progress: report.as_ref().map(|report| report as &Progress<'_>),
+        },
+    )
 }
 
 /// Whether the non-Wolf L3 models load their fp16 graph (mGLiNERx always runs FP16): only for

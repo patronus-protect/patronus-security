@@ -78,10 +78,8 @@ pub(super) fn execute(
                 return (job.job_id, job.request_id, result);
             }
         };
-        let pii_chunk_cache = Arc::clone(&state.pii_chunk_cache);
-        let event_state = Arc::clone(state);
         let completion = RunCompletion::from_job(&job);
-        let output = run_dynamic_pii_job(job, model, pii_chunk_cache, event_state);
+        let output = run_dynamic_pii_job(&job, &model, state);
         return finish_run_result(completion, output);
     }
 
@@ -132,12 +130,11 @@ fn expired_before_inference(job: &L3WorkerJob) -> Option<SecurityScanResult> {
 }
 
 fn run_dynamic_pii_job(
-    job: L3WorkerJob,
-    runtime: DynamicPiiHandle,
-    chunk_cache: Arc<crate::cache::PiiChunkCache>,
-    worker_state: Arc<L3WorkerState>,
+    job: &L3WorkerJob,
+    runtime: &DynamicPiiHandle,
+    worker_state: &L3WorkerState,
 ) -> Result<SecurityScanResult, String> {
-    let text = dynamic_text(&job)?;
+    let text = dynamic_text(job)?;
     let config = job
         .dynamic_pii_config
         .as_ref()
@@ -145,37 +142,27 @@ fn run_dynamic_pii_job(
     if job.dynamic_pii_inference_groups.is_empty() {
         return Err("dynamic-pii job has no resolved inference groups".to_string());
     }
-    let first_published = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let callback_state = Arc::clone(&worker_state);
-    let callback_job = job.clone();
-    let callback_published = Arc::clone(&first_published);
     let started = Instant::now();
     let model_path = runtime.dir().display().to_string();
     // The job's inference budget holds between windows, as for the other L3 jobs.
     let control =
         ScanControl::with_timeout(std::time::Duration::from_millis(job.inference_timeout_ms))
             .map_err(|error| error.to_string())?;
+    // The first mention a post-prediction hook keeps is published as a preview at once.
+    let mut published = false;
     let output = runtime
         .infer(
             text,
             config,
             &job.dynamic_pii_inference_groups,
-            Some(&*chunk_cache as &dyn WindowCache),
+            Some(&*worker_state.pii_chunk_cache as &dyn WindowCache),
             &control,
-            move |span| {
-                if !LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span) {
-                    return;
-                }
-                if callback_published
-                    .compare_exchange(
-                        false,
-                        true,
-                        std::sync::atomic::Ordering::AcqRel,
-                        std::sync::atomic::Ordering::Acquire,
-                    )
-                    .is_ok()
+            |span| {
+                if !published
+                    && LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span)
                 {
-                    publish_first_pii_result(&callback_state, &callback_job, span.clone());
+                    published = true;
+                    publish_first_pii_result(worker_state, job, span.clone());
                 }
             },
         )
