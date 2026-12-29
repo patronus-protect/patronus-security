@@ -191,9 +191,12 @@ export interface Choices {
   tigerGuard?: boolean;
 }
 
-/** A setting that is a list, or a text with commas between the entries; `undefined` when it is not set. */
-const listOf = (value: unknown): any[] | undefined =>
-  Array.isArray(value) ? value : typeof value === "string" && value.trim() ? value.split(",").map((entry) => entry.trim()).filter(Boolean) : undefined;
+/** A setting that is a list, or a text with commas between the entries; `undefined` when it is not set. Throws for anything else. */
+function listOf(value: unknown): any[] | undefined {
+  if (value === undefined || value === null || Array.isArray(value)) return value ?? undefined;
+  if (typeof value !== "string") throw new Error(`${JSON.stringify(value)} is not a list, or a text with commas between the entries`);
+  return value.trim() ? value.split(",").map((entry) => entry.trim()).filter(Boolean) : undefined;
+}
 
 /** What Privacy masks beyond its classes; throws if a score cannot be read. */
 function dynamicPii({ dynamicLabels, dynamicExperts, dynamicThreshold: threshold, dynamicLabelThresholds: scores }: Choices): Partial<Settings> {

@@ -55,6 +55,15 @@ test("what dynamicLabels name is masked in OpenCode 1 and 2, with options as lis
   assert.equal(messages[0].content[0].text, "[PERSON_x]");
 });
 
+for (const options of [{ dynamicLabels: { person: true } }, { dynamicLabels: 42 }, { dynamicLabels: ["person"], dynamicExperts: true },
+  { dynamicLabels: ["person"], dynamicLabelThresholds: 0.7 }]) {
+  test(`a dynamic option that is no list withholds the text: ${JSON.stringify(options)}`, async () => {
+    const { emit } = await openCode2(privacy, options);
+    const { messages } = same(await emit("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text: "Jane Doe" }] }] }));
+    assert.match(messages[0].content[0].text, /could not check this .*is not a list/);
+  });
+}
+
 test("line numbers of a read file hide nothing and stay; a value over several lines comes back without them", async () => {
   const { Masker } = await import("../src/shared/agent.ts");
   const seen: string[] = [];

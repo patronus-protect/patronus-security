@@ -154,7 +154,7 @@ test("experts and scores without dynamicLabels are an error, and so is a score t
   assert.deepEqual(parseLabelThresholds(["person=0.7", " street address = 1 "]), { person: 0.7, "street address": 1 });
   for (const entry of ["person", "=0.7", "person=high", "person=1.2.3"]) assert.throws(() => parseLabelThresholds([entry]), /such as person=0.7/);
   assert.deepEqual([undefined, "", "0", "0.6", 0.6].map(parseThreshold), [undefined, undefined, 0, 0.6, 0.6]);
-  assert.throws(() => parseThreshold("high"), /is not a number from 0 to 1/);
+  for (const value of ["high", " ", true, []]) assert.throws(() => parseThreshold(value), /is not a number from 0 to 1/);
 });
 
 test("mGLiNERx's findings are masked with the rules' findings, without and with an expert", needsModels, () => {
