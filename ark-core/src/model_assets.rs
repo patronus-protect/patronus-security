@@ -4,10 +4,10 @@
 //! Core resolves the directory, checks that it holds the pinned revision,
 //! fetches the files the caller lists and prepares their generated files in one
 //! [`ModelSpec::prepare`], so a user such as Ark keeps only its model table and
-//! model-specific file lists. The pins of Ark's NTDB packages and of its GLiNER
-//! model are registered here ([`NTDB_INJECTION`], [`NTDB_INJECTION_LION`],
-//! [`GLINER_SMALL`], ...), like
-//! Wolf's; Ark keeps their categories, file lists and executors.
+//! model-specific file lists. The pins of Ark's NTDB packages are registered here
+//! ([`NTDB_INJECTION`], [`NTDB_INJECTION_LION`], ...), like Wolf's and mGLiNERx's
+//! ([`MGLINERX`](crate::mglinerx::MGLINERX)); Ark keeps their categories, file lists and
+//! executors.
 use crate::{warmup::DownloadPolicy, ScanError};
 use std::{
     fs, io,
@@ -698,14 +698,6 @@ pub(crate) fn atomic_marker(dir: &Path, name: &str, value: &str) -> Result<(), S
     result
 }
 
-/// Ark's Dynamic PII model: GLiNER small v2.5 (edge export).
-pub const GLINER_SMALL: ModelSpec = ModelSpec::new(
-    "gliner_small-v2.5-edge",
-    "patronus-studio/gliner_small-v2.5-edge",
-    "6cfcbd93d7fc6f5e1658f80afa38f73891b91693",
-    "dynamic_pii/gliner_small_v2_5",
-);
-
 const WOLF_SMALL: &crate::wolf::WolfModelSpec =
     &crate::wolf::WOLF_MODELS[crate::wolf::WolfModel::Small as usize];
 
@@ -834,8 +826,6 @@ mod tests {
         assert!(wolf
             .legacy_revisions
             .contains(&NTDB_INJECTION_LION.revision));
-        assert_eq!(GLINER_SMALL.env_override, None);
-        assert_eq!(GLINER_SMALL.source_prefix, "");
     }
 
     const SPEC: ModelSpec = ModelSpec::new("test-model", "org/repo", "rev-a", "models/test")

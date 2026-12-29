@@ -306,21 +306,35 @@ impl RawConfig {
         if !intra_threads_set {
             gateway.core.onnx_runtime.intra_threads = Some(DEFAULT_INTRA_THREADS);
         }
-        // Wolf scans the windows of one document on several sessions unless
-        // `wolf.execution.parallel_windows` is set: the worker's cores serve one long document
-        // as well as many. The library keeps one session per document.
-        let parallel_windows_set = pipeline
-            .get("wolf")
-            .and_then(|wolf| wolf.get("execution"))
-            .and_then(|execution| execution.get("parallel_windows"))
-            .is_some();
-        if !parallel_windows_set {
+        // Wolf, Tiger Guard and mGLiNERx scan the windows of one document side by side on
+        // the places of the worker's L3 pool unless their `parallel_windows` is set: the
+        // worker's cores serve one long document as well as many. The library keeps one
+        // session per document.
+        let parallel_windows_set = |model: &str, execution: Option<&str>| {
+            let config = pipeline.get(model);
+            let config = match execution {
+                Some(key) => config.and_then(|config| config.get(key)),
+                None => config,
+            };
+            config
+                .and_then(|config| config.get("parallel_windows"))
+                .is_some()
+        };
+        if !parallel_windows_set("wolf", Some("execution")) {
             gateway
                 .core
                 .wolf
                 .get_or_insert_with(Default::default)
                 .execution
                 .parallel_windows = true;
+        }
+        if !parallel_windows_set("tiger_guard", Some("execution")) {
+            if let Some(tiger) = gateway.core.tiger_guard.as_mut() {
+                tiger.execution.parallel_windows = true;
+            }
+        }
+        if !parallel_windows_set("dynamic_pii", None) {
+            gateway.core.dynamic_pii.parallel_windows = true;
         }
         gateway
             .validate()
@@ -754,10 +768,23 @@ mod tests {
     fn a_worker_runs_the_windows_of_one_document_in_parallel_unless_set() {
         let config = load(startup_config()).unwrap();
         assert!(config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        assert!(config.gateway.core.dynamic_pii.parallel_windows);
         let mut value = startup_config();
         value["pipeline"]["wolf"] = serde_json::json!({"execution": {"parallel_windows": false}});
+        value["pipeline"]["dynamic_pii"] = serde_json::json!({"parallel_windows": false});
         let config = load(value).unwrap();
         assert!(!config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        assert!(!config.gateway.core.dynamic_pii.parallel_windows);
+        // Tiger Guard, when configured, the same way.
+        let mut value = startup_config();
+        value["pipeline"]["tiger_guard"] = serde_json::json!({});
+        let tiger = load(value).unwrap().gateway.core.tiger_guard.unwrap();
+        assert!(tiger.execution.parallel_windows);
+        let mut value = startup_config();
+        value["pipeline"]["tiger_guard"] =
+            serde_json::json!({"execution": {"parallel_windows": false}});
+        let tiger = load(value).unwrap().gateway.core.tiger_guard.unwrap();
+        assert!(!tiger.execution.parallel_windows);
     }
 
     #[test]

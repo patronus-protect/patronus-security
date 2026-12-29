@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Measured, classification-aware entity labels for GLiNER.
+"""Classification-aware entity labels of the local benchmark's dynamic PII run.
 
 Native L1 owns deterministic values such as email, IP, IBAN, BIC and phone
-numbers. GLiNER covers semantic PII and context-dependent identifiers. The
-labels below are canonical API names; the runtime replaces underscores with
-spaces only for GLiNER inference and restores the canonical name on output.
+numbers. Dynamic PII (mGLiNERx) covers semantic PII and context-dependent
+identifiers. The labels below are canonical API names; the runtime replaces
+underscores with spaces only for inference and restores the canonical name on
+output.
 
-Two calibration sources feed the thresholds below:
+The labels, thresholds and sweeps below were measured with GLiNER small v2.5
+(edge), the dynamic PII model before mGLiNERx, and are not measured again with
+mGLiNERx yet. mGLiNERx decodes at each label's threshold, so a threshold here below
+0.5 also reports mentions it scores below 0.5.
+
+Two calibration sources fed the thresholds below:
 
 * The original synthetic sweep uses five positive and ten hard-negative texts
   per candidate; see ``benchmark_data/dynamic_pii_threshold_sweep.jsonl`` and
@@ -21,7 +27,7 @@ Two calibration sources feed the thresholds below:
 
 MIN_ACCEPTED_F1 = 0.6
 
-GLINER_LABELS = (
+DYNAMIC_PII_LABELS = (
     "organization",
     "location",
     "date",
@@ -65,10 +71,10 @@ GLINER_LABELS = (
 # Per-label runtime thresholds. They start at the isolated-sweep optimum and
 # are adjusted where a larger context label set changes the true span score.
 # Labels not listed here retain the 0.5 benchmark/runtime default.
-GLINER_LABEL_THRESHOLDS = {
+DYNAMIC_PII_LABEL_THRESHOLDS = {
     # Real-corpus (Ai4Privacy) calibrated general labels. Selected precision-first
     # (minimise false positives): the highest recall reachable at precision >= 0.8,
-    # otherwise the max-precision operating point. See GLINER_REAL_CORPUS_SWEEP.
+    # otherwise the max-precision operating point. See DYNAMIC_PII_REAL_CORPUS_SWEEP.
     "date": 0.95,
     "city": 0.8,
     "country": 0.95,
@@ -115,7 +121,7 @@ GLINER_LABEL_THRESHOLDS = {
 # point still keeps precision >= 0.6 -- otherwise the model cannot detect it
 # "without being wrong" at any threshold, so it stays unmapped. ``f1`` is the
 # F1 at the chosen operating point (informational, no longer the selector).
-GLINER_REAL_CORPUS_SWEEP = {
+DYNAMIC_PII_REAL_CORPUS_SWEEP = {
     "country": {
         "threshold": 0.95,
         "precision": 0.832,
@@ -208,14 +214,14 @@ GLINER_REAL_CORPUS_SWEEP = {
 # they cannot be made "not wrong". They are intentionally left mapped (their
 # synthetic thresholds are tuned for the narrower document/tool contexts they
 # serve), but this is recorded so the regression risk is visible and revisitable.
-GLINER_REAL_CORPUS_REGRESSIONS = {
+DYNAMIC_PII_REAL_CORPUS_REGRESSIONS = {
     "passport_number": {"best_f1": 0.472, "max_precision": 0.511},
     "street_address": {"best_f1": 0.405, "max_precision": 0.455},
     "username": {"best_f1": 0.376, "max_precision": 0.303},
     "driver_license_number": {"best_f1": 0.34, "max_precision": 0.277},
 }
 
-GLINER_THRESHOLD_SWEEP = {
+DYNAMIC_PII_THRESHOLD_SWEEP = {
     "person": {"threshold": 0.8, "precision": 1.0, "recall": 1.0, "f1": 1.0},
     "legal_party": {
         "threshold": 0.65,
@@ -329,7 +335,7 @@ GLINER_THRESHOLD_SWEEP = {
     },
 }
 
-GLINER_CATEGORY_MAP = {
+DYNAMIC_PII_CATEGORY_MAP = {
     "default": {
         "default": (
             "organization",
@@ -426,5 +432,5 @@ GLINER_CATEGORY_MAP = {
 
 def labels_for_classification(category, class_name):
     """Return measured labels for one final classifier result."""
-    return GLINER_CATEGORY_MAP.get(category, {}).get(class_name, ())
+    return DYNAMIC_PII_CATEGORY_MAP.get(category, {}).get(class_name, ())
 

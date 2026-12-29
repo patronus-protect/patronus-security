@@ -320,7 +320,7 @@ impl SecurityGateway {
                 }
                 serde_json::from_str::<DynamicPiiRequestConfig>(value)
                     .map_err(|error| error.to_string())
-                    .and_then(|request| self.inner.dynamic_pii_config().with_request(request))
+                    .and_then(|request| self.inner.dynamic_pii_request_config(request))
                     .map_err(|error| value_error(format!("dynamic_pii: {error}")))
             })
             .transpose()?;

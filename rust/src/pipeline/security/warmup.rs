@@ -8,12 +8,11 @@ use std::time::Instant;
 
 use crate::{
     assets,
-    gliner_onnx_engine::GlinerEngine,
     ml::{
-        dynamic_pii::DynamicPiiRuntime,
-        l3_settings::{L3ModelSettings, GLINER_TRITON},
+        l3_settings::{L3ModelSettings, MGLINERX_TRITON},
         ntdb_executor::{manifest::PackageManifest, NtdbExecutor, NtdbPackageSpec},
         onnx::LazyOnnxTextClassifier,
+        remote_mglinerx,
         unified_onnx::LazyUnifiedOnnxClassifier,
     },
     L3Strategy, SecurityAssetProgressCallback, SecurityAssetReadiness, SecurityCategory,
@@ -203,8 +202,8 @@ impl SecurityGateway {
             && super::request_queue::dynamic_pii_runs(&execution))
         .then(|| {
             (
-                assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
-                self.dynamic_pii_config(),
+                patronus_ark_core::mglinerx::MGLINERX.cache_dir(&base_dir),
+                self.loaded_dynamic_pii(&execution),
             )
         });
         let tiger = self.tiger_guard_config(&execution, &base_dir)?;
@@ -246,13 +245,12 @@ impl SecurityGateway {
             }));
         }
         if let Some((bundle_dir, config)) = dynamic_pii {
+            let (backend, options) = (execution.backend(), execution.onnx_runtime_options());
             builds.push(Box::new(move || {
-                DynamicPiiRuntime::from_path(&bundle_dir, l3_models)
-                    .and_then(|mut runtime| {
-                        runtime.warmup(&config)?;
-                        Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
-                    })
-                    .map_err(|error| error.to_string())
+                let runtime =
+                    remote_mglinerx::runtime(bundle_dir.clone(), l3_models, backend, options)?;
+                runtime.warmup(&config).map_err(|error| error.to_string())?;
+                Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
             }));
         }
         if let Some(tiger) = tiger {
@@ -334,7 +332,7 @@ impl SecurityGateway {
                 }
                 L3Session::DynamicPii(runtime, bundle_dir) => {
                     self.l3_worker
-                        .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, *runtime);
+                        .register_dynamic_pii(patronus_ark_core::mglinerx::MGLINERX.id, *runtime);
                     metrics.checkpoint("dynamic_pii_l3", "");
                     log::info!(
                         "dynamic-pii L3 worker model registered from {}",
@@ -537,23 +535,17 @@ impl SecurityGateway {
                 if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
-                if self.l3_models.triton.gliner.enabled(&GLINER_TRITON) {
-                    // Tokenization stays on the Worker; inference weights live on L4.
-                    GlinerEngine::validate_path_with(
-                        &assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
-                        &self.l3_models,
-                    )?;
-                } else {
-                    assets::DYNAMIC_PII_ASSET.prepare_at(
-                        &base_dir,
-                        download_policy(
-                            allow_download && self.should_download_assets_for(*category),
-                        ),
-                        allow_download,
-                        progress,
-                        self.l3_models.fp16(),
-                    )?;
-                }
+                // Only the files of the experts the gateway loads, and no graph when Triton
+                // serves them.
+                let experts = self.loaded_dynamic_pii(&execution).loaded_experts();
+                assets::prepare_mglinerx(
+                    &base_dir,
+                    &experts,
+                    self.l3_models.triton.mglinerx.enabled(&MGLINERX_TRITON),
+                    download_policy(allow_download && self.should_download_assets_for(*category)),
+                    allow_download,
+                    progress,
+                )?;
                 continue;
             }
 
@@ -885,6 +877,16 @@ impl SecurityGateway {
         Ok(())
     }
 
+    /// The gateway's dynamic PII config without the experts its own gates switch off
+    /// (`mglinerx:<id>`): those are never downloaded or loaded.
+    pub(super) fn loaded_dynamic_pii(
+        &self,
+        execution: &crate::ScanExecution,
+    ) -> crate::DynamicPiiConfig {
+        self.dynamic_pii_config()
+            .without_experts_gated_by(execution.gates())
+    }
+
     /// Whether Wolf answers what `execution`'s cascade escalates for
     /// injection: Wolf is behind L1 ([`Self::wolf_behind_l1`]) and
     /// injection's L3 may run, as Core's scanner takes Wolf's cuts only
@@ -968,7 +970,7 @@ enum L3Session {
     /// `None` when the package runs no L3 here.
     Model(NtdbL2ModelConfig, Option<Box<LazyOnnxTextClassifier>>),
     Unified(Box<LazyUnifiedOnnxClassifier>, PathBuf),
-    DynamicPii(Box<DynamicPiiRuntime>, PathBuf),
+    DynamicPii(Box<patronus_ark_core::mglinerx::Runtime>, PathBuf),
     TigerGuard(Box<patronus_ark_core::wolf::WolfRunner>, PathBuf),
 }
 
@@ -1140,6 +1142,40 @@ fn l2_package_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gateway prepares mGLiNERx's shared part and the graphs of the experts it loads: a
+    /// cache with only expert A's graphs is complete while K is gated off, and is not once
+    /// K runs.
+    #[test]
+    fn dynamic_pii_prepares_only_the_experts_the_gateway_loads() {
+        use patronus_ark_core::mglinerx::{files_for, MGLINERX};
+        let root = std::env::temp_dir().join(format!("ark-mglinerx-files-{}", std::process::id()));
+        let dir = MGLINERX.cache_dir(&root);
+        for file in files_for(&["A".to_string()]) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        MGLINERX.mark_current(&dir).unwrap();
+        let gateway = |models: serde_json::Value| {
+            let config: crate::GatewayConfig = serde_json::from_value(serde_json::json!({
+                "categories": ["dynamic_pii"],
+                "cache_root": root,
+                "download": "never",
+                "models": models,
+                "dynamic_pii": {"labels": ["person"], "experts": ["A", "K"]},
+            }))
+            .unwrap();
+            SecurityGateway::new(config).unwrap()
+        };
+        gateway(serde_json::json!({"mglinerx:K": false}))
+            .prepare_assets_inner(false, None)
+            .unwrap();
+        assert!(gateway(serde_json::json!({}))
+            .prepare_assets_inner(false, None)
+            .is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
 
     /// An extension's L2 package replaces the cached one and needs no download.
     #[test]

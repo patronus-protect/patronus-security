@@ -7,17 +7,17 @@ use std::time::{Duration, Instant};
 use crate::cache::{
     CacheCoordinator, CacheError, ExactCacheConfig, HistoricalSimilarityCache, PiiChunkCache,
 };
-use crate::ml::dynamic_pii::DynamicPiiRuntime;
 use crate::ml::ntdb_executor::{L2ChunkOutput, L3Candidate};
 use crate::ml::onnx::{LazyOnnxTextClassifier, TokenTextChunk};
 use crate::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UNIFIED_MODEL};
 use crate::pipeline::l3_schedule::{attach_l2_embeddings, selected_l3_chunks, SelectedL3Chunk};
+use patronus_ark_core::{mglinerx::Runtime, DynamicPiiInferenceGroup, DynamicPiiSourceChunk};
+
 use crate::{
     DynamicPiiConfig, L3Strategy, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevel, SecurityRequestCompletion, SecurityScanResult,
 };
-use patronus_ark_core::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk};
 
 use super::decision_cache::DecisionCache;
 use super::l3_routing::estimated_cost_ms;
@@ -44,9 +44,11 @@ pub use unified::{
 };
 
 type L3ModelHandle = Arc<Mutex<LazyOnnxTextClassifier>>;
-type DynamicPiiHandle = Arc<Mutex<DynamicPiiRuntime>>;
+/// mGLiNERx and Tiger Guard run jobs from several L3 threads at once; their windows share the
+/// process's L3 pool ([`patronus_ark_core::l3_pool`]).
+type DynamicPiiHandle = Arc<Runtime>;
 type UnifiedModelHandle = Arc<Mutex<LazyUnifiedOnnxClassifier>>;
-type TigerGuardHandle = Arc<Mutex<patronus_ark_core::wolf::WolfRunner>>;
+type TigerGuardHandle = Arc<patronus_ark_core::wolf::WolfRunner>;
 pub(super) const L3_DIRECT_CONTENT_TOKEN_LIMIT: usize = crate::ml::tokenizer::CONTENT_TOKENS;
 const L3_IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -440,7 +442,7 @@ impl L3Worker {
             .state
             .tiger_guard
             .lock()
-            .expect("tiger guard mutex poisoned") = Some(Arc::new(Mutex::new(runner)));
+            .expect("tiger guard mutex poisoned") = Some(Arc::new(runner));
     }
 
     /// Whether Tiger Guard is registered.
@@ -472,10 +474,7 @@ impl L3Worker {
             .lock()
             .expect("dynamic-pii model registry mutex poisoned");
         for model in dynamic_models.values() {
-            model
-                .lock()
-                .expect("dynamic-pii model mutex poisoned")
-                .force_unload();
+            model.unload();
         }
         drop(dynamic_models);
 
@@ -563,16 +562,12 @@ impl L3Worker {
         }
     }
 
-    pub(crate) fn register_dynamic_pii(
-        &self,
-        model: impl Into<String>,
-        runtime: DynamicPiiRuntime,
-    ) {
+    pub(crate) fn register_dynamic_pii(&self, model: impl Into<String>, runtime: Runtime) {
         self.state
             .dynamic_pii_models
             .lock()
             .expect("dynamic-pii model registry mutex poisoned")
-            .insert(model.into(), Arc::new(Mutex::new(runtime)));
+            .insert(model.into(), Arc::new(runtime));
     }
 
     /// Queue `spec`, or finish it as cancelled when a `cancel_l3` gate
@@ -932,7 +927,7 @@ fn timeout_result(job: &L3WorkerJob, reason: &str, queued_ms: f64) -> SecuritySc
 }
 
 /// Whether a job runs on the shared `multi` model: under that strategy, except
-/// Dynamic PII (GLiNER), Tiger Guard and the L3 of a layered-exit package after its L2
+/// Dynamic PII (mGLiNERx), Tiger Guard and the L3 of a layered-exit package after its L2
 /// escalated (`layered`, on Wolf), which run their own models.
 fn runs_unified(
     execution: &crate::ScanExecution,
@@ -1146,9 +1141,7 @@ fn sweep_expired_models(state: &L3WorkerState) {
     }
     if let Ok(models) = state.dynamic_pii_models.try_lock() {
         for model in models.values() {
-            if let Ok(mut model) = model.try_lock() {
-                model.evict_expired();
-            }
+            model.evict_expired();
         }
     }
     unified::sweep_expired(state);
@@ -1610,7 +1603,7 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
             .dynamic_pii_config
             .as_ref()
             .expect("pending dynamic-pii job is missing config");
-        // GLiNER waits for the pipelines its label rules and its gates read.
+        // mGLiNERx waits for the pipelines its label rules and its gates read.
         let cancelled = request.cancelled_jobs.contains(&job_id);
         let dependencies = config.dependency_pipelines();
         let gate_reads = |pipeline: &str| {
@@ -1658,7 +1651,7 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
                 Some(pending.job)
             }
             None => {
-                // Cancelled, gated off, or no rule activates GLiNER: with a
+                // Cancelled, gated off, or no rule activates mGLiNERx: with a
                 // cascade, the module ends as if its L3 had not answered.
                 request.pending_l3_job_ids.remove(&job_id);
                 let publish = cancelled || request.pending_modules.contains_key(&job_id);
@@ -2610,7 +2603,7 @@ mod tests {
         )));
     }
 
-    /// GLiNER waits for the L3 answer of a pipeline its gate reads, then
+    /// mGLiNERx waits for the L3 answer of a pipeline its gate reads, then
     /// starts only if the gate allows it.
     #[test]
     fn dynamic_pii_waits_for_the_pipelines_its_gate_reads() {
@@ -2917,7 +2910,7 @@ mod tests {
 
     /// The `execution_gate` migration: `if_result_in` read the final answer,
     /// a `result` condition reads every level unless it names one. With an
-    /// L2 attack that L3 finds benign, GLiNER runs under a gate without
+    /// L2 attack that L3 finds benign, mGLiNERx runs under a gate without
     /// `level` and is skipped under one with `level: l3`.
     #[test]
     fn a_dynamic_pii_gate_without_level_reads_l2_answers_too() {

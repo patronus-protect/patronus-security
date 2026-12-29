@@ -5,7 +5,7 @@
 Every map entry is one benchmark id of ``patronus_ark.external_pii_eval`` with a scope
 (``shared``, ``ark_only``, ``presidio_only``, ``semantic``), the Ark labels
 (``entity_group`` in ``ark-core/src/detectors/pii/pii.rs``), for semantic ids optionally the
-labels of Ark's L3 ``dynamic-pii`` pipeline (GLiNER, ``dynamic_pii``), the Presidio entities of
+labels of Ark's L3 ``dynamic-pii`` pipeline (mGLiNERx, ``dynamic_pii``), the Presidio entities of
 the pinned ``presidio_analyzer`` and the upstream labels per corpus of the external PII
 manifest. ``check`` verifies the map against those sources:
 
@@ -70,7 +70,7 @@ class Entity(NamedTuple):
     ark: tuple[str, ...]
     presidio: tuple[str, ...]
     corpora: dict[str, tuple[str, ...]]
-    dynamic_pii: tuple[str, ...] = ()  # labels of the L3 dynamic-pii pipeline (GLiNER), semantic ids only
+    dynamic_pii: tuple[str, ...] = ()  # labels of the L3 dynamic-pii pipeline (mGLiNERx), semantic ids only
 
 
 class KnownGap(NamedTuple):
@@ -231,7 +231,7 @@ class EntityMap:
         return self._dynamic_pii.get(label)
 
     def dynamic_pii_labels(self) -> dict[str, str]:
-        """dynamic-pii (GLiNER) label -> benchmark id."""
+        """dynamic-pii (mGLiNERx) label -> benchmark id."""
         return dict(self._dynamic_pii)
 
     def corpus_label(self, corpus: str, label: str) -> str | None:

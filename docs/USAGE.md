@@ -216,9 +216,9 @@ Rust: `cargo run --release --example 04_execution_gates`. Guide:
 
 ### 05 — Dynamic PII
 
-**What it shows:** `dynamic-pii`, the L3-only category that finds named entities with a GLiNER
+**What it shows:** `dynamic-pii`, the L3-only category that finds named entities with the mGLiNERx
 model and the labels you choose at runtime, with exact byte and character positions. Here it runs
-only when injection flags the text. *Needs models* (injection L2/L3 and GLiNER).
+only when injection flags the text. *Needs models* (injection L2/L3 and mGLiNERx).
 
 ```bash
 python python/examples/05_dynamic_pii.py

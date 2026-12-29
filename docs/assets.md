@@ -18,23 +18,23 @@ Assets are stored below `cache_root`, or below the platform cache directory when
 - `download: never` disables network downloads even when `download_categories` is set.
 - Existing cached assets are still used in offline mode.
 - `prepare_assets()` downloads and verifies configured model assets without initializing model runtimes.
-- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, GLiNER) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.
+- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, mGLiNERx) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.
 - `asset_readiness()` verifies the local cache without downloading or warming models.
 - `warmup_from_local_assets()` initializes configured runtimes strictly from the local cache and has no download path.
 - `warmup()` remains the combined compatibility operation: asset preparation followed by offline runtime warmup.
 - If required assets are missing and downloads are disabled for that category, asset preparation fails; native scanners still run where available.
 - Failed downloads for required assets return an error from `prepare_assets()` and therefore from compatibility `warmup()`.
-- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode, including Dynamic PII/GLiNER. Other values change only Wolf (see below); the other L3 models and GLiNER keep their quantized graph and Ark logs a warning once.
+- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode. Other values change only Wolf (see below); the other L3 models keep their quantized graph and Ark logs a warning once. Dynamic PII's mGLiNERx has only FP16 graphs and always loads them.
 - PII is native L1-only and has no model assets.
-- `dynamic-pii` is L3-only and requires the revision-pinned `gliner_small-v2.5-edge` bundle below the regular `cache_root` asset root.
+- `dynamic-pii` is L3-only and requires the revision-pinned `mGLiNERx` bundle (its configs, tokenizer and shared FP16 graph, plus the two graphs of each expert the `dynamic_pii` config switches on; with `triton.mglinerx` set, no graph) below the regular `cache_root` asset root.
 - L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident. Any other value that is not whole seconds is a config error.
 - Set `HF_TOKEN` when a model repository requires authenticated or rate-limited Hugging Face access.
 
 ## L3 Strategy
 
-`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; GLiNER remains separate in both strategies.
+`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; mGLiNERx (dynamic PII) remains separate in both strategies.
 
-The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.
+The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII loads the FP16 graphs of its separate mGLiNERx bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.
 
 The unified, routing and threat L3 bundles ship the same mmBERT `tokenizer.json` byte for byte. Patronus Ark downloads it once into `shared/tokenizer/` below the model cache, checks it against its pinned BLAKE3 digest and links it into each bundle directory, so the cache paths below stay valid. The sensitive document bundle keeps its own copy because its file sets a different maximum length.
 
@@ -83,16 +83,16 @@ Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_cont
 
 ## Download Size Snapshot
 
-Snapshot generated: `2026-12-25T16:45:40+00:00`.
+Snapshot generated: `2026-12-28T15:08:19+00:00`.
 
-The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above).
+The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above), and `dynamic-pii` counts mGLiNERx without experts: each expert its config switches on adds its two graphs.
 
 | Category | L1 required | L2 required | L3 required | Repositories |
 | --- | ---: | ---: | ---: | --- |
 | `injection` | 0 B | 235.9 MiB | 360.5 MiB | patronus-studio/wolf-defender-prompt-injection-small |
 | `dlp` | 0 B | 0 B | 0 B | none |
 | `pii` | 0 B | 0 B | 0 B | none |
-| `dynamic-pii` | 0 B | 0 B | 138.1 MiB | patronus-studio/gliner_small-v2.5-edge |
+| `dynamic-pii` | 0 B | 0 B | 303.9 MiB | patronus-studio/mGLiNERx |
 | `sensitive_document` | 0 B | 253.4 MiB | 378.0 MiB | patronus-studio/orca-sonar-document-classifier |
 | `routing` | 0 B | 242.3 MiB | 366.9 MiB | patronus-studio/panther-read-intent-classifier, patronus-studio/panther-read-intent-classifier-edge |
 | `jailbreak` | 0 B | 0 B | 0 B | none |
@@ -128,14 +128,30 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/tokenizer.json` | `wolf/wolf-defender-small/tokenizer.json` | 32.8 MiB |
 | `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/tokenizer_config.json` | `wolf/wolf-defender-small/tokenizer_config.json` | 0.6 KiB |
 | `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/POOLING.json` | `wolf/wolf-defender-small/POOLING.json` | 0.2 KiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_config.json` | 0.7 KiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_onnx_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_onnx_config.json` | 0.2 KiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/model_int4_embeddings_int8.onnx` | `dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx` | 127.5 MiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/quantization_manifest.json` | `dynamic_pii/gliner_small_v2_5/quantization_manifest.json` | 0.6 KiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/special_tokens_map.json` | `dynamic_pii/gliner_small_v2_5/special_tokens_map.json` | 0.9 KiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/spm.model` | `dynamic_pii/gliner_small_v2_5/spm.model` | 2.4 MiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer.json` | `dynamic_pii/gliner_small_v2_5/tokenizer.json` | 8.2 MiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer_config.json` | `dynamic_pii/gliner_small_v2_5/tokenizer_config.json` | 1.6 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/mGLiNERx/experts.json` | `dynamic_pii/mglinerx/experts.json` | 4.3 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/mGLiNERx/gliner_config.json` | `dynamic_pii/mglinerx/gliner_config.json` | 3.1 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/mGLiNERx/tokenizer.json` | `dynamic_pii/mglinerx/tokenizer.json` | 32.8 MiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/mGLiNERx/onnx/fp16/model.onnx` | `dynamic_pii/mglinerx/onnx/fp16/model.onnx` | 271.1 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/A.onnx` | `dynamic_pii/mglinerx/onnx/fp16/A.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/A.onnx` | `dynamic_pii/mglinerx/onnx/fusion/A.onnx` | 425.0 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/B.onnx` | `dynamic_pii/mglinerx/onnx/fp16/B.onnx` | 5.1 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/B.onnx` | `dynamic_pii/mglinerx/onnx/fusion/B.onnx` | 424.4 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/C.onnx` | `dynamic_pii/mglinerx/onnx/fp16/C.onnx` | 5.1 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/C.onnx` | `dynamic_pii/mglinerx/onnx/fusion/C.onnx` | 424.4 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/D.onnx` | `dynamic_pii/mglinerx/onnx/fp16/D.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/D.onnx` | `dynamic_pii/mglinerx/onnx/fusion/D.onnx` | 425.1 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/E.onnx` | `dynamic_pii/mglinerx/onnx/fp16/E.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/E.onnx` | `dynamic_pii/mglinerx/onnx/fusion/E.onnx` | 425.0 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/F.onnx` | `dynamic_pii/mglinerx/onnx/fp16/F.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/F.onnx` | `dynamic_pii/mglinerx/onnx/fusion/F.onnx` | 425.8 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/G.onnx` | `dynamic_pii/mglinerx/onnx/fp16/G.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/G.onnx` | `dynamic_pii/mglinerx/onnx/fusion/G.onnx` | 425.6 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/H.onnx` | `dynamic_pii/mglinerx/onnx/fp16/H.onnx` | 5.2 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/H.onnx` | `dynamic_pii/mglinerx/onnx/fusion/H.onnx` | 425.4 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/I.onnx` | `dynamic_pii/mglinerx/onnx/fp16/I.onnx` | 5.1 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/I.onnx` | `dynamic_pii/mglinerx/onnx/fusion/I.onnx` | 424.2 KiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fp16/K.onnx` | `dynamic_pii/mglinerx/onnx/fp16/K.onnx` | 5.1 MiB |
+| `dynamic-pii` | `L3` | optional | `patronus-studio/mGLiNERx/onnx/fusion/K.onnx` | `dynamic_pii/mglinerx/onnx/fusion/K.onnx` | 424.4 KiB |
 | `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/manifest.json` | `sensitive_document/l2_ntdb/sensitive_document_current/manifest.json` | 44.1 KiB |
 | `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/education_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/education_vs_rest/lightgbm_model.txt` | 1.4 MiB |
 | `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/finance_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/finance_vs_rest/lightgbm_model.txt` | 1.4 MiB |

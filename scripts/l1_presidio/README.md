@@ -73,14 +73,14 @@ cd python && ../.venv/bin/python -m patronus_ark.external_pii_eval evaluate \
 `<output>.meta.json` enthält SHA-256 von Eingabe, Ausgabe und nativem Modul (`build.native_sha256`)
 sowie die Paketversion, ohne Zeitstempel. Zwei Läufe auf demselben Build sind byte-identisch.
 
-### L1 + L3 `dynamic-pii` (GLiNER)
+### L1 + L3 `dynamic-pii` (mGLiNERx)
 
-`--dynamic-pii` ergänzt L1 um die L3-Pipeline `dynamic-pii` (GLiNER, Asset
-`patronus-studio/gliner_small-v2.5-edge`, wird bei Bedarf geladen): ein zweites Gateway
+`--dynamic-pii` ergänzt L1 um die L3-Pipeline `dynamic-pii` (mGLiNERx, Asset
+`patronus-studio/mGLiNERx`, wird bei Bedarf geladen): ein zweites Gateway
 `SecurityGateway({"categories": ["dynamic-pii"], "max_level": "l3", "download": "missing"})` scannt jede Zeile
 nach L1. Labels und Schwellen: `--dynamic-pii-labels` (Standard `person,organization,location`),
 `--dynamic-pii-threshold` (Standard 0,5) und `--dynamic-pii-label-threshold LABEL=X` (wiederholbar).
-GLiNER-Spans tragen `dynamic_pii_label` und die Benchmark-ID aus `dynamic_pii` in `entity_map.yaml`;
+mGLiNERx-Spans tragen `dynamic_pii_label` und die Benchmark-ID aus `dynamic_pii` in `entity_map.yaml`;
 ein Label ohne ID wird abgelehnt. Die Metadaten nennen Konfiguration, Label-Mapping und Maschine
 unter `engine.dynamic_pii`.
 
@@ -93,7 +93,8 @@ bleiben byte-identisch. `scoreboard.py ner` liest sie als `<Vorhersage-Stem>.lat
   --dynamic-pii --dynamic-pii-label-threshold person=0.8 --latency ner/gold.latency.json
 ```
 
-Die GLiNER- und L3-Assets rechnen `MatMulInteger` mit U8S8, was auf x86_64 ohne VNNI (AVX2, z. B.
+Die quantisierten L3-Assets rechnen `MatMulInteger` mit U8S8 (mGLiNERx läuft FP16 und ist nicht
+betroffen), was auf x86_64 ohne VNNI (AVX2, z. B.
 Haswell-VPS) sättigt. Seit #280 schreibt ARK die Gewichte dort beim Laden auf U8U8 um; Messungen auf
 dem VPS brauchen einen Build ab diesem Stand (auf dem VPS: F1 wie auf arm64, ±0,3 pp).
 

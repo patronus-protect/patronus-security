@@ -72,7 +72,6 @@ l1_shared:
   - '!rust/src/assets/**'
   - '!rust/src/ml/**'
   - '!rust/src/cache/**'
-  - '!rust/src/gliner_onnx_engine.rs'
   - '!rust/src/detectors/shell/**'
   - '!rust/src/detectors/threat/**'
   - '!rust/src/golden_recipes.rs'

@@ -14,12 +14,13 @@ use crate::pipeline::{
 #[cfg(any(test, feature = "test-util"))]
 use crate::LayerResult;
 use crate::{
-    assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling,
-    ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind,
-    SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
+    ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult, ModuleDecision,
+    QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling, ScanExecution,
+    ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind, SecurityFailureStage,
+    SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
 use patronus_ark_core::cascade::PendingModule;
+use patronus_ark_core::mglinerx::MGLINERX;
 use patronus_ark_core::DynamicPiiSourceChunk;
 use patronus_ark_core::{ScanControl, ScanError, ScanReport};
 
@@ -1145,20 +1146,27 @@ impl SecurityGateway {
         {
             return None;
         }
-        let config = dynamic_pii.unwrap_or_else(|| self.dynamic_pii_config());
+        // Only the experts the gateway loads run (a request names no other, `with_request`):
+        // a request or key gate that switches one off (`mglinerx:<id>`) keeps it from running,
+        // and gates that replace the gateway's cannot switch on one the gateway's own gates
+        // keep unloaded. Their labels fall back to the shared span head.
+        let config = dynamic_pii
+            .unwrap_or_else(|| self.dynamic_pii_config())
+            .without_experts_gated_by(self.scan_execution().gates())
+            .without_experts_gated_by(execution.gates());
         let job_id = self.l3_worker.next_job_id();
         Some(PendingDynamicPii {
             job: L3JobSpec {
                 job_id,
                 request_id: request_id.to_string(),
-                category: DYNAMIC_PII_ASSET.category.as_str().to_string(),
-                model: DYNAMIC_PII_ASSET.spec.id.to_string(),
+                category: SecurityCategory::DynamicPii.as_str().to_string(),
+                model: MGLINERX.id.to_string(),
                 text: Arc::clone(&text),
                 fallback: dynamic_pii_pending_result(execution),
                 priority: job_priority(
                     execution,
-                    DYNAMIC_PII_ASSET.category.as_str(),
-                    DYNAMIC_PII_ASSET.spec.id,
+                    SecurityCategory::DynamicPii.as_str(),
+                    MGLINERX.id,
                 ),
                 ttl_ms: config.queue_timeout_ms,
                 inference_timeout_ms: config.inference_timeout_ms(text.as_ref()),
@@ -1431,7 +1439,7 @@ impl SecurityGateway {
             ..crate::DynamicPiiConfig::default()
         })
         .expect("test dynamic-pii config must be valid");
-        // GLiNER runs only on the fake L3's `test_l3` answer of injection.
+        // mGLiNERx runs only on the fake L3's `test_l3` answer of injection.
         let gate: patronus_ark_core::cascade::ConditionalPipelineGate =
             serde_json::from_value(serde_json::json!({
                 "level": "l3", "pipeline": "dynamic-pii",
@@ -1801,14 +1809,14 @@ pub fn scan_report(
     }
 }
 
-/// Whether dynamic PII's GLiNER L3 may run under `execution`: L3 allowed, the
+/// Whether dynamic PII's mGLiNERx L3 may run under `execution`: L3 allowed, the
 /// `l3_categories` ceiling allows `dynamic-pii` and its model gate is on. Its
 /// conditional gates are evaluated when its job starts, after the pipelines
 /// they read answered (the L3 worker's `resolve_dynamic_pii`).
 pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
     execution.allows_level(SecurityLevel::L3)
         && execution.allows_l3_category(SecurityCategory::DynamicPii)
-        && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
+        && execution.gates().allows_model(MGLINERX.id)
 }
 
 /// The chunks of `results` that the conditional dynamic-PII rules read, by pipeline, with
@@ -1928,6 +1936,44 @@ mod tests {
     use crate::GatewayConfig;
     use crate::L3Categories;
     use crate::StageOutcome;
+
+    /// A request whose gates replace the gateway's cannot run an expert the gateway's own gates
+    /// switch off (`mglinerx:K: false`): it was never loaded, and running it would load it on an
+    /// L3 thread under the model's lock.
+    #[test]
+    fn request_gates_cannot_run_an_expert_the_gateway_switches_off() {
+        let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
+        config.core.gates =
+            serde_json::from_value(serde_json::json!({"models": {"mglinerx:K": false}})).unwrap();
+        let gateway = SecurityGateway::new(config).unwrap();
+        gateway
+            .set_dynamic_pii_config(DynamicPiiConfig {
+                labels: vec!["person".to_string()],
+                experts: vec!["A".to_string(), "K".to_string()],
+                ..DynamicPiiConfig::default()
+            })
+            .unwrap();
+        let mut options = ScanRequestOptions {
+            gates: Some(crate::ScanGateMatrix::default()),
+            ..Default::default()
+        };
+        let execution = gateway.request_execution(&mut options).unwrap();
+        let pending = gateway
+            .pending_dynamic_pii_for_request(
+                "rq-1",
+                Arc::from("Jane Doe"),
+                &[ExternalL1Input::new(
+                    SecurityCategory::DynamicPii,
+                    "Jane Doe",
+                )],
+                &execution,
+                None,
+                None,
+            )
+            .expect("dynamic PII runs");
+        let experts = &pending.job.dynamic_pii_config.unwrap().experts;
+        assert_eq!(experts, &["A".to_string()]);
+    }
 
     #[test]
     fn enqueue_refuses_an_invalid_dynamic_pii_config_before_queueing() {
@@ -3256,7 +3302,7 @@ mod tests {
     }
 
     /// The deployed worker config plans L3 jobs only for Wolf (`injection`)
-    /// and GLiNER (`dynamic-pii`): its `l3_categories` keeps unsafe_action,
+    /// and mGLiNERx (`dynamic-pii`): its `l3_categories` keeps unsafe_action,
     /// the unified threat head, and every other category from L3, without a
     /// conditional gate.
     #[test]

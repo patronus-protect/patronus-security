@@ -15,7 +15,7 @@ from pathlib import Path
 
 from patronus_ark import SecurityGateway
 from patronus_ark.external_pii_eval import ARK_OUTPUT_MAP, ark_entity_id, read_jsonl
-from patronus_ark.gliner_category_map import GLINER_LABEL_THRESHOLDS
+from patronus_ark.dynamic_pii_labels import DYNAMIC_PII_LABEL_THRESHOLDS
 
 
 L1_METRICS = set(ARK_OUTPUT_MAP.values())
@@ -125,9 +125,9 @@ def main() -> None:
             "labels": labels,
             "threshold": 0.5,
             "label_thresholds": {
-                label: GLINER_LABEL_THRESHOLDS[label]
+                label: DYNAMIC_PII_LABEL_THRESHOLDS[label]
                 for label in labels
-                if label in GLINER_LABEL_THRESHOLDS
+                if label in DYNAMIC_PII_LABEL_THRESHOLDS
             },
             "execution_gate": {"type": "always"},
             "conditional_labels": [],
@@ -222,9 +222,9 @@ def main() -> None:
         "selection_seed": selection["seed"],
         "labels": labels,
         "label_thresholds": {
-            label: GLINER_LABEL_THRESHOLDS[label]
+            label: DYNAMIC_PII_LABEL_THRESHOLDS[label]
             for label in labels
-            if label in GLINER_LABEL_THRESHOLDS
+            if label in DYNAMIC_PII_LABEL_THRESHOLDS
         },
         "documents": len(document_ids),
         "text_bytes": {

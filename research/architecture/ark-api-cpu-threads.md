@@ -2,8 +2,8 @@
 
 This page describes how one ark-api worker spreads its work over the CPU cores of its container,
 why the defaults are what they are, and the measurements behind them. It applies to the HTTP API
-worker only. Ark Core and Ark as libraries keep their own defaults (one L3 thread, one Wolf session
-per document, one ONNX thread per model run), so their memory and behaviour do not change.
+worker only. Ark Core and Ark as libraries keep their own defaults (one L3 thread, one session per
+document, one ONNX thread per model run), so their memory and behaviour do not change.
 
 ## What runs where
 
@@ -28,11 +28,11 @@ All of them follow the CPU cores the worker's process may use (a container's CPU
 | `queue_workers` (L1 and L2 in parallel) | one per core, at most 16 | 2 |
 | `l3_threads` (documents in L3 at once) | one per core, at most 16 | 1 |
 | `onnx_runtime.intra_threads` (threads of one model run) | 2 | 1 |
-| Wolf sessions (`wolf.execution.max_sessions` caps them) | cores / `intra_threads` | cores / `intra_threads` |
-| `wolf.execution.parallel_windows` (windows of one document side by side) | on | off |
+| L3 places, shared by Wolf, Tiger Guard and mGLiNERx (`wolf.execution.max_sessions` caps Wolf's sessions) | cores / `intra_threads` | cores / `intra_threads` |
+| `parallel_windows` of `wolf.execution`, `tiger_guard.execution` and `dynamic_pii` (windows of one document side by side) | on | off |
 | Gateway `max_inflight_per_worker` | the worker's `l3_threads` | – |
 
-So on 8 vCPU one worker runs 8 L1/L2 workers, 8 L3 threads, and 4 Wolf sessions of 2 threads each.
+So on 8 vCPU one worker runs 8 L1/L2 workers, 8 L3 threads, and 4 L3 places of 2 threads each.
 One worker with all cores replaces several small workers on the same machine.
 
 ## Why two ONNX threads per session
@@ -79,6 +79,32 @@ served under load. Two things are worse: a single text of 513 to 2,048 tokens th
 whole takes 15 % longer (762 against 661 ms), and the worker's peak memory is higher when Wolf reads
 long texts (3.2 against 1.9 GiB). Against one thread per session it is faster everywhere and uses
 less memory. Four or eight threads make a lone text faster but lose under load.
+
+## One L3 pool for Wolf, Tiger Guard and mGLiNERx
+
+The L3 models in a worker share one budget of places: the cores divided by
+`onnx_runtime.intra_threads`, so 4 on 8 vCPU. Each model run (a Wolf or Tiger Guard window batch,
+an mGLiNERx window) holds one place, on a set of ONNX sessions of its own model:
+
+- **Sessions per model, places shared.** A model loads one more set of sessions only when a run
+  of it holds a place and none of its sets is free. Its weights are in memory once, prepacked, and
+  its sets never outnumber the places. `wolf.execution.max_sessions` and
+  `tiger_guard.execution.max_sessions` cap one model further.
+- **One model alone gets every place; several share them.** When only Wolf runs, its windows use
+  all 4 places; when Wolf and mGLiNERx run at once, each gets places as they free up. Places go to
+  waiting runs oldest first, among models still under their cap, so one model's long document
+  does not starve the others.
+- **Windows side by side.** With `parallel_windows` (on in a worker for `wolf`, `tiger_guard` and
+  `dynamic_pii`) the windows of one text run on free places at once; the answer is exactly that of
+  one window after another. L3 jobs of every model run from all `l3_threads` at once; a job that
+  waits for a place stops at its inference budget.
+- **mGLiNERx.** Its windows are word windows (`chunk_size_words`, `chunk_overlap_words`); its
+  inference budget (`timeout_ms`, `timeout_per_chunk_ms`, `max_timeout_ms`) holds while it waits
+  for a place and between windows. Only the experts the worker switches on (`experts`,
+  `conditional_experts`, minus those its own `mglinerx:<id>: false` gates turn off) are downloaded
+  and loaded, so a set of its sessions is the shared graph plus those experts' graphs.
+- **Not on the CPU.** On a GPU each model keeps one place of its own; with `triton.mglinerx` or
+  Wolf on Triton the server schedules the runs, and the pool does not apply.
 
 ## Why L1 and L2 on every core
 

@@ -1,6 +1,6 @@
 ---
 description: >-
-  The models Patronus Ark runs locally: Wolf Defender, Tiger Guard, GLiNER and the NTDB format for
+  The models Patronus Ark runs locally: Wolf Defender, Tiger Guard, mGLiNERx and the NTDB format for
   small classifiers, with ONNX Runtime on the CPU or GPU.
 ---
 
@@ -24,7 +24,7 @@ dedicated vs multi L3, and where versions are pinned. Other pages link here for 
 | **Orca Sonar** | L3, Ark | `sensitive_document` | Document classification for DLP / sensitive-document routing. |
 | **Panther Read** | L3, Ark | `routing` | User-intent / request-routing classification. |
 | **Lion Warden** | L3, Ark | several (unified) | Single multi-head model serving several categories from one inference. |
-| **GLiNER small v2.5 (edge)** | L3, Ark | `dynamic-pii` | Open-vocabulary entity extraction with exact spans. |
+| **mGLiNERx** | L3, Ark | `dynamic-pii` | Multilingual entity extraction for labels you choose, with exact spans; ten optional experts for specialist labels. |
 
 All downloaded models are published under the [`patronus-studio`](https://huggingface.co/patronus-studio)
 Hugging Face organization and each carries its own model card with training data, benchmarks,
@@ -86,8 +86,8 @@ invalidate stale generated files; local model overrides are never rewritten.
 
 L3 models are full transformers (the ModernBERT / mmBERT family) exported to ONNX. Ark uses the
 combined INT8-weight / INT4-embedding variant by default; Injection, Threat, Sensitive Document,
-Lion Warden, and the separate Dynamic-PII GLiNER model also support a pinned FP16 variant when
-`PATRONUS_L3_PRECISION=fp16` (any other value changes only Wolf; Ark logs a warning). Linux `x86_64` production deployments must use FP16 for validated
+and Lion Warden also support a pinned FP16 variant when `PATRONUS_L3_PRECISION=fp16` (any other
+value changes only Wolf; Ark logs a warning). The Dynamic-PII model mGLiNERx always runs FP16. Linux `x86_64` production deployments must use FP16 for validated
 cross-architecture inference parity, even though the larger FP16 graph can add CPU latency. Asset
 warmup downloads only the selected graph. Which L3 models a gateway holds is
 determined by configuration — the [L3 strategy](#dedicated-vs-unified-l3) and the configured
@@ -107,7 +107,7 @@ worker.
   are active at once, this is substantially faster because promoted work is run together
   instead of once per model.
 
-GLiNER (`dynamic-pii`) runs separately under both strategies. The
+mGLiNERx (`dynamic-pii`) runs separately under both strategies. The
 [local benchmark](../how-to/run-local-benchmark.md) runs both strategies so you can compare them
 on your own hardware.
 

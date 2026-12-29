@@ -8,7 +8,8 @@ description: >-
 
 At the end of this guide you will find personal data in customer messages, mask it by its
 position before the text goes anywhere else, add names and addresses with a model, switch on the
-opt-in number formats, and tune the result when it reports too much or too little.
+opt-in number formats, tune the result when it reports too much or too little, and choose the
+model's experts.
 
 The running example: **a support chatbot** must not forward customer personal data (IBANs, phone
 numbers, e-mail addresses, tax IDs, names) to the language model. Every customer message is
@@ -18,9 +19,9 @@ scanned first, and every finding is replaced by its label.
 
 - Install the Python package (`pip install patronus-ark`) or add the Rust crates
   `patronus-ark` and `patronus-ark-core`; see [Installation](../getting-started/installation.md).
-- Steps 1 to 5 and 7 use only **L1**: fast rules with validators (check digits, formats), no
-  model files and no network. Step 6 downloads a model of about 130 MB from Hugging Face on first
-  use.
+- Steps 1 to 5 and the rule fixes of Step 7 use only **L1**: fast rules with validators (check
+  digits, formats), no model files and no network. Steps 6 to 10 use a model of about 320 MB,
+  downloaded from Hugging Face on first use; Step 10 also downloads Orca Sonar Commander.
 - Two terms used throughout:
     - A **category** is one kind of risk the scanner checks. This guide uses `pii` (personal
       identifiers found by rules) and `dynamic-pii` (names, places and other free-text entities
@@ -363,11 +364,11 @@ In `strict` the finding scores `1.0`, like every `strict` finding.
 ## Step 6: Add names and addresses (`dynamic-pii`)
 
 Names, cities and street addresses have no fixed form, so no rule can find them reliably.
-`dynamic-pii` runs a **GLiNER** model at L3: a small transformer that finds entities for labels
+`dynamic-pii` runs **mGLiNERx** at L3: a multilingual transformer that finds entities for labels
 you choose at runtime (`person`, `city`, `street address`, `organization`, `date`, …). It runs
 next to `pii`, which keeps finding the structured identifiers.
 
-`dynamic-pii` needs `max_level` `l3` and its model files (about 130 MB, downloaded once with
+`dynamic-pii` needs `max_level` `l3` and its model files (about 320 MB plus about 6 MB per expert, downloaded once with
 `"download": "missing"`). Call `warmup()` before the first scan; without the loaded model, Python
 raises an error instead of silently returning no result.
 
@@ -439,16 +440,14 @@ Output (Python):
 ```text
 ---
 pii          PHONE           characters 103-116  score 1.000
-dynamic-pii  person          characters 12-20  score 0.991
-dynamic-pii  street address  characters 53-70  score 0.945
-dynamic-pii  city            characters 72-83  score 0.968
-dynamic-pii  person          characters 103-116  score 0.540
+dynamic-pii  person          characters 12-20  score 0.995
+dynamic-pii  street address  characters 53-70  score 0.950
+dynamic-pii  city            characters 72-83  score 0.952
 ---
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.987
-dynamic-pii  city            characters 37-41  score 0.946
-dynamic-pii  street address  characters 43-57  score 0.936
-dynamic-pii  street address  characters 68-78  score 0.638
+dynamic-pii  person          characters 16-32  score 0.996
+dynamic-pii  city            characters 37-41  score 0.990
+dynamic-pii  street address  characters 43-57  score 0.972
 ```
 
 Output (Rust):
@@ -456,30 +455,26 @@ Output (Rust):
 ```text
 ---
 pii          PHONE           bytes 103-116  score 1.000
-dynamic-pii  person          bytes 12-20  score 0.991
-dynamic-pii  street address  bytes 53-70  score 0.945
-dynamic-pii  city            bytes 72-83  score 0.968
-dynamic-pii  person          bytes 103-116  score 0.540
+dynamic-pii  person          bytes 12-20  score 0.995
+dynamic-pii  street address  bytes 53-70  score 0.950
+dynamic-pii  city            bytes 72-83  score 0.952
 ---
 pii          PHONE           bytes 70-80  score 1.000
-dynamic-pii  person          bytes 16-32  score 0.987
-dynamic-pii  city            bytes 37-42  score 0.946
-dynamic-pii  street address  bytes 44-59  score 0.936
-dynamic-pii  street address  bytes 70-80  score 0.638
+dynamic-pii  person          bytes 16-32  score 0.996
+dynamic-pii  city            bytes 37-42  score 0.990
+dynamic-pii  street address  bytes 44-59  score 0.972
 ```
 
 The `dynamic-pii` result has the class `entities`; its spans carry your labels and the model's
 score. The model handles English and German text. In the German message the byte offsets
 (Rust) are larger than the character offsets (Python) after `Köln`, because `ö` takes two bytes.
-Two lines are mistakes of the model: it reads the phone number of the first message as a person
-(0.540) and the phone number of the German message as a street address (0.638), both with a lower
-score than the real findings. For masking this does no harm, since `pii` already covers the same
-ranges and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
+Where `pii` and `dynamic-pii` cover the same range, masking merges the overlap; Step 7 shows how
+to raise the threshold for one label.
 
-**What it costs.** `pii` alone took well under a millisecond per short chat message in our runs
-(Apple M1 CPU). With `dynamic-pii` the same messages took a median of 70 to 240 ms, depending on
-the run, plus a few seconds of warmup and about 130 MB of model files on disk and in memory. A
-repeated identical text is answered from the result cache (see
+**What it costs.** `pii` alone takes well under a millisecond per short chat message.
+`dynamic-pii` runs a transformer on every text, so it takes far longer, needs a few seconds of
+warmup and keeps its model in memory. Without experts (Step 8) it loads only its shared graph.
+A repeated identical text is answered from the result cache (see
 [Configure caching](configure-caching.md)). Use `dynamic-pii` where free-text entities matter, and
 consider gating it: a conditional gate on `dynamic-pii` runs it only when another category's
 result matches (example in [Dynamic PII](../reference/configuration.md#dynamic-pii)).
@@ -529,9 +524,9 @@ sent per request (`enqueue(text, execution_gates={"rules": {...}})`).
 from `balanced` to `strict`, or enable fewer bare rules (Steps 4 and 5). `strict` with no bare
 rules is the default because it has the fewest false positives.
 
-**The model reports a wrong entity.** Raise the threshold of that label. With
-`"label_thresholds": {"street address": 0.8}` the German message of Step 6 loses the misread
-phone number and keeps the real address:
+**The model reports a wrong entity.** Raise the threshold of that label: a mention scoring below
+it is dropped, the other labels keep `threshold`. With `"label_thresholds": {"city": 0.995}` the
+German message of Step 6 loses its city (0.990) and keeps the rest:
 
 ```python
 from patronus_ark import SecurityGateway
@@ -544,7 +539,7 @@ scanner = SecurityGateway(
         "dynamic_pii": {
             "labels": ["person", "street address", "city"],
             "threshold": 0.5,
-            "label_thresholds": {"street address": 0.8},
+            "label_thresholds": {"city": 0.995},
         },
     }
 )
@@ -560,15 +555,190 @@ Output:
 
 ```text
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.987
-dynamic-pii  city            characters 37-41  score 0.946
-dynamic-pii  street address  characters 43-57  score 0.936
+dynamic-pii  person          characters 16-32  score 0.996
+dynamic-pii  street address  characters 43-57  score 0.972
 ```
+
+A threshold below 0.5 keeps mentions the model scores lower too: mGLiNERx decodes at each
+label's own threshold.
 
 **Something is missing.** If a value is not reported, check whether it has a field name or a
 context word near it (Step 3), try `balanced` (Step 4), or enable its bare rule (Step 5). The
 [accuracy per identifier](../reference/l1-capabilities.md#accuracy-per-identifier) shows where L1
 is strong and where it is weak.
+
+## Step 8: Switch on mGLiNERx experts (`experts`)
+
+mGLiNERx has a shared span head that scores every label, and ten specialist experts that
+rescore the labels they were trained for: `A` people, organizations, places, dates and personal
+attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts;
+`E` general entities; `F` places, addresses and vehicles; `G` media, entertainment and venues;
+`H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and
+reference numbers. By default no expert runs. Name the ones you want in `experts`; the gateway
+loads only those (and those of `conditional_experts`, Step 10).
+
+1. List the labels and the experts:
+
+    ```python
+    from patronus_ark import SecurityGateway
+
+    message = "Our nurse Jane Doe filed case number 2024-AZ-1187 at the Berlin office."
+    for experts in ([], ["A", "K"]):
+        scanner = SecurityGateway(
+            {
+                "categories": ["dynamic-pii"],
+                "max_level": "L3",
+                "download": "missing",
+                "dynamic_pii": {"labels": ["person", "occupation", "case number"], "experts": experts},
+            }
+        )
+        scanner.warmup()
+        result = scanner.scan_all(message)["native"][0]
+        print(f"--- experts {experts}")
+        for span in result["evidence_spans"]:
+            print(f'{span["label"]:<12} {span["text"]!r:<18} score {span["score"]:.3f}')
+        for route in result["layers"][-1]["details"]["inference_groups"][0]["routing"]:
+            print(f'  {route["label"]:<12} expert {route["expert"]}  tag {route["tag"]}')
+    ```
+
+2. Read the output. Each inference group's `routing` names, per label, the expert and BIO tag
+   that rescored it, or `None` where the shared head scored it alone:
+
+    ```text
+    --- experts []
+    occupation   'nurse'            score 0.785
+    person       'Jane Doe'         score 0.992
+    case number  '2024-AZ-1187'     score 0.992
+      person       expert None  tag None
+      occupation   expert None  tag None
+      case number  expert None  tag None
+    --- experts ['A', 'K']
+    person       'Jane Doe'         score 0.992
+    case number  '2024-AZ-1187'     score 0.992
+      person       expert A  tag person
+      occupation   expert K  tag occupation
+      case number  expert K  tag case number
+    ```
+
+   A label goes to the first running expert, in the order `A` to `K`, that has a BIO tag of the
+   same name. The experts change the result: here `K` does not keep `nurse` as an occupation.
+   Compare both on your own texts before you switch experts on.
+
+3. Keep an expert off for an API key or one request with its `models` gate, for example
+   `"gates": {"models": {"mglinerx:K": false}}`: its labels go back to the shared head. A
+   key's `false` cannot be turned on by a request.
+
+## Step 9: Give a label to an expert's tag (`assignments`)
+
+A label whose name no expert has as a tag goes to the shared head alone. `assignments` names
+the expert and BIO tag for a label instead; the tags of each expert are listed in the model's
+`experts.json`. Set, it replaces the match by name: a label it does not list goes to the shared
+head alone.
+
+1. Assign two labels:
+
+    ```python
+    from patronus_ark import SecurityGateway
+
+    scanner = SecurityGateway(
+        {
+            "categories": ["dynamic-pii"],
+            "max_level": "L3",
+            "download": "missing",
+            "dynamic_pii": {
+                "labels": ["person", "employer", "booking"],
+                "experts": ["A", "K"],
+                "assignments": {
+                    "employer": {"expert": "A", "tag": "organization"},
+                    "booking": {"expert": "K", "tag": "travel booking reference"},
+                },
+            },
+        }
+    )
+    scanner.warmup()
+
+    message = "Jane Doe from Acme Corp changed her flight, booking code QX7P2L."
+    result = scanner.scan_all(message)["native"][0]
+    for span in result["evidence_spans"]:
+        print(f'{span["label"]:<9} {span["text"]!r:<12} score {span["score"]:.3f}')
+    for route in result["layers"][-1]["details"]["inference_groups"][0]["routing"]:
+        print(f'  {route["label"]:<9} expert {route["expert"]}  tag {route["tag"]}')
+    ```
+
+2. Read the output:
+
+    ```text
+    person    'Jane Doe'   score 0.995
+    employer  'Acme Corp'  score 0.975
+    booking   'QX7P2L'     score 0.922
+      person    expert None  tag None
+      employer  expert A  tag organization
+      booking   expert K  tag travel booking reference
+    ```
+
+   `person` is not listed in `assignments`, so the shared head scores it alone. An unknown
+   expert or tag, an expert that does not run, a label that is not requested or one tag given to
+   two labels is refused when the config or request is read.
+
+## Step 10: Add experts for some texts (`conditional_experts`)
+
+`conditional_experts` adds experts when another category's final result matches, as
+`conditional_labels` adds labels. With routing on, `sensitive_document` comes from Orca's topics,
+so the German legal expert `D` can run on legal texts only.
+
+1. Add `D` for legal texts:
+
+    ```python
+    from patronus_ark import SecurityGateway
+
+    scanner = SecurityGateway(
+        {
+            "categories": ["sensitive_document", "dynamic-pii"],
+            "max_level": "L3",
+            "download": "missing",
+            "routing": {"enabled": True},
+            "dynamic_pii": {
+                "labels": ["person", "court"],
+                "experts": ["A"],
+                "conditional_experts": [
+                    {"experts": ["D"], "when": {"pipeline": "sensitive_document", "classes": ["legal"]}}
+                ],
+            },
+        }
+    )
+    scanner.warmup()
+
+    messages = [
+        "Hi team, Jane Doe will present the new product roadmap on Friday.",
+        "Das Landgericht München I hat die Klage von Erika Mustermann gegen die Beklagte abgewiesen; "
+        "die Berufung zum Oberlandesgericht ist zugelassen.",
+    ]
+    for message in messages:
+        results = {result["category"]: result for result in scanner.scan_all(message)["native"]}
+        pii = results["dynamic-pii"]
+        print(f'--- sensitive_document: {results["sensitive_document"]["class_name"]}')
+        for group in pii["layers"][-1]["details"]["inference_groups"]:
+            print(f'  group experts {group["experts"]}')
+        for span in pii["evidence_spans"]:
+            print(f'{span["label"]:<7} {span["text"]!r:<26} score {span["score"]:.3f}')
+    ```
+
+2. Read the output:
+
+    ```text
+    --- sensitive_document: business_internal
+      group experts ['A']
+    person  'Jane Doe'                 score 0.994
+    --- sensitive_document: legal
+      group experts ['A', 'D']
+    court   'Landgericht München I'    score 0.611
+    person  'Erika Mustermann'         score 0.987
+    court   'Oberlandesgericht'        score 0.564
+    ```
+
+   The gateway loads `A` and `D` at warmup; `D` runs only on the legal text. A rule that holds on
+   some chunks of a long text runs the base labels again on those chunks with its experts added.
+   A request may choose among the experts the gateway loads; one it does not load is refused.
 
 ## What's next
 
