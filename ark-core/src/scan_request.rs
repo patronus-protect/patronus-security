@@ -316,30 +316,17 @@ impl DynamicPiiRequestConfig {
         }
         let possible_labels = self.possible_labels();
         if let Some(assignments) = &self.assignments {
-            let mut tags = HashSet::new();
-            for (label, assignment) in assignments {
-                if !possible_labels.contains(label) {
-                    return Err(format!(
-                        "dynamic-pii assignments name {label:?}, which is not a configured label"
-                    ));
-                }
-                crate::mglinerx::routing::PINNED
-                    .check_assignment(label, assignment)
-                    .map_err(|error| format!("dynamic-pii {error}"))?;
-                if !tags.insert(assignment) {
-                    return Err(format!(
-                        "dynamic-pii assignments give BIO tag {:?} of expert {:?} to two labels",
-                        assignment.tag, assignment.expert
-                    ));
-                }
-                if self.experts.is_some() && !self.possible_experts().contains(&assignment.expert) {
-                    return Err(format!(
-                        "dynamic-pii assignment of {label:?} names expert {:?}, which neither \
-                         `experts` nor `conditional_experts` runs",
-                        assignment.expert
-                    ));
-                }
-            }
+            let possible_experts = self.possible_experts();
+            crate::mglinerx::routing::PINNED
+                .check_assignments(
+                    assignments,
+                    |label| possible_labels.iter().any(|possible| possible == label),
+                    |expert| {
+                        self.experts.is_none()
+                            || possible_experts.iter().any(|possible| possible == expert)
+                    },
+                )
+                .map_err(|error| format!("dynamic-pii {error}"))?;
         }
         if possible_labels.is_empty() {
             return Err("dynamic-pii must configure at least one possible label".to_string());
@@ -722,7 +709,7 @@ mod tests {
         for (assignments, error) in [
             (
                 serde_json::json!({"city": {"expert": "I", "tag": "date"}}),
-                "not a configured label",
+                "the label is not requested",
             ),
             (
                 serde_json::json!({"birthday": {"expert": "Z", "tag": "date"}}),
@@ -734,12 +721,12 @@ mod tests {
             ),
             (
                 serde_json::json!({"birthday": {"expert": "A", "tag": "person"}}),
-                "neither",
+                "is not active",
             ),
             (
                 serde_json::json!({"birthday": {"expert": "I", "tag": "date"},
                     "court": {"expert": "I", "tag": "date"}}),
-                "two labels",
+                "assigned twice",
             ),
             (
                 serde_json::json!({"birthday": {"expert": "I"}}),

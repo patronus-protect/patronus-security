@@ -22,6 +22,8 @@ fi
 export TRITON_DEVICE
 # shellcheck source=common.sh
 source "${here}/common.sh"
+# shellcheck source=../lib.sh
+source "${here}/../lib.sh"
 port="${TRITON_E2E_PORT:-8090}"
 container=ark-triton-e2e
 export ARK_TRITON_E2E_URL="http://127.0.0.1:${port}"
@@ -92,8 +94,6 @@ grep -o '{"test".*' "${results}/tests.log" > "${results}/results.jsonl"
 # 6. An ark-api worker with dynamic PII on L3, its mGLiNERx graphs on Triton: the labels and
 # their routing come back, and a key with mglinerx:A: false keeps expert A off.
 worker_dir="$(mktemp -d)"
-secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
-digest() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
 full_key=$(secret) gated_key=$(secret)
 printf '%s\n' "${full_key}" > "${worker_dir}/full.key"
 printf '%s\n' "${gated_key}" > "${worker_dir}/gated.key"

@@ -75,6 +75,26 @@ pub struct Candidates {
     pub features: Vec<f32>,
 }
 
+/// The inputs of an expert's fusion graph for some [`Candidates`], each with its name and
+/// shape.
+pub struct FusionInputs<'c> {
+    pub endpoints: (&'static str, Vec<usize>, &'c [f32]),
+    pub tags: (&'static str, Vec<usize>, &'c [i64]),
+    pub features: (&'static str, Vec<usize>, &'c [f32]),
+}
+
+impl Candidates {
+    /// The fusion graph's inputs for these candidates.
+    pub fn inputs(&self) -> FusionInputs<'_> {
+        let count = self.keys.len();
+        FusionInputs {
+            endpoints: ("endpoints", vec![count, ENDPOINTS], &self.endpoints),
+            tags: ("tags", vec![count], &self.tags),
+            features: ("features", vec![count, FEATURES], &self.features),
+        }
+    }
+}
+
 fn check_len(name: &str, values: &[f32], expected: usize) -> Result<(), String> {
     if values.len() != expected {
         return Err(format!(
@@ -88,8 +108,10 @@ fn check_len(name: &str, values: &[f32], expected: usize) -> Result<(), String> 
     Ok(())
 }
 
+/// The probability of an f32 logit: [`crate::aggregation::sigmoid`], computed in f64 and
+/// rounded once to the f32 the scores carry.
 fn sigmoid(value: f32) -> f32 {
-    1.0 / (1.0 + (-value).exp())
+    crate::aggregation::sigmoid(f64::from(value)) as f32
 }
 
 fn log_sigmoid(value: f32) -> f32 {
