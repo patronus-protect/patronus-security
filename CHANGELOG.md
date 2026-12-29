@@ -38,20 +38,29 @@ result shapes may be breaking for downstream users, and is called out explicitly
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
   once share them, oldest waiting run first. Each model still keeps its weights once and loads
-  another set of sessions only when it needs one; `max_sessions` still caps Wolf's and Tiger
-  Guard's. mGLiNERx now runs texts from several threads at once, and the new
-  `dynamic_pii.parallel_windows` (default off) runs the windows of one text side by side, with the
-  same mentions.
+  another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
+  once.
 - **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
   its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
-  process's L3 places. An HTTP API worker now also runs the windows of one text side by side for
-  Tiger Guard (`tiger_guard.execution.parallel_windows`) and mGLiNERx
-  (`dynamic_pii.parallel_windows`) unless they are set, as it does for Wolf.
+  process's L3 places. An HTTP API worker runs the windows of one text side by side for every L3
+  model (`execution.parallel_windows` of `wolf`, `tiger_guard` and `dynamic_pii`) unless it is
+  set, all in one place, and mGLiNERx in process takes `dynamic_pii.execution.max_sessions` like
+  the others. Dynamic PII's conditional rules read the cascade's gate results of L1 and L2, the
+  same classes Ark Core's scanner reads, instead of each raw L1 and L2 result.
+- **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
+  `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
+  many sessions as the pool has places; windows one after another), and read them the same way.
+  mGLiNERx's are `dynamic_pii.execution`. `PATRONUS_L3_MAX_SESSIONS` caps every L3 model whose key
+  is unset; its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read, now for every L3 model, and
+  goes in 0.3.0 at the earliest, as does the Rust constant `wolf::MAX_SESSIONS_ENV`. Rust breaking:
+  `L3WindowOptions` holds `max_sessions` and `parallel_windows` in its field `pool`
+  (`L3PoolOptions`); the JSON keys stay where they were.
 - **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
   and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
   `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
   config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
-  an error. Rust adds `redaction::PRIVACY_CATEGORIES`.
+  an error. In Rust, `redaction::redact` takes the categories as an `Option` (`None`: the
+  privacy categories).
 - **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
   keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
   `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come
@@ -85,6 +94,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
   gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
   prepares only the chosen experts' files.
+### Fixed
+
+- **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
+  request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
+  grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request
+  now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
+  `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
+  `GET /internal/status` reports them as `finished_events`.
 
 ## [0.2.2] - 2026-12-25
 

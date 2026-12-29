@@ -146,8 +146,7 @@ fn the_lion_deployment_serves_what_the_unified_client_sends() {
 /// pinned revision's file, and served without batching (the client sends one window).
 #[test]
 fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
-    use super::remote_mglinerx::{triton_model, Graph};
-    use patronus_ark_core::mglinerx::{EXPERT_IDS, FILES, MGLINERX};
+    use patronus_ark_core::mglinerx::{Graph, EXPERT_IDS, FILES, MGLINERX};
 
     let mglinerx = Deployed::read("mglinerx-config.pbtxt", "prepare_mglinerx.sh");
     assert_eq!(mglinerx.assigned("revision"), MGLINERX.revision);
@@ -173,22 +172,11 @@ fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
             (model, fields[1].to_string())
         })
         .collect();
-    let expected: Vec<(String, String)> = std::iter::once((
-        triton_model(Graph::Shared),
-        "onnx/fp16/model.onnx".to_string(),
-    ))
-    .chain(
-        EXPERT_IDS
-            .iter()
-            .map(|id| (triton_model(Graph::Bio(id)), format!("onnx/fp16/{id}.onnx"))),
-    )
-    .chain(EXPERT_IDS.iter().map(|id| {
-        (
-            triton_model(Graph::Fusion(id)),
-            format!("onnx/fusion/{id}.onnx"),
-        )
-    }))
-    .collect();
+    let expected: Vec<(String, String)> = std::iter::once(Graph::Shared)
+        .chain(EXPERT_IDS.iter().map(|id| Graph::Bio(id)))
+        .chain(EXPERT_IDS.iter().map(|id| Graph::Fusion(id)))
+        .map(|graph| (graph.triton_model(), graph.file()))
+        .collect();
     assert_eq!(staged, expected);
     assert!(staged.iter().all(|(_, file)| FILES.contains(file)));
 }

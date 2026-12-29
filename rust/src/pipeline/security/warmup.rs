@@ -247,8 +247,12 @@ impl SecurityGateway {
         if let Some((bundle_dir, config)) = dynamic_pii {
             let (backend, options) = (execution.backend(), execution.onnx_runtime_options());
             builds.push(Box::new(move || {
+                let cap = config
+                    .execution
+                    .session_cap()
+                    .map_err(|error| error.to_string())?;
                 let runtime =
-                    remote_mglinerx::runtime(bundle_dir.clone(), l3_models, backend, options)?;
+                    remote_mglinerx::runtime(bundle_dir.clone(), l3_models, backend, options, cap)?;
                 runtime.warmup(&config).map_err(|error| error.to_string())?;
                 Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
             }));

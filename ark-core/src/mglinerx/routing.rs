@@ -134,6 +134,39 @@ impl Inventory {
         }
         Ok(())
     }
+
+    /// The rules of a set of assignments, for a request and a config alike: each label is
+    /// `requested`, each assignment names an expert of the inventory and one of its BIO tags
+    /// ([`Self::check_assignment`]), that expert is `active`, and no BIO tag serves two labels.
+    pub fn check_assignments(
+        &self,
+        assignments: &Assignments,
+        requested: impl Fn(&str) -> bool,
+        active: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut tags = HashSet::new();
+        for (label, assignment) in assignments {
+            if !requested(label) {
+                return Err(format!(
+                    "assignment of {label:?}: the label is not requested"
+                ));
+            }
+            self.check_assignment(label, assignment)?;
+            if !active(&assignment.expert) {
+                return Err(format!(
+                    "assignment of {label:?}: expert {:?} is not active",
+                    assignment.expert
+                ));
+            }
+            if !tags.insert(assignment) {
+                return Err(format!(
+                    "assignment of {label:?}: BIO tag {:?} of expert {:?} is assigned twice",
+                    assignment.tag, assignment.expert
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The labels one expert owns in a request: for each of its BIO tags the index of the label it
@@ -225,35 +258,31 @@ pub fn routes(
             }
         }
         Some(assignments) => {
+            inventory.check_assignments(
+                assignments,
+                |label| labels.iter().any(|requested| requested == label),
+                |expert| {
+                    inventory
+                        .index(expert)
+                        .is_some_and(|index| active.contains(&index))
+                },
+            )?;
             for (label, assignment) in assignments {
-                inventory.check_assignment(label, assignment)?;
                 let label_index = labels
                     .iter()
                     .position(|requested| requested == label)
-                    .ok_or_else(|| {
-                        format!("assignment of {label:?}: the label is not requested")
-                    })?;
+                    .expect("checked");
                 let expert = inventory.index(&assignment.expert).expect("checked");
                 let route = routes
                     .iter_mut()
                     .find(|route| route.expert == expert)
-                    .ok_or_else(|| {
-                        format!(
-                            "assignment of {label:?}: expert {:?} is not active",
-                            assignment.expert
-                        )
-                    })?;
+                    .expect("checked");
                 let tag = inventory.experts[expert]
                     .tags
                     .iter()
                     .position(|tag| *tag == assignment.tag)
                     .expect("checked");
-                if route.cols[tag].replace(label_index).is_some() {
-                    return Err(format!(
-                        "assignment of {label:?}: BIO tag {:?} of expert {:?} is assigned twice",
-                        assignment.tag, assignment.expert
-                    ));
-                }
+                route.cols[tag] = Some(label_index);
             }
         }
     }
