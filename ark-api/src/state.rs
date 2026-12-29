@@ -280,14 +280,10 @@ impl AppState {
             .register_answered_in_place(request_id, owner_key_hash)
     }
 
-    /// Subscribe to the event stream for a request registered via
-    /// [`register`]: replays every event recorded so far, then continues
-    /// with a live receiver for subsequent ones. Returns `None` once the
+    /// Subscribe to the event stream of a request `owner_key_hash` registered via
+    /// [`register`]: replays every event recorded so far, then continues with a live
+    /// receiver for subsequent ones. Returns `None` for another key's request and once the
     /// finished request is no longer kept.
-    pub fn subscribe(&self, request_id: &str) -> Option<Subscription> {
-        self.channels().subscribe(request_id, None, Instant::now())
-    }
-
     pub fn subscribe_for_key(
         &self,
         request_id: &str,
