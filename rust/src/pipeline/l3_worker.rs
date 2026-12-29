@@ -44,9 +44,11 @@ pub use unified::{
 };
 
 type L3ModelHandle = Arc<Mutex<LazyOnnxTextClassifier>>;
-type DynamicPiiHandle = Arc<Mutex<Runtime>>;
+/// mGLiNERx and Tiger Guard run jobs from several L3 threads at once; their windows share the
+/// process's L3 pool ([`patronus_ark_core::l3_pool`]).
+type DynamicPiiHandle = Arc<Runtime>;
 type UnifiedModelHandle = Arc<Mutex<LazyUnifiedOnnxClassifier>>;
-type TigerGuardHandle = Arc<Mutex<patronus_ark_core::wolf::WolfRunner>>;
+type TigerGuardHandle = Arc<patronus_ark_core::wolf::WolfRunner>;
 pub(super) const L3_DIRECT_CONTENT_TOKEN_LIMIT: usize = crate::ml::tokenizer::CONTENT_TOKENS;
 const L3_IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -440,7 +442,7 @@ impl L3Worker {
             .state
             .tiger_guard
             .lock()
-            .expect("tiger guard mutex poisoned") = Some(Arc::new(Mutex::new(runner)));
+            .expect("tiger guard mutex poisoned") = Some(Arc::new(runner));
     }
 
     /// Whether Tiger Guard is registered.
@@ -472,10 +474,7 @@ impl L3Worker {
             .lock()
             .expect("dynamic-pii model registry mutex poisoned");
         for model in dynamic_models.values() {
-            model
-                .lock()
-                .expect("dynamic-pii model mutex poisoned")
-                .unload();
+            model.unload();
         }
         drop(dynamic_models);
 
@@ -568,7 +567,7 @@ impl L3Worker {
             .dynamic_pii_models
             .lock()
             .expect("dynamic-pii model registry mutex poisoned")
-            .insert(model.into(), Arc::new(Mutex::new(runtime)));
+            .insert(model.into(), Arc::new(runtime));
     }
 
     /// Queue `spec`, or finish it as cancelled when a `cancel_l3` gate
@@ -1142,9 +1141,7 @@ fn sweep_expired_models(state: &L3WorkerState) {
     }
     if let Ok(models) = state.dynamic_pii_models.try_lock() {
         for model in models.values() {
-            if let Ok(model) = model.try_lock() {
-                model.evict_expired();
-            }
+            model.evict_expired();
         }
     }
     unified::sweep_expired(state);

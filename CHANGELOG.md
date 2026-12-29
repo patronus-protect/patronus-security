@@ -39,6 +39,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Guard's. mGLiNERx now runs texts from several threads at once, and the new
   `dynamic_pii.parallel_windows` (default off) runs the windows of one text side by side, with the
   same mentions.
+- **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
+  its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
+  process's L3 places. An HTTP API worker now also runs the windows of one text side by side for
+  Tiger Guard (`tiger_guard.execution.parallel_windows`) and mGLiNERx
+  (`dynamic_pii.parallel_windows`) unless they are set, as it does for Wolf.
 - **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
   and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
   `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the

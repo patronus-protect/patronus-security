@@ -673,17 +673,17 @@ may use (`cpus:` in Compose):
 | --- | --- | --- | --- |
 | `queue_workers` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Requests the worker runs through L1 and L2 at once. |
 | `l3_threads` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Documents the worker scans in L3 at once. |
-| `onnx_runtime.intra_threads` | worker, `config.yaml` under `pipeline` | 2 | Threads of one model run: a Wolf window computes on 2 cores, and Wolf loads one session per 2 CPUs. |
+| `onnx_runtime.intra_threads` | worker, `config.yaml` under `pipeline` | 2 | Threads of one model run: a window computes on 2 cores, and the L3 models share one place per 2 CPUs. |
 | `max_inflight_per_worker` | gateway, `entrypoint.yaml` under `gateway` | the worker's `l3_threads` | Submissions the gateway sends one worker at once. |
 | `wolf.execution.max_sessions` or `PATRONUS_WOLF_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, or environment | one per `intra_threads` CPUs | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
-| `wolf.execution.parallel_windows` | worker, `config.yaml` under `pipeline.wolf` | `true` in a worker (`false` in the library) | One long document runs its windows on several sessions at once. |
+| `parallel_windows` | worker, `config.yaml` under `pipeline.wolf.execution`, `pipeline.tiger_guard.execution` and `pipeline.dynamic_pii` | `true` in a worker (`false` in the library) | One long document runs its windows on several places at once. |
 
-Dynamic PII (mGLiNERx) uses these settings differently from Wolf. The worker holds one mGLiNERx
-runtime, which runs one dynamic PII job at a time and that job's windows one after another, each
-graph run on `onnx_runtime.intra_threads` cores; a second dynamic PII job waits for the first.
-Only the experts you switch on in `dynamic_pii` are downloaded and loaded, so they decide its
-memory. To run several dynamic PII jobs side by side, point `triton.mglinerx` at a Triton server
-(see [the Triton setup](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
+Wolf, Tiger Guard and dynamic PII (mGLiNERx) share the worker's places, one per
+`intra_threads` CPUs: one model running alone gets all of them, and several models running at
+once share them, the oldest waiting run first. Each model keeps its weights once and loads another
+set of sessions only when it gets a place and has no free set. For mGLiNERx only the experts you
+switch on in `dynamic_pii` are loaded, so they decide the size of a set. See
+[The L3 pool](../reference/configuration.md#the-l3-pool).
 
 **Step 1: give one worker all the cores.** In `docker-compose.yml`, keep `ark-api-1`, remove
 `ark-api-2` and its volume, and set the worker's CPUs and memory. For an 8-vCPU host with 16 GiB:

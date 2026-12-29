@@ -121,8 +121,10 @@ pub(super) fn execute(
 }
 
 /// The timeout result of `job` once its queue TTL has passed. Checked when the job leaves the
-/// queue and again once it holds its model: with several L3 threads a job can wait there behind
-/// another job's run, and that wait counts as queueing.
+/// queue and, for a Wolf job, again once it holds its model slot: with several L3 threads a job
+/// can wait there behind another job's load, and that wait counts as queueing. mGLiNERx and Tiger
+/// Guard jobs hold no slot; their wait for a place of the L3 pool runs under the inference
+/// budget.
 fn expired_before_inference(job: &L3WorkerJob) -> Option<SecurityScanResult> {
     let queued_ms = elapsed_ms(job.enqueued_at);
     (queued_ms >= job.ttl_ms as f64)
@@ -147,12 +149,6 @@ fn run_dynamic_pii_job(
     let callback_state = Arc::clone(&worker_state);
     let callback_job = job.clone();
     let callback_published = Arc::clone(&first_published);
-    let runtime = runtime
-        .lock()
-        .map_err(|error| format!("dynamic-pii runtime mutex poisoned: {error}"))?;
-    if let Some(result) = expired_before_inference(&job) {
-        return Ok(result);
-    }
     let started = Instant::now();
     let model_path = runtime.dir().display().to_string();
     // The job's inference budget holds between windows, as for the other L3 jobs.
@@ -184,7 +180,6 @@ fn run_dynamic_pii_job(
             },
         )
         .map_err(|error| error.to_string())?;
-    drop(runtime);
     let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
     let mut native = patronus_ark_core::dynamic_pii_result(
         text,
@@ -498,10 +493,6 @@ fn run_tiger_guard_job(
         .expect("tiger guard mutex poisoned")
         .clone()
         .ok_or("Tiger Guard is not registered")?;
-    let runner = runner.lock().map_err(|error| error.to_string())?;
-    if let Some(result) = expired_before_inference(job) {
-        return Ok(result);
-    }
     let control = patronus_ark_core::ScanControl::with_timeout(std::time::Duration::from_millis(
         job.inference_timeout_ms,
     ))
