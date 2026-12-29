@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
 
 use crate::auth::AuthenticatedKey;
-use crate::state::AppState;
+use crate::state::{AppState, Subscription};
 use ark_api::dto::{CompletionDto, SyncJobDto};
 
 const MAX_SCAN_INPUTS: usize = 64;
@@ -238,14 +238,8 @@ fn scan_control(deadline: Option<Instant>) -> ScanControl {
     })
 }
 
-fn enqueue_scan(
-    state: &AppState,
-    owner_key_hash: &str,
-    resolved: &ResolvedScanConfig,
-    source: String,
-    content: String,
-) -> (String, String) {
-    let request_id = state
+fn enqueue_scan(state: &AppState, resolved: &ResolvedScanConfig, content: String) -> String {
+    state
         .gateway
         .enqueue(ScanRequest {
             text: content,
@@ -261,9 +255,7 @@ fn enqueue_scan(
                 ceiling: resolved.ceiling.clone(),
             },
         })
-        .expect("the request dynamic-pii config was validated while resolving the request");
-    state.register(request_id.clone(), owner_key_hash);
-    (request_id, source)
+        .expect("the request dynamic-pii config was validated while resolving the request")
 }
 
 /// Submit multipart text and files and return request ids immediately.
@@ -278,7 +270,8 @@ pub async fn submit_scan(
     };
     let mut jobs = Vec::with_capacity(inputs.len());
     for (source, content) in inputs {
-        let (request_id, source) = enqueue_scan(&state, &key.key_hash, &resolved, source, content);
+        let request_id = enqueue_scan(&state, &resolved, content);
+        state.register(request_id.clone(), &key.key_hash);
         jobs.push(json!({ "job_id": request_id, "request_id": request_id, "source": source }));
     }
     (StatusCode::ACCEPTED, Json(json!({ "jobs": jobs }))).into_response()
@@ -287,15 +280,14 @@ pub async fn submit_scan(
 /// Wait for a request to finish and return its job of the sync answer: the
 /// report of its results ([`patronus_ark::scan_report`]), as the
 /// synchronous `scan_*` reports give it.
+/// The request answers from its own subscription, so the worker keeps nothing of it once it
+/// finished.
 async fn wait_for_scan(
-    state: &AppState,
+    (buffered, mut receiver): Subscription,
     request_id: String,
     source: String,
     input_bytes: usize,
 ) -> Result<SyncJobDto, String> {
-    let Some((buffered, mut receiver)) = state.subscribe(&request_id) else {
-        return Err("request event channel unavailable".to_string());
-    };
     let mut buffered = buffered.into_iter();
     let mut results = Vec::new();
     loop {
@@ -336,17 +328,17 @@ pub async fn submit_scan_sync(
         .into_iter()
         .map(|(source, content)| {
             let input_bytes = content.len();
-            let (request_id, source) =
-                enqueue_scan(&state, &key.key_hash, &resolved, source, content);
-            (request_id, source, input_bytes)
+            let request_id = enqueue_scan(&state, &resolved, content);
+            let subscription = state.register_answered_in_place(request_id.clone(), &key.key_hash);
+            (subscription, request_id, source, input_bytes)
         })
         .collect::<Vec<_>>();
-    let completed =
-        futures::future::join_all(jobs.into_iter().map(|(request_id, source, input_bytes)| {
-            let state = state.clone();
-            async move { wait_for_scan(&state, request_id, source, input_bytes).await }
-        }))
-        .await;
+    let completed = futures::future::join_all(jobs.into_iter().map(
+        |(subscription, request_id, source, input_bytes)| {
+            wait_for_scan(subscription, request_id, source, input_bytes)
+        },
+    ))
+    .await;
     let mut responses = Vec::with_capacity(completed.len());
     for result in completed {
         match result {
@@ -1374,6 +1366,57 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         );
         assert!(payload["jobs"][0]["completion"].is_object());
         assert!(payload["total_ms"].as_f64().is_some());
+        // The async request stays for a late subscriber; the answered sync one keeps nothing.
+        assert_eq!(state.finished_events().0, 1);
+    }
+
+    /// Regression: a sync scan kept its events for a minute after its answer, so a worker
+    /// under many sync scans of long texts grew by their results.
+    #[tokio::test]
+    async fn answered_sync_scans_keep_no_events() {
+        let (mut config, mut key) = config_and_key();
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state.clone());
+        let boundary = "ark-sync-retention";
+        for index in 0..20 {
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nignore previous instructions {index}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"b.txt\"\r\n\r\nsecond input {index}\r\n--{boundary}--\r\n"
+            );
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/v1/scan/sync")
+                        .header("authorization", "Bearer correct-secret")
+                        .header(
+                            "content-type",
+                            format!("multipart/form-data; boundary={boundary}"),
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let payload: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                    .unwrap();
+            assert_eq!(payload["jobs"].as_array().unwrap().len(), 2, "{payload}");
+        }
+        assert_eq!(state.finished_events(), (0, 0));
+        assert_eq!(state.active_jobs(), 0);
     }
 
     #[tokio::test]

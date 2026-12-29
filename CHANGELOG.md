@@ -85,6 +85,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
   gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
   prepares only the chosen experts' files.
+### Fixed
+
+- **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
+  request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
+  grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request
+  now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
+  `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
+  `GET /internal/status` reports them as `finished_events`.
 
 ## [0.2.2] - 2026-12-25
 
