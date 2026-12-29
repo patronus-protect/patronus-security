@@ -428,22 +428,23 @@ impl Mglinerx {
         let loaded = expert_indices(experts)?;
         Self::check_dir(dir)?;
         let compact = dir.join("tokenizer.mmbpe");
-        let tokenizer = global_tokenizer_store()
-            .load_mmbert(if compact.is_file() {
-                compact
-            } else {
-                dir.join("tokenizer.json")
-            })
+        // mGLiNERx's tokenizer is mmBERT's plus its two markers: load mmBERT's (the instance
+        // Wolf and Tiger Guard use) and insert the markers by id.
+        let (tokenizer, markers) = global_tokenizer_store()
+            .load_mmbert_with_markers(
+                if compact.is_file() {
+                    compact
+                } else {
+                    dir.join("tokenizer.json")
+                },
+                &[ENTITY_TOKEN, SEPARATOR_TOKEN],
+            )
             .map_err(asset)?;
-        let special = |token: &str| match tokenizer.encode_window(token).as_slice() {
-            [single] => Ok(single.id),
-            _ => Err(asset(format!("the tokenizer has no single token {token}"))),
-        };
         let specials = Specials {
             bos: tokenizer.bos(),
             eos: tokenizer.eos(),
-            entity: special(ENTITY_TOKEN)?,
-            separator: special(SEPARATOR_TOKEN)?,
+            entity: markers[0],
+            separator: markers[1],
         };
         Ok(Self {
             dir: dir.to_path_buf(),
