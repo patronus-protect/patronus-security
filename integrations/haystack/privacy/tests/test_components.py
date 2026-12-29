@@ -3,7 +3,6 @@ import pytest
 from haystack import Document, Pipeline
 from patronus_ark_core.presets import privacy_config
 
-from haystack_integrations.common.patronus_privacy import finder
 from haystack_integrations.components.extractors.patronus_privacy import PatronusEntityExtractor
 from haystack_integrations.components.preprocessors.patronus_privacy import (
     PatronusDocumentCleaner,
@@ -55,11 +54,8 @@ def test_dynamic_settings_reach_privacy_config_and_need_labels(make):
     for name in ("dynamic_experts", "dynamic_threshold", "dynamic_label_thresholds"):
         with pytest.raises(ValueError, match="labels"):
             make(**{name: DYNAMIC[name]})
-
-
-def test_without_dynamic_settings_core_0_2_2_is_enough(monkeypatch):
-    monkeypatch.setattr(finder, "privacy_config", lambda categories, *, overrides: privacy_config(categories))
-    assert PatronusTextCleaner().run(texts=[TEXT])["texts"] == ["Mail [EMAIL], password=[CREDENTIAL]"]
+    with pytest.raises(TypeError, match="dynamic_label"):  # a misspelt setting is not ignored
+        make(dynamic_label=["person"])
 
 
 @pytest.mark.parametrize("experts", [[], ["A"]])

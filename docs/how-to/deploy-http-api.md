@@ -675,8 +675,8 @@ may use (`cpus:` in Compose):
 | `l3_threads` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Documents the worker scans in L3 at once. |
 | `onnx_runtime.intra_threads` | worker, `config.yaml` under `pipeline` | 2 | Threads of one model run: a window computes on 2 cores, and the L3 models share one place per 2 CPUs. |
 | `max_inflight_per_worker` | gateway, `entrypoint.yaml` under `gateway` | the worker's `l3_threads` | Submissions the gateway sends one worker at once. |
-| `wolf.execution.max_sessions` or `PATRONUS_WOLF_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, or environment | one per `intra_threads` CPUs | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
-| `parallel_windows` | worker, `config.yaml` under `pipeline.wolf.execution`, `pipeline.tiger_guard.execution` and `pipeline.dynamic_pii` | `true` in a worker (`false` in the library) | One long document runs its windows on several places at once. |
+| `execution.max_sessions` or `PATRONUS_L3_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, `pipeline.tiger_guard` and `pipeline.dynamic_pii`, or environment (all three) | one per `intra_threads` CPUs | Sets of ONNX sessions of each L3 model; each busy Wolf session holds about 0.8 GiB. |
+| `execution.parallel_windows` | worker, `config.yaml` under `pipeline.wolf`, `pipeline.tiger_guard` and `pipeline.dynamic_pii` | `true` in a worker (`false` in the library) | One long document runs its windows on several places at once. |
 
 Wolf, Tiger Guard and dynamic PII (mGLiNERx) share the worker's places, one per
 `intra_threads` CPUs: one model running alone gets all of them, and several models running at
@@ -719,14 +719,14 @@ The answer contains `"l3_threads":8`.
 
 **Step 4: cap the memory if the host is small.** Wolf loads up to one session per two CPUs, and
 each busy session holds about 0.8 GiB of working memory: on 8 vCPU a worker with its 4 sessions
-peaked at 3.2 GiB while documents of up to 30,000 tokens ran. To stay within less memory, cap the sessions with `wolf.execution.max_sessions` in
-`config.yaml` or, as here, in the worker's environment; scans then share fewer sessions and take
-longer:
+peaked at 3.2 GiB while documents of up to 30,000 tokens ran. To stay within less memory, cap the sessions with `execution.max_sessions` of a model in
+`config.yaml` or, as here, for every L3 model in the worker's environment; scans then share fewer
+sessions and take longer:
 
 ```yaml
   ark-api-1:
     environment:
-      PATRONUS_WOLF_MAX_SESSIONS: "4"
+      PATRONUS_L3_MAX_SESSIONS: "4"
 ```
 
 **Step 5 (optional): choose a different balance.** Measured on 8 vCPU with Wolf Small fp32 on the

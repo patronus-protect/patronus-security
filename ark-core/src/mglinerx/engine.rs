@@ -4,9 +4,7 @@
 //! window runs on a set of sessions of its own in the process's L3 pool ([`crate::l3_pool`]),
 //! so windows and texts run side by side on free places.
 use super::{
-    decode::{
-        self, Candidates, Entity, ExpertOutputs, Shared, ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH,
-    },
+    decode::{self, Candidates, Entity, ExpertOutputs, Shared, HIDDEN, MAX_WIDTH},
     routing::{self, Assignments, Inventory, Route, PINNED},
     windows::{self, Collated, Prompt, Specials},
     words,
@@ -55,18 +53,59 @@ const SUPPORT_FILES: [&str; 4] = [
     SHARED_GRAPH,
 ];
 
+/// One graph of mGLiNERx: its file in the model directory and the Triton model that serves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Graph<'a> {
+    /// The shared graph, `onnx/fp16/model.onnx`.
+    Shared,
+    /// Expert `<id>`'s BIO graph, `onnx/fp16/<id>.onnx`.
+    Bio(&'a str),
+    /// Expert `<id>`'s fusion graph, `onnx/fusion/<id>.onnx`.
+    Fusion(&'a str),
+}
+
+impl<'a> Graph<'a> {
+    /// The shared graph, then the BIO and fusion graph of each of `experts`, in their order.
+    pub fn of(experts: &'a [impl AsRef<str>]) -> impl Iterator<Item = Graph<'a>> {
+        std::iter::once(Graph::Shared).chain(
+            experts
+                .iter()
+                .flat_map(|expert| [Graph::Bio(expert.as_ref()), Graph::Fusion(expert.as_ref())]),
+        )
+    }
+
+    /// Its file, relative to the model directory.
+    pub fn file(self) -> String {
+        match self {
+            Graph::Shared => SHARED_GRAPH.to_string(),
+            Graph::Bio(expert) => format!("onnx/fp16/{expert}.onnx"),
+            Graph::Fusion(expert) => format!("onnx/fusion/{expert}.onnx"),
+        }
+    }
+
+    /// The Triton model that serves it for the pinned revision ([`MGLINERX`]).
+    pub fn triton_model(self) -> String {
+        let revision = MGLINERX.revision;
+        match self {
+            Graph::Shared => format!("mglinerx_{revision}_shared"),
+            Graph::Bio(expert) => format!("mglinerx_{revision}_bio_{expert}"),
+            Graph::Fusion(expert) => format!("mglinerx_{revision}_fusion_{expert}"),
+        }
+    }
+}
+
 /// The files of the model: [`SUPPORT_FILES`], then the BIO and fusion graph of each expert of
 /// the pinned inventory ([`PINNED`]), in its order.
 pub static FILES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let experts: Vec<&str> = PINNED
+        .experts
+        .iter()
+        .map(|expert| expert.id.as_str())
+        .collect();
     SUPPORT_FILES
         .map(String::from)
         .into_iter()
-        .chain(PINNED.experts.iter().flat_map(|expert| {
-            [
-                format!("onnx/fp16/{}.onnx", expert.id),
-                format!("onnx/fusion/{}.onnx", expert.id),
-            ]
-        }))
+        .chain(Graph::of(&experts).skip(1).map(Graph::file))
         .collect()
 });
 
@@ -127,7 +166,7 @@ impl SharedInputs {
     }
 }
 
-/// The outputs of the shared graph.
+/// The outputs of the shared graph ([`Self::names`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SharedOutputs {
     /// `span_logits`, `[W, MAX_WIDTH, C]`.
@@ -139,6 +178,46 @@ pub struct SharedOutputs {
     /// `tail`: the expert graphs' input, `[5, 1, W, HIDDEN]`.
     pub tail: Vec<f32>,
 }
+
+impl SharedOutputs {
+    /// Each output's name and number of values for a window of `words` words and `labels`
+    /// labels, in the order of the fields.
+    pub fn names(words: usize, labels: usize) -> [(&'static str, usize); 4] {
+        [
+            ("span_logits", words * MAX_WIDTH * labels),
+            ("presence_logits", labels),
+            ("shared", words * HIDDEN),
+            ("tail", 5 * words * HIDDEN),
+        ]
+    }
+
+    /// The outputs, each read by its name with `read`.
+    pub fn read(
+        mut read: impl FnMut(&'static str) -> Result<Vec<f32>, ScanError>,
+    ) -> Result<Self, ScanError> {
+        let [span_logits, presence, hidden, tail] = Self::names(0, 0).map(|(name, _)| name);
+        Ok(Self {
+            span_logits: read(span_logits)?,
+            presence: read(presence)?,
+            hidden: read(hidden)?,
+            tail: read(tail)?,
+        })
+    }
+}
+
+/// The input of an expert's BIO graph: the shared graph's `tail` for a window of `words` words.
+pub fn bio_input(words: usize) -> (&'static str, [usize; 4]) {
+    ("tail", [5, 1, words, HIDDEN])
+}
+
+/// The outputs of an expert's BIO graph with `tags` BIO tags for a window of `words` words,
+/// each with its number of values: its `state` and its `bio` scores.
+pub fn bio_outputs(words: usize, tags: usize) -> [(&'static str, usize); 2] {
+    [("state", words * HIDDEN), ("bio", words * (1 + 2 * tags))]
+}
+
+/// The output of an expert's fusion graph: one score per candidate.
+pub const FUSION_OUTPUT: &str = "scores";
 
 /// The graphs of mGLiNERx, run in process ([`Mglinerx::open`]) or by a caller, such as a Triton
 /// client ([`Mglinerx::with_graphs`]). Each call gets one window.
@@ -181,12 +260,7 @@ impl Graphs for LocalGraphs {
             .map(|(name, shape, values)| input(name, shape, values.to_vec()))
             .collect::<Result<Vec<_>, _>>()?;
         let outputs = self.shared.run(tensors).map_err(inference)?;
-        Ok(SharedOutputs {
-            span_logits: output(&outputs, "span_logits")?,
-            presence: output(&outputs, "presence_logits")?,
-            hidden: output(&outputs, "shared")?,
-            tail: output(&outputs, "tail")?,
-        })
+        SharedOutputs::read(|name| output(&outputs, name))
     }
 
     fn bio(
@@ -196,35 +270,33 @@ impl Graphs for LocalGraphs {
         words: usize,
     ) -> Result<(Vec<f32>, Vec<f32>), ScanError> {
         let (_, bio, _) = self.expert(expert)?;
+        let (name, shape) = bio_input(words);
         let outputs = bio
-            .run(vec![input(
-                "tail",
-                vec![5, 1, words, HIDDEN],
-                tail.to_vec(),
-            )?])
+            .run(vec![input(name, shape.to_vec(), tail.to_vec())?])
             .map_err(inference)?;
-        Ok((output(&outputs, "state")?, output(&outputs, "bio")?))
+        let [(state, _), (scores, _)] = bio_outputs(words, 0);
+        Ok((output(&outputs, state)?, output(&outputs, scores)?))
     }
 
     fn fusion(&mut self, expert: &str, candidates: &Candidates) -> Result<Vec<f32>, ScanError> {
-        let count = candidates.keys.len();
         let (_, _, fusion) = self.expert(expert)?;
+        let inputs = candidates.inputs();
         let outputs = fusion
             .run(vec![
                 input(
-                    "endpoints",
-                    vec![count, ENDPOINTS],
-                    candidates.endpoints.clone(),
+                    inputs.endpoints.0,
+                    inputs.endpoints.1,
+                    inputs.endpoints.2.to_vec(),
                 )?,
-                input("tags", vec![count], candidates.tags.clone())?,
+                input(inputs.tags.0, inputs.tags.1, inputs.tags.2.to_vec())?,
                 input(
-                    "features",
-                    vec![count, FEATURES],
-                    candidates.features.clone(),
+                    inputs.features.0,
+                    inputs.features.1,
+                    inputs.features.2.to_vec(),
                 )?,
             ])
             .map_err(inference)?;
-        output(&outputs, "scores")
+        output(&outputs, FUSION_OUTPUT)
     }
 }
 
@@ -343,53 +415,42 @@ impl Mglinerx {
     /// Load the model in `dir` with the experts `experts` only: the shared graph and the two
     /// graphs of each named expert, in process. Other experts take no memory and never run.
     /// Runs take sets of these sessions from the process's L3 pool, one more set loaded when a
-    /// run holds a place and every set is busy; the sets of one graph share its prepacked
-    /// weights.
+    /// run holds a place and every set is busy, at most `cap` sets
+    /// ([`crate::L3PoolOptions::session_cap`]); the sets of one graph share its prepacked weights.
     pub fn open(
         dir: &Path,
         experts: &[String],
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
+        cap: Option<std::num::NonZeroUsize>,
     ) -> Result<Self, ScanError> {
         let loaded = expert_indices(experts)?;
         Self::check_dir(dir)?;
-        let mut graphs = vec![SHARED_GRAPH.to_string()];
-        for &index in &loaded {
-            let id = &PINNED.experts[index].id;
-            graphs.push(format!("onnx/fp16/{id}.onnx"));
-            graphs.push(format!("onnx/fusion/{id}.onnx"));
-        }
-        // One container per graph, kept by the loader for every further set. ort rc.10 (the
-        // macOS Intel wheel) cannot send them to another thread: each session packs its own.
-        #[cfg(not(ort_rc_10))]
-        let weights: Vec<ort::session::builder::PrepackedWeights> = graphs
-            .iter()
-            .map(|_| ort::session::builder::PrepackedWeights::new())
-            .collect();
         let ids: Vec<String> = loaded
             .iter()
             .map(|&index| PINNED.experts[index].id.clone())
+            .collect();
+        let graphs: Vec<String> = Graph::of(&ids).map(Graph::file).collect();
+        // One container per graph, kept by the loader for every further set.
+        let weights: Vec<crate::onnx::SharedWeights> = graphs
+            .iter()
+            .map(|_| crate::onnx::SharedWeights::new())
             .collect();
         let directory = dir.to_path_buf();
         let load = move || -> Result<(LocalGraphs, String), ScanError> {
             let mut provider = String::new();
             let mut sessions = Vec::with_capacity(graphs.len());
-            for (_at, relative) in graphs.iter().enumerate() {
-                let (builder, execution_provider) = crate::onnx::configured_session_builder(
+            for (relative, weights) in graphs.iter().zip(&weights) {
+                let (session, execution_provider) = crate::onnx::l3_session(
                     backend,
-                    Some(&directory),
+                    &directory,
                     options,
                     None,
+                    &directory.join(relative),
+                    weights,
                 )
                 .map_err(asset)?;
-                #[cfg(not(ort_rc_10))]
-                let builder = builder
-                    .with_prepacked_weights(&weights[_at])
-                    .map_err(asset)?;
-                sessions.push(
-                    crate::onnx::commit_session(builder, &directory.join(relative))
-                        .map_err(asset)?,
-                );
+                sessions.push(session);
                 provider = execution_provider;
             }
             let mut sessions = sessions.into_iter();
@@ -408,7 +469,7 @@ impl Mglinerx {
         let sessions = crate::l3_pool::L3Sessions::new(
             crate::l3_pool::L3Pool::for_provider(&provider, options),
             first,
-            None,
+            cap,
             Box::new(move || load().map(|(graphs, _)| graphs)),
         );
         Self::with_runner(dir, experts, GraphRunner::Local(sessions))
@@ -475,8 +536,8 @@ impl Mglinerx {
         &self.dir
     }
 
-    /// How many windows run at once: on in-process graphs as many as the L3 pool has places
-    /// (one on an accelerator), on a caller's graphs one.
+    /// How many windows may run at once: on in-process graphs as many as the L3 pool has places
+    /// (one on an accelerator), at most the cap of [`Self::open`]; on a caller's graphs one.
     pub fn parallel_windows(&self) -> usize {
         match &self.graphs {
             GraphRunner::Local(sessions) => sessions.limit(),
@@ -759,6 +820,34 @@ mod tests {
         assert_eq!(*FILES, expected);
     }
 
+    /// Each graph's file and Triton model come from one place, for the loader, the download and
+    /// Ark's Triton client alike.
+    #[test]
+    fn each_graph_names_its_file_and_its_triton_model() {
+        let graphs: Vec<_> = Graph::of(&["A"]).collect();
+        assert_eq!(graphs, [Graph::Shared, Graph::Bio("A"), Graph::Fusion("A")]);
+        assert_eq!(
+            graphs.iter().map(|graph| graph.file()).collect::<Vec<_>>(),
+            [
+                "onnx/fp16/model.onnx",
+                "onnx/fp16/A.onnx",
+                "onnx/fusion/A.onnx"
+            ]
+        );
+        let revision = MGLINERX.revision;
+        assert_eq!(
+            graphs
+                .iter()
+                .map(|graph| graph.triton_model())
+                .collect::<Vec<_>>(),
+            [
+                format!("mglinerx_{revision}_shared"),
+                format!("mglinerx_{revision}_bio_A"),
+                format!("mglinerx_{revision}_fusion_A"),
+            ]
+        );
+    }
+
     #[test]
     fn a_model_with_some_experts_needs_only_their_graphs() {
         let base = [
@@ -875,7 +964,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
+        let model =
+            Mglinerx::open(&dir, &all, Default::default(), Default::default(), None).unwrap();
         assert_eq!(model.loaded().collect::<Vec<_>>(), *routing::EXPERT_IDS);
         let control = ScanControl::default();
         let reference: Value =

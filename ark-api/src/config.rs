@@ -306,35 +306,20 @@ impl RawConfig {
         if !intra_threads_set {
             gateway.core.onnx_runtime.intra_threads = Some(DEFAULT_INTRA_THREADS);
         }
-        // Wolf, Tiger Guard and mGLiNERx scan the windows of one document side by side on
-        // the places of the worker's L3 pool unless their `parallel_windows` is set: the
-        // worker's cores serve one long document as well as many. The library keeps one
-        // session per document.
-        let parallel_windows_set = |model: &str, execution: Option<&str>| {
-            let config = pipeline.get(model);
-            let config = match execution {
-                Some(key) => config.and_then(|config| config.get(key)),
-                None => config,
-            };
-            config
-                .and_then(|config| config.get("parallel_windows"))
-                .is_some()
-        };
-        if !parallel_windows_set("wolf", Some("execution")) {
-            gateway
-                .core
-                .wolf
-                .get_or_insert_with(Default::default)
-                .execution
-                .parallel_windows = true;
-        }
-        if !parallel_windows_set("tiger_guard", Some("execution")) {
-            if let Some(tiger) = gateway.core.tiger_guard.as_mut() {
-                tiger.execution.parallel_windows = true;
+        // Every L3 model (Wolf, Tiger Guard, mGLiNERx) scans the windows of one document side by
+        // side on the places of the worker's L3 pool unless its `execution.parallel_windows` is
+        // set: the worker's cores serve one long document as well as many. The library keeps
+        // one session per document. Wolf runs by default, so its config is filled in.
+        gateway.core.wolf.get_or_insert_with(Default::default);
+        for (model, pool) in gateway.core.l3_pools_mut() {
+            let set = pipeline
+                .get(model)
+                .and_then(|config| config.get("execution"))
+                .and_then(|execution| execution.get("parallel_windows"))
+                .is_some();
+            if !set {
+                pool.parallel_windows = true;
             }
-        }
-        if !parallel_windows_set("dynamic_pii", None) {
-            gateway.core.dynamic_pii.parallel_windows = true;
         }
         gateway
             .validate()
@@ -764,27 +749,41 @@ mod tests {
         assert_eq!(gateway.l3_threads(), 3);
     }
 
+    /// Every L3 model's windows run side by side in a worker unless its own
+    /// `execution.parallel_windows` is set, all in one place and the same way.
     #[test]
     fn a_worker_runs_the_windows_of_one_document_in_parallel_unless_set() {
-        let config = load(startup_config()).unwrap();
-        assert!(config.gateway.core.wolf.unwrap().execution.parallel_windows);
-        assert!(config.gateway.core.dynamic_pii.parallel_windows);
-        let mut value = startup_config();
-        value["pipeline"]["wolf"] = serde_json::json!({"execution": {"parallel_windows": false}});
-        value["pipeline"]["dynamic_pii"] = serde_json::json!({"parallel_windows": false});
-        let config = load(value).unwrap();
-        assert!(!config.gateway.core.wolf.unwrap().execution.parallel_windows);
-        assert!(!config.gateway.core.dynamic_pii.parallel_windows);
-        // Tiger Guard, when configured, the same way.
+        let parallel = |value: serde_json::Value| {
+            let mut config = load(value).unwrap().gateway.core;
+            config
+                .l3_pools_mut()
+                .into_iter()
+                .map(|(model, pool)| (model, pool.parallel_windows))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parallel(startup_config()),
+            [("wolf", true), ("dynamic_pii", true)]
+        );
         let mut value = startup_config();
         value["pipeline"]["tiger_guard"] = serde_json::json!({});
-        let tiger = load(value).unwrap().gateway.core.tiger_guard.unwrap();
-        assert!(tiger.execution.parallel_windows);
+        assert_eq!(
+            parallel(value),
+            [("wolf", true), ("tiger_guard", true), ("dynamic_pii", true)]
+        );
         let mut value = startup_config();
-        value["pipeline"]["tiger_guard"] =
-            serde_json::json!({"execution": {"parallel_windows": false}});
-        let tiger = load(value).unwrap().gateway.core.tiger_guard.unwrap();
-        assert!(!tiger.execution.parallel_windows);
+        for model in ["wolf", "tiger_guard", "dynamic_pii"] {
+            value["pipeline"][model] =
+                serde_json::json!({"execution": {"parallel_windows": false}});
+        }
+        assert_eq!(
+            parallel(value),
+            [
+                ("wolf", false),
+                ("tiger_guard", false),
+                ("dynamic_pii", false)
+            ]
+        );
     }
 
     #[test]
@@ -796,7 +795,7 @@ mod tests {
         );
         // Unset Wolf keys take the defaults, but for the worker's parallel windows.
         let wolf = config.gateway.core.wolf.unwrap();
-        assert!(wolf.execution.parallel_windows);
+        assert!(wolf.execution.pool.parallel_windows);
         assert_eq!(
             patronus_ark_core::wolf::WolfConfig {
                 execution: patronus_ark_core::L3WindowOptions::default(),

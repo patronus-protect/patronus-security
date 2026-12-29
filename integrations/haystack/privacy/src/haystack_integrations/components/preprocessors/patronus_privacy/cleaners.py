@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: MIT
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Unpack
 
 from haystack import Document, component, default_from_dict, default_to_dict
 
-from haystack_integrations.common.patronus_privacy import DEFAULT_CATEGORIES, DEFAULT_REPLACEMENT, Finder
+from haystack_integrations.common.patronus_privacy import (
+    DEFAULT_CATEGORIES,
+    DEFAULT_REPLACEMENT,
+    DynamicSettings,
+    Finder,
+)
 
 
 class _Cleaner:
@@ -13,31 +18,24 @@ class _Cleaner:
 
     def __init__(
         self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, replacement: str = DEFAULT_REPLACEMENT,
-        dynamic_labels: Sequence[str] = (), dynamic_experts: Sequence[str] = (), dynamic_threshold: float | None = None,
-        dynamic_label_thresholds: dict[str, float] | None = None,
         scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
+        **dynamic: Unpack[DynamicSettings],
     ) -> None:
         """
         :param categories: What to mask: `"pii"` (personal data such as e-mail addresses, phone numbers, IBANs) and
             `"dlp"` (secrets such as API keys, tokens, passwords). Both by default.
         :param replacement: What a finding becomes; `{label}` is the kind of finding, for example `EMAIL`.
-        :param dynamic_labels: What else to mask, in your own words, for example `["person", "street address"]`, with
-            the model mGLiNERx (about 320 MB, downloaded by `warm_up()`). None by default: it is not loaded.
-        :param dynamic_experts: The mGLiNERx experts to load as well, `"A"` to `"I"` and `"K"`. None by default.
-        :param dynamic_threshold: The lowest score that counts for `dynamic_labels`, 0 to 1. `None`: Core's default.
-        :param dynamic_label_thresholds: The same per label, for example `{"person": 0.7}`.
         :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this component, for
             example `{"pii_mode": "strict"}`: a mapping merges into the default's mapping, `None` removes a key, any
             other value replaces it. `None`: the defaults.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
             `None`: no limit.
+        :param dynamic: `dynamic_labels` and the other settings of `DynamicSettings`: what else to find, with the model
+            mGLiNERx. None by default.
         :raises ValueError: If `categories` is empty and there are no `dynamic_labels`, if it names an unknown category,
             or if an expert or a threshold is given without `dynamic_labels`.
         """
-        self._finder = Finder(
-            categories, replacement, dynamic_labels=dynamic_labels, dynamic_experts=dynamic_experts,
-            dynamic_threshold=dynamic_threshold, dynamic_label_thresholds=dynamic_label_thresholds,
-            scanner_config=scanner_config, timeout_ms=timeout_ms)
+        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms, **dynamic)
 
     def warm_up(self) -> None:
         """Build the scanner. A pipeline calls this before the first run; `run()` does it too if needed."""

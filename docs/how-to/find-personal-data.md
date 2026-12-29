@@ -569,13 +569,10 @@ is strong and where it is weak.
 
 ## Step 8: Switch on mGLiNERx experts (`experts`)
 
-mGLiNERx has a shared span head that scores every label, and ten specialist experts that
-rescore the labels they were trained for: `A` people, organizations, places, dates and personal
-attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts;
-`E` general entities; `F` places, addresses and vehicles; `G` media, entertainment and venues;
-`H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and
-reference numbers. By default no expert runs. Name the ones you want in `experts`; the gateway
-loads only those (and those of `conditional_experts`, Step 10).
+mGLiNERx has a shared span head that scores every label, and ten specialist experts (`A` to `K`)
+that rescore the labels they were trained for; what each covers is listed under
+[`experts`](../reference/configuration.md#dynamic-pii). By default no expert runs. Name the ones
+you want in `experts`; the gateway loads only those (and those of `conditional_experts`, Step 10).
 
 1. List the labels and the experts:
 
@@ -620,8 +617,8 @@ loads only those (and those of `conditional_experts`, Step 10).
       case number  expert K  tag case number
     ```
 
-   A label goes to the first running expert, in the order `A` to `K`, that has a BIO tag of the
-   same name. The experts change the result: here `K` does not keep `nurse` as an occupation.
+   Each label goes to one running expert, by the rule under
+   [`experts`](../reference/configuration.md#dynamic-pii). The experts change the result: here `K` does not keep `nurse` as an occupation.
    Compare both on your own texts before you switch experts on.
 
 3. Keep an expert off for an API key or one request with its `models` gate, for example

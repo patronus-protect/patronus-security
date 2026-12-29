@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The one place that talks to Patronus Ark Core: build the scanner, find and mask findings."""
 from collections.abc import Sequence
-from typing import Any, Literal, get_args
+from typing import Any, Literal, TypedDict, get_args
 
 from patronus_ark_core import EvidenceSpan, ScanReport, redact
 from patronus_ark_core.presets import privacy_config
@@ -11,6 +11,22 @@ from .shared.scanning import Detector
 Category = Literal["pii", "dlp"]
 DEFAULT_CATEGORIES: tuple[Category, ...] = get_args(Category)
 DEFAULT_REPLACEMENT = "[{label}]"
+
+
+class DynamicSettings(TypedDict, total=False):
+    """What else to find, with the model mGLiNERx: init parameters of every privacy component and hook.
+
+    :param dynamic_labels: What to find, in your own words, for example `["person", "street address"]`. The model
+        (about 320 MB) is downloaded by `warm_up()`. None by default: it is not loaded.
+    :param dynamic_experts: The mGLiNERx experts to load as well, `"A"` to `"I"` and `"K"`. None by default.
+    :param dynamic_threshold: The lowest score that counts for `dynamic_labels`, 0 to 1. `None`: Core's default.
+    :param dynamic_label_thresholds: The same per label, for example `{"person": 0.7}`.
+    """
+
+    dynamic_labels: Sequence[str]
+    dynamic_experts: Sequence[str]
+    dynamic_threshold: float | None
+    dynamic_label_thresholds: dict[str, float] | None
 
 
 class Finder:
@@ -27,14 +43,12 @@ class Finder:
         dynamic_label_thresholds: dict[str, float] | None = None,
         scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
     ) -> None:
-        dynamic = {"labels": dynamic_labels or None, "experts": dynamic_experts or None, "threshold": dynamic_threshold,
-                   "label_thresholds": dynamic_label_thresholds or None}
-        # Only what is set: Ark Core 0.2.2 does not know these settings.
-        config = privacy_config(categories, overrides=scanner_config,
-                                **{name: value for name, value in dynamic.items() if value is not None})
+        config = privacy_config(
+            categories, labels=dynamic_labels or None, experts=dynamic_experts or None, threshold=dynamic_threshold,
+            label_thresholds=dynamic_label_thresholds or None, overrides=scanner_config)
         self.categories: list[Category] = list(categories)  # type: ignore[arg-type]
         self.replacement = replacement
-        self.dynamic: dict[str, Any] = {
+        self.dynamic: DynamicSettings = {
             "dynamic_labels": list(dynamic_labels), "dynamic_experts": list(dynamic_experts),
             "dynamic_threshold": dynamic_threshold, "dynamic_label_thresholds": dynamic_label_thresholds}
         self.scanner_config = scanner_config

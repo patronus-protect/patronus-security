@@ -493,10 +493,6 @@ impl SecurityGateway {
         } else {
             self.select_texts(&mut undecided, &mut l1_tokens)
         };
-        let l1_classes = l1_results
-            .iter()
-            .map(|result| (result.category.clone(), result.class_name.clone()))
-            .collect::<Vec<_>>();
         let l1_count = l1_results.len();
         self.publish_phase_results(&request_id, l1_results, l1_failures);
         metrics.checkpoint(
@@ -602,13 +598,9 @@ impl SecurityGateway {
             .iter()
             .map(|job| (job.job_id, job.category.clone()))
             .collect::<HashMap<_, _>>();
-        let mut gate_results = HashMap::<String, Vec<String>>::new();
-        let l2_classes = l2_results
-            .iter()
-            .map(|result| (result.category.clone(), result.class_name.clone()));
-        for (category, class_name) in l1_classes.into_iter().chain(l2_classes) {
-            gate_results.entry(category).or_default().push(class_name);
-        }
+        // Dynamic PII's conditional rules read the cascade's gate results of L1 and L2,
+        // grouped as Core's scanner groups them.
+        let gate_results = patronus_ark_core::classes_by_pipeline(&conditional_results);
 
         let mut registry = self
             .requests

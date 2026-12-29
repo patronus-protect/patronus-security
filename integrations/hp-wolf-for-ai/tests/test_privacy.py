@@ -8,7 +8,6 @@ from sail.agent_firewall.guardrails.base import GuardrailConfigurationError
 from patronus_ark_core.presets import PRIVACY_CATEGORIES, privacy_config
 
 from patronus_hp_wolf_for_ai import PatronusPrivacy
-from patronus_hp_wolf_for_ai import privacy as privacy_module
 
 TEXT = "Mail jane.doe@example.com, password=hunter22"
 
@@ -78,11 +77,6 @@ def test_dynamic_settings_reach_privacy_config_and_need_labels():
         cache_root="/models", download="never")
     status = privacy(**{"dynamic-experts": ["A"]}).status()
     assert not status.available and "labels" in status.detail
-
-
-def test_without_dynamic_settings_core_0_2_2_is_enough(monkeypatch):
-    monkeypatch.setattr(privacy_module, "privacy_config", lambda categories, *, cache_root, download, overrides: categories)
-    assert privacy().scanner_config() == list(PRIVACY_CATEGORIES)
 
 
 @pytest.mark.skipif(not os.environ.get("PATRONUS_TEST_MODELS"), reason="downloads mGLiNERx: set PATRONUS_TEST_MODELS")
