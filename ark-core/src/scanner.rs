@@ -108,9 +108,9 @@ pub struct ScannerConfig {
     /// and the conditional rules. It runs when `dynamic_pii` is among the categories and L3
     /// may run (feature `wolf`), and its result is the `dynamic-pii` result of the report.
     pub dynamic_pii: crate::DynamicPiiConfig,
-    /// Idle seconds before mGLiNERx is unloaded (the next scan loads it again); `-1` keeps
-    /// it loaded. Unset reads `PATRONUS_L3_TTL_SECS` (default 300). Ark's gateway applies it
-    /// to its own L3 models as well.
+    /// Idle seconds before Ark's gateway unloads an L3 model (the next job loads it again);
+    /// `-1` keeps them loaded. Unset reads `PATRONUS_L3_TTL_SECS` (default 300). The Core
+    /// scanner checks the value but keeps mGLiNERx loaded while it lives.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub l3_ttl_secs: Option<i64>,
 }
@@ -301,10 +301,9 @@ impl ScannerConfig {
             && self.categories.contains(&SecurityCategory::DynamicPii)
             && self.gates.allows_model(crate::mglinerx::MGLINERX.id);
         runs.then(|| {
-            self.dynamic_pii.clone().without_gated_experts(|expert| {
-                self.gates
-                    .allows_model(&crate::mglinerx::expert_gate(expert))
-            })
+            self.dynamic_pii
+                .clone()
+                .without_experts_gated_by(&self.gates)
         })
     }
 
@@ -633,9 +632,10 @@ impl Scanner {
             Some(active) => {
                 config.dynamic_pii = active.validated().map_err(ScanError::Config)?;
                 let root = crate::warmup::model_cache_root(config.cache_root.as_deref())?;
+                // Loaded while the scanner lives: it has no idle moment to unload in.
                 let runtime = crate::mglinerx::Runtime::in_process(
                     crate::mglinerx::MGLINERX.dir(&root),
-                    l3_ttl(config.l3_ttl_secs).map_err(ScanError::Config)?,
+                    std::time::Duration::MAX,
                     config.execution_backend,
                     config.onnx_runtime,
                 );
@@ -736,7 +736,7 @@ impl Scanner {
     /// [`Self::scan_with_control`] with the request's own dynamic PII config, which replaces
     /// the entity fields of the scanner's `dynamic_pii` for this scan
     /// ([`crate::DynamicPiiConfig::with_request`]): its experts must be ones the scanner
-    /// loaded.
+    /// loaded, and `categories` must hold `dynamic_pii`.
     pub fn scan_with_dynamic_pii(
         &mut self,
         text: &str,
@@ -747,6 +747,11 @@ impl Scanner {
     ) -> Result<ScanReport, ScanError> {
         if let Some(&category) = categories.iter().find(|c| !TEXT_CATEGORIES.contains(c)) {
             return Err(unsupported_category(category));
+        }
+        if dynamic_pii.is_some() && !categories.contains(&SecurityCategory::DynamicPii) {
+            return Err(ScanError::Config(
+                "a dynamic_pii request needs the `dynamic_pii` category in the scan".into(),
+            ));
         }
         if self.config.categories.is_empty() {
             // a verdict-only scanner has no text rules: an empty report would read as clean
@@ -1139,7 +1144,7 @@ impl Scanner {
         Ok(results)
     }
 }
-/// Wolf's result of a cascade run (unit without the `wolf` feature).
+
 /// The results conditional rules and gates on `dynamic-pii` read: the native L1 results and,
 /// for each decided module, the classes of its layers and, when it detected, the module's name
 /// (the class an L1 rule detection carries), at the module's final level.
@@ -1174,6 +1179,7 @@ fn dynamic_pii_gate_results(
     results
 }
 
+/// Wolf's result of a cascade run (unit without the `wolf` feature).
 #[cfg(feature = "wolf")]
 type CascadeWolf = Option<crate::wolf::WolfResult>;
 #[cfg(not(feature = "wolf"))]
@@ -3138,6 +3144,21 @@ mod mglinerx_tests {
             matches!(error, ScanError::Config(ref m) if m.contains("not loaded")),
             "{error}"
         );
+        // A request for a scan without the category is refused, not ignored.
+        let error = scanner
+            .scan_with_dynamic_pii(
+                "Jane Doe lives in Berlin.",
+                &[SecurityCategory::Pii],
+                None,
+                Some(serde_json::from_value(serde_json::json!({"labels": ["city"]})).unwrap()),
+                &crate::ScanControl::default(),
+            )
+            .err()
+            .unwrap();
+        assert!(
+            matches!(error, ScanError::Config(ref m) if m.contains("`dynamic_pii` category")),
+            "{error}"
+        );
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -3180,7 +3201,7 @@ mod mglinerx_tests {
 
     /// Dynamic PII through the scanner on the pinned mGLiNERx: only the experts the config
     /// runs load, a conditional expert joins when its pipeline detects, a request narrows the
-    /// labels and experts, and the idle model unloads.
+    /// labels and experts.
     #[cfg(feature = "download")]
     #[test]
     #[ignore = "downloads the pinned mGLiNERx (FP16) into the model cache"]
@@ -3188,7 +3209,6 @@ mod mglinerx_tests {
         let mut scanner = Scanner::warmup(config(serde_json::json!({
             "categories": ["injection", "dynamic_pii"],
             "download": "missing",
-            "l3_ttl_secs": 0,
             "dynamic_pii": {
                 "labels": ["person", "organization", "city"],
                 "experts": ["A"],
@@ -3251,12 +3271,5 @@ mod mglinerx_tests {
                 &Default::default()
             )
             .is_err());
-        // With `l3_ttl_secs` 0 each scan finds the model idle and loads what it runs.
-        scanner.scan(clean).unwrap();
-        let runtime = scanner.dynamic_pii.as_mut().unwrap();
-        assert_eq!(runtime.loaded(), ["A"]);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        runtime.evict_expired();
-        assert!(runtime.loaded().is_empty());
     }
 }

@@ -92,10 +92,15 @@ fn check_decoding(data: &[u8]) {
         state: &state,
         bio: &bio,
     }];
+    // One threshold per label, from 0 to 1.
+    let cuts: Vec<f32> = (0..labels)
+        .map(|label| f32::from(data[(4 + label) % data.len()]) / 255.0)
+        .collect();
     let kept = decode::window_spans(
         &shared,
         &routes,
         &experts[..routes.len()],
+        &cuts,
         |_, candidates| Ok(candidates.keys.iter().map(|_| value()).collect()),
     )
     .expect("finite outputs of the right sizes decode");

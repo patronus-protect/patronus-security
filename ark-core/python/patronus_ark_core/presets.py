@@ -24,8 +24,8 @@ L1Cuts = Literal["default", "hard", "fast"]
 _L1_CUTS: dict[str, str | None] = {"default": None, "hard": "wolf_hard", "fast": "fast"}
 
 PRIVACY_CATEGORIES = ("pii", "dlp")
-# Names, places and other entities by label, found by mGLiNERx (about 360 MiB with the shared graph, plus two
-# graphs per expert); its results carry the category `dynamic-pii`.
+# Names, places and other entities by label, found by mGLiNERx (about 320 MB with the shared graph,
+# plus about 6 MB per expert); its results carry the category `dynamic-pii`.
 DYNAMIC_PII = "dynamic_pii"
 SECURITY_CLASSES = ("injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration")
 # Exfiltration is off by default: its built-in model reports ordinary messages with an address too often.

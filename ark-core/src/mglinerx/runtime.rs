@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{decode::flat, Assignments, Entity, Mglinerx, MGLINERX};
+use super::{decode::flat, Assignments, Entity, Mglinerx, Query, MGLINERX};
 use crate::{
     DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan, ExecutionBackend, OnnxRuntimeOptions,
     ScanControl, ScanError,
@@ -75,21 +75,19 @@ enum Source {
     Same(usize),
 }
 
-/// A group of a text, ready to run: its labels, routes, cuts and cache key parts.
+/// A group of a text, ready to run: its query and cache key parts.
 struct GroupPlan<'g> {
     config: &'g DynamicPiiConfig,
-    labels: Vec<String>,
     assignments: Option<Assignments>,
-    routes: Vec<super::routing::Route>,
-    cuts: Vec<f32>,
+    query: Query,
 }
 
 impl GroupPlan<'_> {
     fn key(&self) -> WindowKey<'_> {
         WindowKey {
             revision: MGLINERX.revision,
-            labels: &self.labels,
-            cuts: &self.cuts,
+            labels: self.query.labels(),
+            cuts: self.query.cuts(),
             experts: &self.config.experts,
             assignments: self.assignments.as_ref(),
         }
@@ -144,18 +142,11 @@ impl Runtime {
         let engine = self.engine(&config.loaded_experts())?;
         let document = engine.document("Patronus security runtime warmup.");
         for group in config.warmup_group_configs() {
-            let labels = group.inference_labels();
-            let routes = engine.routes(
-                &labels,
-                Some(&group.experts),
-                group.inference_assignments().as_ref(),
-            )?;
+            let query = query(&engine, &group)?;
             engine.predict(
                 &document,
                 0..document.words.len(),
-                &labels,
-                &routes,
-                &group.label_cuts(),
+                &query,
                 &ScanControl::default(),
             )?;
         }
@@ -201,27 +192,20 @@ impl Runtime {
         // The first planned window the model runs, by group and window text.
         let mut first_run: std::collections::HashMap<(usize, &str), usize> = Default::default();
         let mut cache_hits = 0;
+        let mut chars = CharCursor::default();
         for (index, group) in groups.iter().enumerate() {
             let group_config = &group.config;
-            let labels = group_config.inference_labels();
-            let assignments = group_config.inference_assignments();
-            let routes =
-                engine.routes(&labels, Some(&group_config.experts), assignments.as_ref())?;
-            // The model decodes at each label's threshold, so no mention below it is kept.
-            let cuts = group_config.label_cuts();
             plans.push(GroupPlan {
                 config: group_config,
-                labels,
-                assignments,
-                routes,
-                cuts,
+                assignments: group_config.inference_assignments(),
+                query: query(&engine, group_config)?,
             });
             let plan = &plans[index];
             for range in group_ranges(group, text)? {
                 for window in engine.windows(
                     &document,
                     document.words_in(range),
-                    &plan.labels,
+                    &plan.query,
                     group_config.chunk_size_words,
                     group_config.chunk_overlap_words,
                 )? {
@@ -270,14 +254,7 @@ impl Runtime {
                 let start = document.bytes(window.clone()).start;
                 // Offsets in the window, so a window of the same text elsewhere reuses them.
                 Ok(engine
-                    .predict(
-                        &document,
-                        window.clone(),
-                        &plan.labels,
-                        &plan.routes,
-                        &plan.cuts,
-                        control,
-                    )?
+                    .predict(&document, window.clone(), &plan.query, control)?
                     .into_iter()
                     .map(|entity| Entity {
                         start: entity.start - start,
@@ -321,7 +298,7 @@ impl Runtime {
                             label: label.to_string(),
                             score: entity.score,
                         };
-                        on_entity(&evidence(text, &entity));
+                        on_entity(&evidence(text, &entity, &mut chars));
                         candidates.push(entity);
                     }
                 }
@@ -332,7 +309,7 @@ impl Runtime {
         Ok(Inference {
             evidence_spans: flat(candidates)
                 .iter()
-                .map(|entity| evidence(text, entity))
+                .map(|entity| evidence(text, entity, &mut chars))
                 .collect(),
             cache_hits,
             windows,
@@ -395,9 +372,41 @@ impl Runtime {
     }
 }
 
+/// The query of `group`: its labels as mGLiNERx reads them on its experts, with its
+/// assignments, each label decoded at its threshold, so no mention below it is kept.
+fn query(engine: &Mglinerx, group: &DynamicPiiConfig) -> Result<Query, ScanError> {
+    engine.query(
+        &group.inference_labels(),
+        Some(&group.experts),
+        group.inference_assignments().as_ref(),
+        group.label_cuts(),
+    )
+}
+
+/// The char offset of a byte offset of one text, counted from the last one asked for: mentions
+/// come in about text order, so each count covers the distance from the one before, not the
+/// text before it.
+#[derive(Default)]
+struct CharCursor {
+    byte: usize,
+    char: usize,
+}
+
+impl CharCursor {
+    fn at(&mut self, text: &str, byte: usize) -> usize {
+        if byte >= self.byte {
+            self.char += text[self.byte..byte].chars().count();
+        } else {
+            self.char -= text[byte..self.byte].chars().count();
+        }
+        self.byte = byte;
+        self.char
+    }
+}
+
 /// The evidence of a mention of `text`, with its char offsets.
-fn evidence(text: &str, entity: &Entity) -> EvidenceSpan {
-    let start_char = text[..entity.start].chars().count();
+fn evidence(text: &str, entity: &Entity, chars: &mut CharCursor) -> EvidenceSpan {
+    let start_char = chars.at(text, entity.start);
     EvidenceSpan {
         label: entity.label.clone(),
         text: text[entity.start..entity.end].to_string(),
@@ -444,6 +453,20 @@ mod tests {
     use super::*;
     use crate::DynamicPiiTextRange;
 
+    #[test]
+    fn the_char_cursor_counts_from_the_last_offset_either_way() {
+        let text = "Grüße an Jürgen, née Müller";
+        let mut cursor = CharCursor::default();
+        for byte in [10, 3, 0, 27, 10, 10] {
+            let byte = text.floor_char_boundary(byte);
+            assert_eq!(
+                cursor.at(text, byte),
+                text[..byte].chars().count(),
+                "{byte}"
+            );
+        }
+    }
+
     fn group(ranges: Option<Vec<(usize, usize)>>) -> DynamicPiiInferenceGroup {
         DynamicPiiInferenceGroup {
             rule_index: None,
@@ -489,6 +512,7 @@ mod tests {
                 label: "person".into(),
                 score: 0.75,
             },
+            &mut CharCursor::default(),
         );
         assert_eq!(span.text, "Jörg Müller");
         assert_eq!((span.start_char, span.end_char), (9, 20));

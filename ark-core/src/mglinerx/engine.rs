@@ -7,7 +7,7 @@ use super::{
     decode::{
         self, Candidates, Entity, ExpertOutputs, Shared, ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH,
     },
-    routing::{self, Assignment, Assignments, Inventory, Route, PINNED},
+    routing::{self, Assignments, Inventory, Route, PINNED},
     windows::{self, Collated, Prompt, Specials},
     words,
 };
@@ -16,6 +16,10 @@ use crate::{
     model_assets::ModelSpec,
     ExecutionBackend, OnnxRuntimeOptions, ScanControl, ScanError,
 };
+#[cfg(ort_rc_10)]
+use ort::tensor::PrimitiveTensorElementType;
+#[cfg(not(ort_rc_10))]
+use ort::value::PrimitiveTensorElementType;
 use ort::{
     session::{Session, SessionOutputs},
     value::{DynValue, Tensor},
@@ -23,7 +27,7 @@ use ort::{
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
 /// The pinned mGLiNERx revision (Apache-2.0), FP16 graphs with every expert.
@@ -43,49 +47,43 @@ const MAX_WORD_BYTES: usize = 1_024;
 /// Longest label, in bytes.
 const MAX_LABEL_BYTES: usize = 1_024;
 
-/// The files of the model: configs, tokenizer, the shared graph and both graphs of every expert
-/// of [`routing::EXPERT_IDS`].
-pub const FILES: [&str; 24] = [
+/// The files every model directory holds, whichever experts it loads.
+const SUPPORT_FILES: [&str; 4] = [
     "experts.json",
     "gliner_config.json",
     "tokenizer.json",
     SHARED_GRAPH,
-    "onnx/fp16/A.onnx",
-    "onnx/fusion/A.onnx",
-    "onnx/fp16/B.onnx",
-    "onnx/fusion/B.onnx",
-    "onnx/fp16/C.onnx",
-    "onnx/fusion/C.onnx",
-    "onnx/fp16/D.onnx",
-    "onnx/fusion/D.onnx",
-    "onnx/fp16/E.onnx",
-    "onnx/fusion/E.onnx",
-    "onnx/fp16/F.onnx",
-    "onnx/fusion/F.onnx",
-    "onnx/fp16/G.onnx",
-    "onnx/fusion/G.onnx",
-    "onnx/fp16/H.onnx",
-    "onnx/fusion/H.onnx",
-    "onnx/fp16/I.onnx",
-    "onnx/fusion/I.onnx",
-    "onnx/fp16/K.onnx",
-    "onnx/fusion/K.onnx",
 ];
 
-/// The files of [`FILES`] a model with `experts` loads: the configs, the tokenizer, the shared
-/// graph and both graphs of each of `experts`, and no other expert's.
-pub fn files_for(experts: &[String]) -> Vec<&'static str> {
-    FILES
+/// The files of the model: [`SUPPORT_FILES`], then the BIO and fusion graph of each expert of
+/// the pinned inventory ([`PINNED`]), in its order.
+pub static FILES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    SUPPORT_FILES
+        .map(String::from)
         .into_iter()
-        .filter(|file| {
-            // An expert's graphs are `onnx/<kind>/<id>.onnx`.
-            let expert = file
-                .strip_prefix("onnx/")
-                .filter(|_| *file != SHARED_GRAPH)
-                .and_then(|graph| graph.rsplit_once('/'))
-                .and_then(|(_, name)| name.strip_suffix(".onnx"));
-            expert.is_none_or(|id| experts.iter().any(|expert| expert == id))
-        })
+        .chain(PINNED.experts.iter().flat_map(|expert| {
+            [
+                format!("onnx/fp16/{}.onnx", expert.id),
+                format!("onnx/fusion/{}.onnx", expert.id),
+            ]
+        }))
+        .collect()
+});
+
+/// The files of [`FILES`] a model with `experts` loads: [`SUPPORT_FILES`] and both graphs of
+/// each of `experts`, and no other expert's.
+pub fn files_for(experts: &[impl AsRef<str>]) -> Vec<&'static str> {
+    let support = SUPPORT_FILES.len();
+    let graphs = PINNED
+        .experts
+        .iter()
+        .enumerate()
+        .filter(|(_, expert)| experts.iter().any(|id| id.as_ref() == expert.id))
+        .flat_map(|(index, _)| &FILES[support + 2 * index..support + 2 * index + 2]);
+    FILES[..support]
+        .iter()
+        .chain(graphs)
+        .map(String::as_str)
         .collect()
 }
 
@@ -199,7 +197,7 @@ impl Graphs for LocalGraphs {
     ) -> Result<(Vec<f32>, Vec<f32>), ScanError> {
         let (_, bio, _) = self.expert(expert)?;
         let outputs = bio
-            .run(vec![float_input(
+            .run(vec![input(
                 "tail",
                 vec![5, 1, words, HIDDEN],
                 tail.to_vec(),
@@ -213,13 +211,13 @@ impl Graphs for LocalGraphs {
         let (_, _, fusion) = self.expert(expert)?;
         let outputs = fusion
             .run(vec![
-                float_input(
+                input(
                     "endpoints",
                     vec![count, ENDPOINTS],
                     candidates.endpoints.clone(),
                 )?,
                 input("tags", vec![count], candidates.tags.clone())?,
-                float_input(
+                input(
                     "features",
                     vec![count, FEATURES],
                     candidates.features.clone(),
@@ -253,6 +251,27 @@ impl Document {
             return 0..0;
         }
         self.words[words.start].start..self.words[words.end - 1].end
+    }
+}
+
+/// The labels of one group, prepared once for all its windows ([`Mglinerx::query`]): their
+/// prompt, tokenized once, their routes and the cut of each label.
+pub struct Query {
+    labels: Vec<String>,
+    prompt: Prompt,
+    routes: Vec<Route>,
+    cuts: Vec<f32>,
+}
+
+impl Query {
+    /// The labels, as mGLiNERx reads them.
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// The cut of each label, in the order of [`Self::labels`].
+    pub fn cuts(&self) -> &[f32] {
+        &self.cuts
     }
 }
 
@@ -471,14 +490,19 @@ impl Mglinerx {
             .map(|&index| PINNED.experts[index].id.as_str())
     }
 
-    /// The routes of `labels` over the loaded experts, or over `experts` when given (each must
-    /// be loaded), with `assignments` in place of the match by name when given.
-    pub fn routes(
+    /// The labels `labels` of one group, prepared once for all its windows: their prompt,
+    /// tokenized once, their routes over the loaded experts, or over `experts` when given (each
+    /// must be loaded), with `assignments` in place of the match by name when given, and the
+    /// probability cut of each label (`cuts`, one per label, from 0 to 1; the reference loader's
+    /// is 0.5).
+    pub fn query(
         &self,
         labels: &[String],
         experts: Option<&[String]>,
         assignments: Option<&Assignments>,
-    ) -> Result<Vec<Route>, ScanError> {
+        cuts: Vec<f32>,
+    ) -> Result<Query, ScanError> {
+        decode::check_cuts(&cuts, labels.len()).map_err(ScanError::Config)?;
         let active = match experts {
             None => self.loaded.clone(),
             Some(ids) => {
@@ -492,19 +516,14 @@ impl Mglinerx {
                 active
             }
         };
-        routing::routes(&PINNED, labels, &active, assignments).map_err(ScanError::Config)
-    }
-
-    /// Which expert and BIO tag supplements the shared span head for each label (`None`: the
-    /// shared head alone), as [`Self::routes`] routes them.
-    pub fn routing(
-        &self,
-        labels: &[String],
-        experts: Option<&[String]>,
-        assignments: Option<&Assignments>,
-    ) -> Result<Vec<Option<Assignment>>, ScanError> {
-        let routes = self.routes(labels, experts, assignments)?;
-        Ok(routing::describe(&PINNED, labels, &routes))
+        let routes =
+            routing::routes(&PINNED, labels, &active, assignments).map_err(ScanError::Config)?;
+        Ok(Query {
+            prompt: self.prompt(labels)?,
+            labels: labels.to_vec(),
+            routes,
+            cuts,
+        })
     }
 
     fn prompt(&self, labels: &[String]) -> Result<Prompt, ScanError> {
@@ -543,24 +562,23 @@ impl Mglinerx {
         Document { words, tokens }
     }
 
-    /// The windows over the words `words` of `document` for `labels`: word ranges of at most
-    /// `max_words` words that fit the model with the prompt, neighbours sharing up to `overlap`
-    /// words.
+    /// The windows over the words `words` of `document` for `query`: word ranges of at most
+    /// `max_words` words that fit the model with the query's prompt, neighbours sharing up to
+    /// `overlap` words.
     pub fn windows(
         &self,
         document: &Document,
         words: Range<usize>,
-        labels: &[String],
+        query: &Query,
         max_words: usize,
         overlap: usize,
     ) -> Result<Vec<Range<usize>>, ScanError> {
-        let prompt = self.prompt(labels)?;
         let counts: Vec<usize> = document.tokens[words.clone()]
             .iter()
             .map(Vec::len)
             .collect();
         Ok(
-            windows::plan(&counts, prompt.word_budget(), max_words, overlap)
+            windows::plan(&counts, query.prompt.word_budget(), max_words, overlap)
                 .map_err(ScanError::Config)?
                 .into_iter()
                 .map(|window| window.start + words.start..window.end + words.start)
@@ -568,15 +586,12 @@ impl Mglinerx {
         )
     }
 
-    /// The mentions of `document` at or above their label's cut (`cuts`, one per label), split
-    /// into windows as [`Self::windows`] and merged by score ([`decode::flat`]).
-    #[allow(clippy::too_many_arguments)]
+    /// The mentions of `text` for `query`, split into windows as [`Self::windows`] and merged by
+    /// score ([`decode::flat`]).
     pub fn predict_document(
         &self,
         text: &str,
-        labels: &[String],
-        routes: &[Route],
-        cuts: &[f32],
+        query: &Query,
         max_words: usize,
         overlap: usize,
         control: &ScanControl,
@@ -586,59 +601,53 @@ impl Mglinerx {
         for window in self.windows(
             &document,
             0..document.words.len(),
-            labels,
+            query,
             max_words,
             overlap,
         )? {
-            entities.extend(self.predict(&document, window, labels, routes, cuts, control)?);
+            entities.extend(self.predict(&document, window, query, control)?);
         }
         Ok(decode::flat(entities))
     }
 
-    /// The mentions of the words `window` of `document` for `labels` on `routes`
-    /// ([`Self::routes`]) at or above their label's probability cut (`cuts`, one per label, from
-    /// 0 to 1; the reference loader's is 0.5): byte offsets into the document's text, at most
-    /// one mention per word, in text order. Fails when the window does not fit the model
-    /// ([`Self::windows`] plans ones that do). In process the window waits for a place of the
-    /// L3 pool; the wait ends with `control`'s cancellation or deadline.
+    /// The mentions of the words `window` of `document` for `query`, each at or above its
+    /// label's cut: byte offsets into the document's text, at most one mention per word, in
+    /// text order. Fails when the window does not fit the model ([`Self::windows`] plans ones
+    /// that do). In process the window waits for a place of the L3 pool; the wait ends with
+    /// `control`'s cancellation or deadline.
     pub fn predict(
         &self,
         document: &Document,
         window: Range<usize>,
-        labels: &[String],
-        routes: &[Route],
-        cuts: &[f32],
+        query: &Query,
         control: &ScanControl,
     ) -> Result<Vec<Entity>, ScanError> {
-        let prompt = self.prompt(labels)?;
         let spans = &document.words[window.clone()];
         if spans.is_empty() {
             return Ok(Vec::new());
         }
         let pieces: Vec<&[u32]> = document.tokens[window].iter().map(Vec::as_slice).collect();
-        let collated = windows::collate(&prompt, self.specials, &pieces).ok_or_else(|| {
-            ScanError::Config(format!(
-                "the mGLiNERx window of {} words exceeds {} tokens; split the text into windows",
-                spans.len(),
-                windows::MAX_TOKENS
-            ))
-        })?;
+        let collated =
+            windows::collate(&query.prompt, self.specials, &pieces).ok_or_else(|| {
+                ScanError::Config(format!(
+                    "the mGLiNERx window of {} words exceeds {} tokens or holds a word without \
+                 tokens; split the text into windows",
+                    spans.len(),
+                    windows::MAX_TOKENS
+                ))
+            })?;
         let kept = match &self.graphs {
             GraphRunner::Local(sessions) => run(
                 &mut *sessions.checkout(control)?,
                 &self.loaded,
                 &collated,
-                labels.len(),
-                routes,
-                cuts,
+                query,
             ),
             GraphRunner::Caller(graphs) => run(
                 &mut **graphs.lock().unwrap_or_else(PoisonError::into_inner),
                 &self.loaded,
                 &collated,
-                labels.len(),
-                routes,
-                cuts,
+                query,
             ),
         }?;
         Ok(decode::flat(
@@ -646,7 +655,7 @@ impl Mglinerx {
                 .map(|((first, last, label), score)| Entity {
                     start: spans[first].start,
                     end: spans[last].end,
-                    label: labels[label].clone(),
+                    label: query.labels[label].clone(),
                     score,
                 })
                 .collect(),
@@ -659,10 +668,14 @@ fn run(
     graphs: &mut dyn Graphs,
     loaded: &[usize],
     collated: &Collated,
-    labels: usize,
-    routes: &[Route],
-    cuts: &[f32],
+    query: &Query,
 ) -> Result<decode::Scores, ScanError> {
+    let Query {
+        labels,
+        routes,
+        cuts,
+        ..
+    } = query;
     let words = collated.words.len();
     let outputs = graphs.shared(&SharedInputs::new(collated))?;
     let mut experts = Vec::with_capacity(routes.len());
@@ -675,7 +688,7 @@ fn run(
     }
     let shared = Shared {
         words,
-        labels,
+        labels: labels.len(),
         span_logits: &outputs.span_logits,
         presence: &outputs.presence,
         hidden: &outputs.hidden,
@@ -701,19 +714,10 @@ fn run(
     }
 }
 
-fn input(name: &str, shape: Vec<usize>, values: Vec<i64>) -> Result<(String, DynValue), ScanError> {
-    Ok((
-        name.to_string(),
-        Tensor::from_array((shape, values))
-            .map_err(inference)?
-            .into_dyn(),
-    ))
-}
-
-fn float_input(
+fn input<T: PrimitiveTensorElementType + Clone + std::fmt::Debug + 'static>(
     name: &str,
     shape: Vec<usize>,
-    values: Vec<f32>,
+    values: Vec<T>,
 ) -> Result<(String, DynValue), ScanError> {
     Ok((
         name.to_string(),
@@ -747,11 +751,11 @@ mod tests {
             "tokenizer.json".into(),
             "onnx/fp16/model.onnx".into(),
         ];
-        for id in routing::EXPERT_IDS {
+        for id in routing::EXPERT_IDS.iter() {
             expected.push(format!("onnx/fp16/{id}.onnx"));
             expected.push(format!("onnx/fusion/{id}.onnx"));
         }
-        assert_eq!(FILES.to_vec(), expected);
+        assert_eq!(*FILES, expected);
     }
 
     #[test]
@@ -762,14 +766,13 @@ mod tests {
             "tokenizer.json",
             "onnx/fp16/model.onnx",
         ];
-        assert_eq!(files_for(&[]), base);
+        assert_eq!(files_for(&[] as &[&str]), base);
         let experts = ["K".to_string(), "A".to_string()];
         let mut expected = base.to_vec();
         expected.extend(["onnx/fp16/A.onnx", "onnx/fusion/A.onnx"]);
         expected.extend(["onnx/fp16/K.onnx", "onnx/fusion/K.onnx"]);
         assert_eq!(files_for(&experts), expected);
-        let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
-        assert_eq!(files_for(&all), FILES);
+        assert_eq!(files_for(&routing::EXPERT_IDS[..]), *FILES);
     }
 
     /// Graphs that answer nothing: a model directory without graph files loads through them.
@@ -856,23 +859,40 @@ mod tests {
     #[ignore = "downloads the pinned mGLiNERx (FP16, every expert) into the model cache"]
     fn pinned_model_matches_the_reference_loader() {
         use serde_json::Value;
-        let all: Vec<String> = routing::EXPERT_IDS.map(String::from).to_vec();
-        let dir = crate::warmup::prepare_mglinerx_assets(
-            None,
-            &all,
-            &crate::WarmupOptions {
-                download: crate::DownloadPolicy::Missing,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let all: Vec<String> = routing::EXPERT_IDS
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        let dir = MGLINERX
+            .prepare(
+                &crate::warmup::model_cache_root(None).unwrap(),
+                &files_for(&all),
+                &crate::model_assets::PrepareOptions {
+                    download: crate::DownloadPolicy::Missing,
+                    generate: true,
+                    progress: None,
+                },
+            )
+            .unwrap();
         let model = Mglinerx::open(&dir, &all, Default::default(), Default::default()).unwrap();
+        assert_eq!(model.loaded().collect::<Vec<_>>(), *routing::EXPERT_IDS);
         let control = ScanControl::default();
-        assert_eq!(model.loaded().collect::<Vec<_>>(), routing::EXPERT_IDS);
         let reference: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/mglinerx_reference.json"))
                 .unwrap();
         assert_eq!(reference["revision"], MGLINERX.revision);
+        // One cut per label, each a probability, refused when the query is built.
+        for (cuts, error) in [
+            (vec![0.5, 0.5], "label cuts have 2 values, expected 1"),
+            (vec![f32::NAN], "label cuts are not finite"),
+            (vec![1.5], "a label cut must be from 0 to 1"),
+        ] {
+            let refused = model.query(&["person".into()], None, None, cuts);
+            assert!(
+                refused.err().unwrap().to_string().contains(error),
+                "{error}"
+            );
+        }
         let strings = |value: &Value| -> Vec<String> {
             value
                 .as_array()
@@ -924,29 +944,24 @@ mod tests {
                 );
             }
 
-            // Routing gives every label the reference's expert and tag.
-            let routes = model.routes(&labels, experts.as_deref(), None).unwrap();
-            let routing = model.routing(&labels, experts.as_deref(), None).unwrap();
+            // The reference loader's cut, for every label.
+            let query = model
+                .query(&labels, experts.as_deref(), None, vec![0.5; labels.len()])
+                .unwrap();
+            // Routing gives every label the reference's expert, at the BIO tag of its name.
+            let routing = routing::describe(&PINNED, &labels, &query.routes);
             for (label, route) in labels.iter().zip(&routing) {
-                let route = route
-                    .as_ref()
-                    .map_or(Value::Null, |a| serde_json::json!([a.expert, a.tag]));
-                assert_eq!(route, case["routes"][label], "{name}: {label}");
+                let expert = route.as_ref().map(|assignment| {
+                    assert_eq!(&assignment.tag, label, "{name}");
+                    assignment.expert.as_str()
+                });
+                assert_eq!(expert, case["routes"][label].as_str(), "{name}: {label}");
             }
 
             // The same mentions, with scores within the FP16 tolerance.
-            // The reference loader's cut, for every label.
-            let cuts = vec![0.5; labels.len()];
             let document = model.document(text);
             let found = model
-                .predict(
-                    &document,
-                    0..document.words.len(),
-                    &labels,
-                    &routes,
-                    &cuts,
-                    &control,
-                )
+                .predict(&document, 0..document.words.len(), &query, &control)
                 .unwrap();
             let expected = case["spans"].as_array().unwrap();
             assert_eq!(found.len(), expected.len(), "{name}: {found:?}");
@@ -968,11 +983,11 @@ mod tests {
             }
             // One window of the whole text gives the same mentions.
             let whole = model
-                .predict_document(text, &labels, &routes, &cuts, 256, 32, &control)
+                .predict_document(text, &query, 256, 32, &control)
                 .unwrap();
             assert_eq!(whole, found, "{name}");
             if name == "english_contact" {
-                long_documents_are_read_in_windows(&model, text, &labels, &routes, &found);
+                long_documents_are_read_in_windows(&model, text, &query, &found);
             }
         }
     }
@@ -982,27 +997,18 @@ mod tests {
     fn long_documents_are_read_in_windows(
         model: &Mglinerx,
         text: &str,
-        labels: &[String],
-        routes: &[Route],
+        query: &Query,
         once: &[Entity],
     ) {
         let copies = 40;
         let long = vec![text; copies].join(" ");
         let document = model.document(&long);
         let windows = model
-            .windows(&document, 0..document.words.len(), labels, 64, 16)
+            .windows(&document, 0..document.words.len(), query, 64, 16)
             .unwrap();
         assert!(windows.len() > copies / 2, "{} windows", windows.len());
         let found = model
-            .predict_document(
-                &long,
-                labels,
-                routes,
-                &vec![0.5; labels.len()],
-                64,
-                16,
-                &ScanControl::default(),
-            )
+            .predict_document(&long, query, 64, 16, &ScanControl::default())
             .unwrap();
         let expected: std::collections::HashSet<(&str, &str)> = once
             .iter()

@@ -19,6 +19,7 @@ def redact(
     attack classes such as `injection` stay in the text unless named. A category may be spelled
     as in the config or as in the report (`dynamic_pii` or `dynamic-pii`); an unknown one is a
     `ValueError`.
+
     `report` must come from scanning exactly `text`; otherwise `ValueError`. `{label}` in
     `replacement` stands for the span's label. Overlapping spans become one replacement with the
     label of the span that starts first (the longer one on a tie), so no finding is left half

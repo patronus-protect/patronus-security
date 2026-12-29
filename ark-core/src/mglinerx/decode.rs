@@ -110,10 +110,12 @@ fn cut_logit(cut: f32) -> f64 {
 }
 
 /// One probability cut per label (`cuts`), each from 0 to 1.
-fn check_cuts(cuts: &[f32], labels: usize) -> Result<(), String> {
+pub(crate) fn check_cuts(cuts: &[f32], labels: usize) -> Result<(), String> {
     check_len("label cuts", cuts, labels)?;
     match cuts.iter().find(|cut| !(0.0..=1.0).contains(*cut)) {
-        Some(cut) => Err(format!("a label cut must be from 0 to 1, got {cut}")),
+        Some(cut) => Err(format!(
+            "mGLiNERx: a label cut must be from 0 to 1, got {cut}"
+        )),
         None => Ok(()),
     }
 }
@@ -297,14 +299,15 @@ pub fn apply_head(
         .into_iter()
         .filter(|((_, _, label), _)| !owned.contains(label))
         .collect();
+    // Compared as logits, as the shared head's spans are: a cut of 1 keeps nothing, even
+    // where the sigmoid rounds to 1 in f32.
     for (&(a, b, tag), &logit) in candidates.keys.iter().zip(logits) {
-        let score = sigmoid(logit);
         let label = route.cols[tag].filter(|&label| {
             cuts.get(label)
-                .is_some_and(|&cut| f64::from(score) >= f64::from(cut))
+                .is_some_and(|&cut| f64::from(logit) >= cut_logit(cut))
         });
         if let Some(label) = label {
-            kept.insert((a, b, label), score);
+            kept.insert((a, b, label), sigmoid(logit));
         }
     }
     Ok(kept)
@@ -312,7 +315,7 @@ pub fn apply_head(
 
 /// The reference's `protected`: shared spans of labels no expert owns, shared spans at 0.9 or
 /// more and those an expert's BIO tags agree with are anchors; a fused span stays only when it
-/// overlaps no anchor.
+/// overlaps no anchor. Linear in the spans: each is checked against the anchored words.
 pub fn protected(
     raw: &Scores,
     bio: &BTreeSet<Span>,
@@ -326,9 +329,26 @@ pub fn protected(
         })
         .map(|(&span, &score)| (span, score))
         .collect();
+    // `covered[w]` counts the anchored words before word `w`: a span overlaps an anchor when
+    // its words hold one.
+    let words = anchors.keys().map(|&(_, b, _)| b + 1).max().unwrap_or(0);
+    let mut starts = vec![0_i64; words + 1];
+    for &(a, b, _) in anchors.keys() {
+        starts[a] += 1;
+        starts[b + 1] -= 1;
+    }
+    let mut covered = Vec::with_capacity(words + 1);
+    let (mut depth, mut count) = (0_i64, 0_usize);
+    covered.push(0);
+    for start in &starts[..words] {
+        depth += start;
+        count += usize::from(depth > 0);
+        covered.push(count);
+    }
+    let anchored = |a: usize, b: usize| a < words && covered[(b + 1).min(words)] > covered[a];
     let mut kept = anchors.clone();
     for (span, score) in merged {
-        if !anchors.keys().any(|&(a, b, _)| a <= span.1 && span.0 <= b) {
+        if !anchored(span.0, span.1) {
             kept.insert(span, score);
         }
     }
@@ -629,6 +649,53 @@ mod tests {
         // A BIO agreement makes an owned shared span an anchor too.
         let kept = protected(&raw, &BTreeSet::from([(5, 6, 1)]), merged, &owned);
         assert!(kept.contains_key(&(5, 6, 1)) && !kept.contains_key(&(5, 7, 1)));
+    }
+
+    proptest::proptest! {
+        /// The linear overlap check keeps what checking every anchor keeps.
+        #[test]
+        fn protection_matches_the_pairwise_check(
+            raw in proptest::collection::vec(((0usize..40, 0usize..6, 0usize..3), 0.0f32..1.0), 0..30),
+            merged in proptest::collection::vec(((0usize..40, 0usize..30, 0usize..3), 0.0f32..1.0), 0..30),
+        ) {
+            let spans = |items: Vec<((usize, usize, usize), f32)>| -> Scores {
+                items.into_iter().map(|((a, width, label), score)| ((a, a + width, label), score)).collect()
+            };
+            let (raw, merged) = (spans(raw), spans(merged));
+            let owned = HashSet::from([1, 2]);
+            let anchors: Scores = raw
+                .iter()
+                .filter(|(span, &score)| !owned.contains(&span.2) || f64::from(score) >= 0.9)
+                .map(|(&span, &score)| (span, score))
+                .collect();
+            let mut expected = anchors.clone();
+            for (&span, &score) in &merged {
+                if !anchors.keys().any(|&(a, b, _)| a <= span.1 && span.0 <= b) {
+                    expected.insert(span, score);
+                }
+            }
+            proptest::prop_assert_eq!(protected(&raw, &BTreeSet::new(), merged, &owned), expected);
+        }
+    }
+
+    #[test]
+    fn a_fused_score_meets_its_cut_as_a_logit() {
+        let route = Route {
+            expert: 0,
+            cols: vec![Some(0)],
+        };
+        let candidates = Candidates {
+            keys: vec![(0, 0, 0), (1, 1, 0)],
+            ..Candidates::default()
+        };
+        // 30 rounds to probability 1 in f32; a cut of 1 still keeps nothing.
+        let kept = apply_head(Scores::new(), &candidates, &[30.0, 0.0], &route, &[1.0]).unwrap();
+        assert!(kept.is_empty());
+        let kept = apply_head(Scores::new(), &candidates, &[30.0, 0.0], &route, &[0.5]).unwrap();
+        assert_eq!(
+            kept.keys().copied().collect::<Vec<_>>(),
+            [(0, 0, 0), (1, 1, 0)]
+        );
     }
 
     #[test]

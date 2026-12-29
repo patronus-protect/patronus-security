@@ -1,7 +1,7 @@
 //! Models behind a private Triton server (`wolf.triton`): its HTTP V2 client
 //! ([`TritonClient`]) and Wolf's logits on the model Triton serves for the configured Wolf
 //! model and precision, built for the model card's 2048-token windows ([`RemoteWolf`]).
-use super::{TritonConfig, WolfConfig, WolfManifest, WOLF_TRITON};
+use super::{TritonConfig, TritonVars, WolfConfig, WolfManifest, WOLF_TRITON};
 use crate::{ScanControl, ScanError};
 use serde::Deserialize;
 use serde_json::json;
@@ -24,9 +24,9 @@ pub fn wolf_triton_model(spec: &super::WolfModelSpec, precision: &str) -> String
     )
 }
 
-/// The HTTP V2 client of Wolf's Triton server (`wolf.triton`), which serves Wolf and,
-/// in Ark, the layered NTDB engine. Requests run on their own thread, so a cancelled or timed-out
-/// scan stops waiting at once.
+/// The HTTP V2 client of a Triton server: Wolf's (`wolf.triton`), which serves Wolf and, in Ark,
+/// the layered NTDB engine, or another one ([`Self::at`]). Requests run on their own thread, so
+/// a cancelled or timed-out scan stops waiting at once.
 #[derive(Clone)]
 pub struct TritonClient {
     agent: ureq::Agent,
@@ -34,18 +34,22 @@ pub struct TritonClient {
     timeout: Duration,
 }
 
-/// One input tensor of a Triton request, `[rows, width]` row-major.
+/// One input tensor of a Triton request, row-major: `[rows, width]` in [`TritonClient::infer`],
+/// of its own shape in [`TritonClient::infer_tensors`].
 pub enum TritonInput<'a> {
     Int64(&'a str, &'a [i64]),
     Fp32(&'a str, &'a [f32]),
 }
 
-/// The outputs of a Triton response, each `[rows, width]` as the request asked for it. Each is
-/// taken once, by name, as its datatype: INT64 as exact integers, FP32 as finite numbers.
+/// The outputs of a Triton response, each with the number of values the request asked for:
+/// `[rows, width]` from [`TritonClient::infer`], of any shape holding them from
+/// [`TritonClient::infer_tensors`]. Each is taken once, by name, as its datatype: INT64 as exact
+/// integers, FP32 as finite numbers.
 pub struct TritonOutputs {
     model: String,
-    rows: usize,
-    /// Each output with the values per row the request asked for.
+    /// The rows each output has, when the request was one of rows.
+    rows: Option<usize>,
+    /// Each output with the values the request asked for.
     outputs: Vec<(Output, usize)>,
 }
 
@@ -78,12 +82,13 @@ impl TritonOutputs {
             .ok_or_else(|| {
                 inference_error(format!("missing Triton output {name} of {}", self.model))
             })?;
-        let (output, width) = self.outputs.swap_remove(index);
+        let (output, values) = self.outputs.swap_remove(index);
         let invalid = || inference_error(format!("invalid Triton output {name} of {}", self.model));
-        if output.datatype != datatype
-            || output.shape != [self.rows, width]
-            || output.data.len() != self.rows * width
-        {
+        let shaped = match self.rows {
+            Some(rows) => output.shape == [rows, values / rows],
+            None => output.shape.iter().product::<usize>() == values,
+        };
+        if output.datatype != datatype || !shaped || output.data.len() != values {
             return Err(invalid());
         }
         output
@@ -99,7 +104,13 @@ impl TritonClient {
     /// The client of the Triton server of `config` (Wolf's, [`WOLF_TRITON`]), `None` when Wolf
     /// runs in process ([`TritonConfig::endpoint`]).
     pub fn new(config: &TritonConfig) -> Result<Option<Self>, ScanError> {
-        let Some(endpoint) = config.endpoint(&WOLF_TRITON)? else {
+        Self::at(config, &WOLF_TRITON)
+    }
+
+    /// The client of the Triton server `config` names for `vars`, `None` when its model runs in
+    /// process ([`TritonConfig::endpoint`]).
+    pub fn at(config: &TritonConfig, vars: &TritonVars) -> Result<Option<Self>, ScanError> {
+        let Some(endpoint) = config.endpoint(vars)? else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -144,33 +155,83 @@ impl TritonClient {
         outputs: &[(&str, usize)],
         control: &ScanControl,
     ) -> Result<TritonOutputs, ScanError> {
-        control.check()?;
         if rows == 0 || rows > TRITON_MAX_ROWS {
             return Err(inference_error(format!(
                 "a Triton request carries 1 to {TRITON_MAX_ROWS} rows, not {rows}"
             )));
         }
-        let inputs = inputs
+        let shapes = inputs
             .iter()
             .map(|input| {
-                let (name, datatype, data, len) = match input {
-                    TritonInput::Int64(name, data) => (*name, "INT64", json!(data), data.len()),
-                    TritonInput::Fp32(name, data) => (*name, "FP32", json!(data), data.len()),
-                };
+                let (name, len) = input.name_and_len();
                 if len % rows != 0 {
                     return Err(inference_error(format!(
                         "Triton input {name} does not split into {rows} rows"
                     )));
                 }
-                Ok(json!({"name": name, "shape": [rows, len / rows], "datatype": datatype, "data": data}))
+                Ok([rows, len / rows])
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let inputs: Vec<_> = inputs
+            .iter()
+            .zip(&shapes)
+            .map(|(input, shape)| (input, &shape[..]))
+            .collect();
+        let outputs: Vec<_> = outputs
+            .iter()
+            .map(|&(name, width)| (name, rows * width))
+            .collect();
+        self.send(model, Some(rows), &inputs, &outputs, control)
+    }
+
+    /// Version 1 of `model` on `inputs`, each of its own shape, with the `outputs` asked for by
+    /// name and number of values, of any shape that holds them. The response is checked as in
+    /// [`Self::infer`].
+    pub fn infer_tensors(
+        &self,
+        model: &str,
+        inputs: &[(&TritonInput<'_>, &[usize])],
+        outputs: &[(&str, usize)],
+        control: &ScanControl,
+    ) -> Result<TritonOutputs, ScanError> {
+        for (input, shape) in inputs {
+            let (name, len) = input.name_and_len();
+            if shape.iter().product::<usize>() != len {
+                return Err(inference_error(format!(
+                    "Triton input {name} does not have the shape {shape:?}"
+                )));
+            }
+        }
+        self.send(model, None, inputs, outputs, control)
+    }
+
+    /// The request of [`Self::infer`] and [`Self::infer_tensors`]: `outputs` by their number of
+    /// values, of `rows` rows when the request is one of rows.
+    fn send(
+        &self,
+        model: &str,
+        rows: Option<usize>,
+        inputs: &[(&TritonInput<'_>, &[usize])],
+        outputs: &[(&str, usize)],
+        control: &ScanControl,
+    ) -> Result<TritonOutputs, ScanError> {
+        control.check()?;
+        let inputs: Vec<_> = inputs
+            .iter()
+            .map(|(input, shape)| {
+                let (name, datatype, data) = match input {
+                    TritonInput::Int64(name, data) => (*name, "INT64", json!(data)),
+                    TritonInput::Fp32(name, data) => (*name, "FP32", json!(data)),
+                };
+                json!({"name": name, "shape": shape, "datatype": datatype, "data": data})
+            })
+            .collect();
         let requested: Vec<_> = outputs
             .iter()
             .map(|(name, _)| json!({"name": name}))
             .collect();
         let body = json!({"inputs": inputs, "outputs": requested}).to_string();
-        let limit = response_limit(rows * outputs.iter().map(|(_, width)| width).sum::<usize>());
+        let limit = response_limit(outputs.iter().map(|(_, values)| values).sum::<usize>());
         let remaining = control
             .deadline()
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
@@ -208,6 +269,15 @@ impl TritonClient {
             })
             .map_err(inference_error)?;
         await_response(receiver, control)?.validate(model, rows, outputs)
+    }
+}
+
+impl TritonInput<'_> {
+    fn name_and_len(&self) -> (&str, usize) {
+        match self {
+            TritonInput::Int64(name, data) => (name, data.len()),
+            TritonInput::Fp32(name, data) => (name, data.len()),
+        }
     }
 }
 
@@ -320,11 +390,11 @@ struct Output {
 
 impl InferResponse {
     /// The outputs, when the response is of version 1 of `model` and gives each of the
-    /// `requested` outputs once and nothing else.
+    /// `requested` outputs (name, number of values) once and nothing else.
     fn validate(
         self,
         model: &str,
-        rows: usize,
+        rows: Option<usize>,
         requested: &[(&str, usize)],
     ) -> Result<TritonOutputs, ScanError> {
         let once = |name: &str| self.outputs.iter().filter(|o| o.name == name).count() == 1;
@@ -337,13 +407,13 @@ impl InferResponse {
         {
             return Err(unexpected());
         }
-        // Each output with its requested width; one not requested is refused.
+        // Each output with its requested number of values; one not requested is refused.
         let outputs = self
             .outputs
             .into_iter()
             .map(|output| {
-                let (_, width) = requested.iter().find(|(name, _)| *name == output.name)?;
-                Some((output, *width))
+                let (_, values) = requested.iter().find(|(name, _)| *name == output.name)?;
+                Some((output, *values))
             })
             .collect::<Option<_>>()
             .ok_or_else(unexpected)?;
@@ -387,15 +457,20 @@ mod tests {
     const LOGITS: (&str, usize) = ("logits", 2);
     const LAYER: (&str, usize) = ("exit_layer", 1);
 
+    /// The outputs of `response` to a request of `rows` rows of `outputs` (name, width).
     fn validate(
         response: serde_json::Value,
         model: &str,
         rows: usize,
         outputs: &[(&str, usize)],
     ) -> Result<TritonOutputs, ScanError> {
+        let outputs: Vec<_> = outputs
+            .iter()
+            .map(|&(name, width)| (name, rows * width))
+            .collect();
         serde_json::from_value::<InferResponse>(response)
             .unwrap()
-            .validate(model, rows, outputs)
+            .validate(model, Some(rows), &outputs)
     }
 
     /// The FP32 logits of a response of `model` asked for `rows` rows of [`LOGITS`].
@@ -615,6 +690,60 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Triton model wolf: HTTP 400"), "{error}");
+    }
+
+    /// A request of tensors of their own shapes: each input must have the values of its shape,
+    /// and each output the number of values asked for, in a shape that holds them.
+    #[test]
+    fn tensors_of_any_shape_are_sent_and_checked_by_their_values() {
+        let reply = |shape: serde_json::Value, values: usize| {
+            json!({"model_name": "shared", "model_version": "1", "outputs": [
+                {"name": "tail", "datatype": "FP32", "shape": shape, "data": vec![0.5; values]}
+            ]})
+            .to_string()
+        };
+        let infer = |reply: String, shape: &[usize]| {
+            client(one_reply_server("200 OK", reply).0)
+                .infer_tensors(
+                    "shared",
+                    &[(&TritonInput::Int64("input_ids", &[1, 7, 8, 2]), shape)],
+                    &[("tail", 6)],
+                    &ScanControl::default(),
+                )?
+                .fp32("tail")
+        };
+        assert_eq!(
+            infer(reply(json!([1, 2, 3]), 6), &[1, 4]).unwrap(),
+            [0.5; 6]
+        );
+        assert_eq!(infer(reply(json!([6]), 6), &[4]).unwrap(), [0.5; 6]);
+        for (shape, values) in [(json!([1, 2, 2]), 6), (json!([7]), 6), (json!([5]), 5)] {
+            assert!(infer(reply(shape, values), &[1, 4]).is_err());
+        }
+        let error = infer(reply(json!([6]), 6), &[1, 5])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not have the shape [1, 5]"), "{error}");
+    }
+
+    #[test]
+    fn a_client_serves_the_server_of_its_vars() {
+        let vars = TritonVars {
+            key: "test.triton",
+            url: "PATRONUS_TEST_TRITON_URL_UNSET",
+            timeout_ms: "PATRONUS_TEST_TRITON_TIMEOUT_MS_UNSET",
+            default_timeout_ms: 1_000,
+        };
+        assert!(TritonClient::at(&TritonConfig::default(), &vars)
+            .unwrap()
+            .is_none());
+        let config = TritonConfig {
+            url: Some("http://triton.test:8000/".into()),
+            timeout_ms: None,
+        };
+        let client = TritonClient::at(&config, &vars).unwrap().unwrap();
+        assert_eq!(client.endpoint, "http://triton.test:8000");
+        assert_eq!(client.timeout, Duration::from_secs(1));
     }
 
     #[test]

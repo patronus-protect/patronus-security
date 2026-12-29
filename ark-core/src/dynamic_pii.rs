@@ -5,11 +5,11 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 
+use crate::scan_request::inference_label;
 #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 use crate::RemovedExecutionGate;
 use crate::{
     deprecation::map_without_removed_keys,
-    gliner_inference_label,
     mglinerx::{
         routing::{self, PINNED},
         Assignment, Assignments,
@@ -33,8 +33,10 @@ use crate::{
 /// terminal result (including L2 results that do not promote), instead of
 /// resolving against an interim L2 class. Conditional gates on `dynamic-pii`
 /// decide whether it runs; it waits for the pipelines they read as well. Ark Core's scanner
-/// has no L3 queue: it reads the results of the scan's categories once they are decided, and
-/// ignores `queue_timeout_ms`.
+/// has no L3 queue and no job budget: it reads the results of the scan's categories once they
+/// are decided, and ignores the timeouts (`timeout_ms`, `queue_timeout_ms`,
+/// `timeout_per_chunk_ms`, `max_timeout_ms`), which bound Ark's L3 jobs; a scan's
+/// `ScanControl` bounds it.
 pub struct DynamicPiiConfig {
     /// Canonical entity labels; mGLiNERx receives underscores as spaces in this order.
     pub labels: Vec<String>,
@@ -213,10 +215,12 @@ impl DynamicPiiConfig {
         union_experts(&self.experts, &self.conditional_experts)
     }
 
-    /// Drop the experts `allowed` refuses (their `models` gate, `mglinerx:<id>`, is off) from
-    /// `experts`, `conditional_experts` and `assignments`: a label assigned to one falls back to
-    /// the shared span head.
-    pub fn without_gated_experts(mut self, allowed: impl Fn(&str) -> bool) -> Self {
+    /// Drop the experts whose `models` gate (`mglinerx:<id>`) `gates` turns off from `experts`,
+    /// `conditional_experts` and `assignments`: a label assigned to one falls back to the
+    /// shared span head.
+    pub fn without_experts_gated_by(mut self, gates: &crate::cascade::ScanGateMatrix) -> Self {
+        let allowed =
+            |expert: &str| gates.allows_model(&crate::mglinerx::routing::expert_gate(expert));
         self.experts.retain(|expert| allowed(expert));
         for rule in &mut self.conditional_experts {
             rule.experts.retain(|expert| allowed(expert));
@@ -257,7 +261,7 @@ impl DynamicPiiConfig {
                 .filter(|(label, assignment)| {
                     self.labels.contains(label) && self.experts.contains(&assignment.expert)
                 })
-                .map(|(label, assignment)| (gliner_inference_label(label), assignment.clone()))
+                .map(|(label, assignment)| (inference_label(label), assignment.clone()))
                 .collect()
         })
     }
@@ -398,29 +402,30 @@ impl DynamicPiiConfig {
     pub fn inference_labels(&self) -> Vec<String> {
         self.labels
             .iter()
-            .map(|label| gliner_inference_label(label))
+            .map(|label| inference_label(label))
             .collect()
     }
 
     /// The configured label of a label mGLiNERx returned.
-    pub fn canonical_label_for(&self, inference_label: &str) -> Option<&str> {
+    pub fn canonical_label_for(&self, model_label: &str) -> Option<&str> {
         self.labels
             .iter()
-            .find(|label| gliner_inference_label(label) == inference_label)
+            .find(|label| inference_label(label) == model_label)
             .map(String::as_str)
     }
 
-    /// How many windows of `chunk_size_words` cover `text`.
+    /// How many windows of `chunk_size_words` cover `text`, as
+    /// [`crate::mglinerx::windows::plan`] plans them before the words are tokenized: by words
+    /// alone, so a window the token budget splits counts once.
     pub fn planned_chunk_count(&self, text: &str) -> usize {
         let words = crate::mglinerx::words::split(text).len();
-        if words == 0 {
-            return 0;
-        }
-        if words <= self.chunk_size_words {
-            return 1;
-        }
-        let step = self.chunk_size_words - self.chunk_overlap_words;
-        1 + (words - self.chunk_size_words).div_ceil(step)
+        crate::mglinerx::windows::plan(
+            &vec![0; words],
+            0,
+            self.chunk_size_words,
+            self.chunk_overlap_words,
+        )
+        .map_or(0, |windows| windows.len())
     }
 
     /// The inference budget of `text`: `timeout_ms`, or more per planned window, at most
@@ -535,7 +540,8 @@ pub struct DynamicPiiRun {
 }
 
 /// The result of category `dynamic-pii` on `text`: the mentions `spans` (at or above their
-/// thresholds) merged ([`merge_pii_spans`]) and filtered by the post-prediction hooks; class
+/// thresholds, as [`crate::mglinerx::Runtime::infer`] merged them) filtered by the
+/// post-prediction hooks; class
 /// `entities` with the best score, or `no_entities`; the best score per label; and one L3 layer
 /// whose details list the labels, each group of `groups` with its experts, routing and ranges,
 /// the `activated` conditional label rules and how the run went.
@@ -547,11 +553,7 @@ pub fn dynamic_pii_result(
     spans: Vec<EvidenceSpan>,
     run: DynamicPiiRun,
 ) -> NativeResult {
-    let spans = crate::post_prediction::filter_evidence(
-        SecurityCategory::DynamicPii,
-        text,
-        merge_pii_spans(spans),
-    );
+    let spans = crate::post_prediction::filter_evidence(SecurityCategory::DynamicPii, text, spans);
     let confidence = spans
         .iter()
         .map(|span| span.score)
@@ -653,29 +655,6 @@ pub fn dynamic_pii_result(
         label_scores,
         decision: None,
     }
-}
-
-/// `spans` in text order, of overlapping mentions with the same label only the best (highest
-/// score, then longest): mentions of several groups or windows merge, and mentions with
-/// different labels stay side by side.
-pub fn merge_pii_spans(mut spans: Vec<EvidenceSpan>) -> Vec<EvidenceSpan> {
-    spans.sort_by(|left, right| {
-        right.score.total_cmp(&left.score).then_with(|| {
-            (right.end_byte - right.start_byte).cmp(&(left.end_byte - left.start_byte))
-        })
-    });
-    let mut selected = Vec::new();
-    for span in spans {
-        if selected.iter().all(|existing: &EvidenceSpan| {
-            existing.label != span.label
-                || span.end_byte <= existing.start_byte
-                || span.start_byte >= existing.end_byte
-        }) {
-            selected.push(span);
-        }
-    }
-    selected.sort_by_key(|span| (span.start_byte, span.end_byte));
-    selected
 }
 
 #[cfg(test)]
@@ -904,6 +883,66 @@ mod tests {
         assert!(error.contains("not loaded"), "{error}");
     }
 
+    proptest::proptest! {
+        /// A caller's ceiling: whatever experts a config, its gates and a request name, a
+        /// resolved request runs only experts the scanner loads, and none its gates switch off.
+        #[test]
+        fn a_request_runs_only_loaded_experts_its_gates_allow(
+            configured in proptest::bits::u16::ANY,
+            conditional in proptest::bits::u16::ANY,
+            gated_off in proptest::bits::u16::ANY,
+            requested in proptest::option::of(proptest::bits::u16::ANY),
+            requested_conditional in proptest::bits::u16::ANY,
+        ) {
+            let ids = &*crate::mglinerx::routing::EXPERT_IDS;
+            let pick = |mask: u16| -> Vec<String> {
+                ids.iter()
+                    .take(16)
+                    .enumerate()
+                    .filter(|(index, _)| mask >> index & 1 == 1)
+                    .map(|(_, id)| id.to_string())
+                    .collect()
+            };
+            let rule = |experts: Vec<String>| DynamicPiiConditionalExperts {
+                experts,
+                when: DynamicPiiResultCondition {
+                    pipeline: "injection".into(),
+                    results: vec!["attack".into()],
+                },
+            };
+            let config = DynamicPiiConfig {
+                labels: vec!["person".into()],
+                experts: pick(configured),
+                conditional_experts: Some(pick(conditional))
+                    .filter(|experts| !experts.is_empty())
+                    .map(rule)
+                    .into_iter()
+                    .collect(),
+                ..DynamicPiiConfig::default()
+            };
+            let off = pick(gated_off);
+            let gates = off.iter().fold(crate::cascade::ScanGateMatrix::default(), |gates, id| {
+                gates.with_model(crate::mglinerx::routing::expert_gate(id), false)
+            });
+            let gated = config.without_experts_gated_by(&gates);
+            let loaded = gated.loaded_experts();
+            proptest::prop_assert!(loaded.iter().all(|expert| !off.contains(expert)));
+            let mut request = serde_json::json!({"labels": ["person"]});
+            if let Some(mask) = requested {
+                request["experts"] = serde_json::json!(pick(mask));
+            }
+            let extra = pick(requested_conditional);
+            if !extra.is_empty() {
+                request["conditional_experts"] = serde_json::to_value([rule(extra)]).unwrap();
+            }
+            if let Ok(resolved) = gated.with_request(serde_json::from_value(request).unwrap()) {
+                for expert in resolved.loaded_experts() {
+                    proptest::prop_assert!(loaded.contains(&expert), "{expert} is not loaded");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_gated_off_expert_never_runs_and_its_labels_fall_back_to_the_shared_head() {
         let config = DynamicPiiConfig {
@@ -941,7 +980,10 @@ mod tests {
             routing(&by_name)[0],
             ("person".to_string(), Some("A".to_string()))
         );
-        let gated = config.without_gated_experts(|expert| expert != "I" && expert != "K");
+        let gates = crate::cascade::ScanGateMatrix::default()
+            .with_model(crate::mglinerx::routing::expert_gate("I"), false)
+            .with_model(crate::mglinerx::routing::expert_gate("K"), false);
+        let gated = config.without_experts_gated_by(&gates);
         assert_eq!(gated.loaded_experts(), ["A"]);
         assert!(gated.conditional_experts.is_empty());
         assert_eq!(gated.assignments, Some(Assignments::new()));
@@ -1040,27 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn merging_keeps_overlapping_hypotheses_with_distinct_labels() {
-        let spans = super::merge_pii_spans(vec![
-            span("person", "Alexandr Stone", 0.91),
-            span("legal_party", "Alexandr Stone", 0.85),
-        ]);
-        assert_eq!(spans.len(), 2);
-        assert_eq!(spans[0].label, "person");
-        assert_eq!(spans[1].label, "legal_party");
-    }
-
-    #[test]
-    fn merging_keeps_highest_scoring_duplicate_across_inference_groups() {
-        let spans = super::merge_pii_spans(vec![
-            span("person", "Alexandr Stone", 0.72),
-            span("person", "Alexandr Stone", 0.91),
-        ]);
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].score, 0.91);
-    }
-
-    #[test]
     fn a_result_lists_its_groups_routing_and_best_score_per_label() {
         let config = experts_config();
         let resolution = config.resolve(&HashMap::new(), &HashMap::new()).unwrap();
@@ -1074,7 +1095,7 @@ mod tests {
             &config,
             &resolution.inference_groups,
             &resolution.activated_conditional_rules,
-            vec![birthday, person.clone(), person],
+            vec![birthday, person],
             super::DynamicPiiRun {
                 model: "mglinerx".into(),
                 model_path: "/models/mglinerx".into(),

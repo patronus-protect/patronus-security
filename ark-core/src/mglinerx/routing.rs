@@ -10,14 +10,20 @@ use std::{
     sync::LazyLock,
 };
 
-/// The experts of the pinned model, in the order of its `experts.json`.
-pub const EXPERT_IDS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K"];
-
-/// The `experts.json` of the pinned revision (`MGLINERX`): a config names
-/// experts and BIO tags from it before any model file is there, and the engine refuses a model
-/// directory whose inventory differs.
+/// The experts and BIO tags of the pinned revision's `experts.json` (`MGLINERX`): a config
+/// names experts and BIO tags from it before any model file is there, and the engine refuses a
+/// model directory whose inventory differs.
 pub static PINNED: LazyLock<Inventory> = LazyLock::new(|| {
     serde_json::from_str(include_str!("experts.json")).expect("the pinned experts.json parses")
+});
+
+/// The ids of the pinned experts ([`PINNED`]), in the order of its `experts.json`.
+pub static EXPERT_IDS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    PINNED
+        .experts
+        .iter()
+        .map(|expert| expert.id.as_str())
+        .collect()
 });
 
 /// The `models` gate key of expert `id` (`mglinerx:<id>`): `false` keeps the expert from
@@ -410,8 +416,10 @@ pub(crate) mod tests {
 
     #[test]
     fn the_pinned_inventory_lists_the_expert_ids_in_order() {
-        let ids: Vec<&str> = PINNED.experts.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, EXPERT_IDS);
+        assert_eq!(
+            *EXPERT_IDS,
+            ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K"]
+        );
         assert_eq!(expert_gate("K"), "mglinerx:K");
     }
 

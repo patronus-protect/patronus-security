@@ -352,7 +352,7 @@ impl DynamicPiiRequestConfig {
         }
         let mut inference_labels = HashMap::new();
         for label in &possible_labels {
-            let inference_label = gliner_inference_label(label);
+            let inference_label = inference_label(label);
             if let Some(existing) = inference_labels.insert(inference_label.clone(), label) {
                 return Err(format!(
                     "dynamic-pii labels {existing:?} and {label:?} both map to mGLiNERx label {inference_label:?}"
@@ -410,7 +410,7 @@ impl DynamicPiiRequestConfig {
 }
 
 /// mGLiNERx, like every GLiNER model, receives a canonical label with underscores as spaces.
-pub fn gliner_inference_label(label: &str) -> String {
+pub(crate) fn inference_label(label: &str) -> String {
     label.replace('_', " ")
 }
 
@@ -453,7 +453,7 @@ fn normalize_experts(
     {
         return Err(format!(
             "dynamic-pii {name} names unknown expert {unknown:?}; the experts are {:?}",
-            crate::mglinerx::EXPERT_IDS
+            *crate::mglinerx::EXPERT_IDS
         ));
     }
     let mut seen = HashSet::new();

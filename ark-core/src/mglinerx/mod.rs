@@ -5,10 +5,11 @@
 //! BIO tag of a running expert (or that an assignment gives one) is scored by that expert
 //! together with the span head; every other label by the span head alone. The words are
 //! tokenized once with the shared mmBERT tokenizer, and the graphs run in process or through
-//! a caller's [`Graphs`], such as a Triton client. [`Runtime`] runs the groups of a dynamic PII
-//! config ([`crate::DynamicPiiConfig`]) on it, for Ark's gateway and Ark Core's scanner. The decoding ports the published
-//! reference loader (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision. It decodes
-//! at each label's threshold, 0 to 1; at the reference's 0.5 it matches the reference loader.
+//! a caller's [`Graphs`], such as a Triton client. The labels of one group are prepared once
+//! for all its windows ([`Query`]). [`Runtime`] runs the groups of a dynamic PII config
+//! ([`crate::DynamicPiiConfig`]) on it, for Ark's gateway and Ark Core's scanner. The decoding ports the published reference loader
+//! (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision. It decodes at each label's
+//! cut, 0 to 1; at the reference's 0.5 it matches the reference loader.
 //!
 //! The model-free parts (words, routing, prompt, windows and decoding) build without the
 //! `wolf` feature; the ONNX engine ([`Mglinerx`]) and its pin ([`MGLINERX`]) need it.
@@ -21,7 +22,7 @@ pub mod words;
 mod engine;
 #[cfg(feature = "wolf")]
 pub use engine::{
-    files_for, Document, Graphs, Mglinerx, SharedInputs, SharedOutputs, FILES, MGLINERX,
+    files_for, Document, Graphs, Mglinerx, Query, SharedInputs, SharedOutputs, FILES, MGLINERX,
 };
 #[cfg(feature = "wolf")]
 mod runtime;
