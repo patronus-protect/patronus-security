@@ -13,6 +13,8 @@ use std::{
 };
 
 use super::{decode::flat, Assignments, Entity, Mglinerx, Query, MGLINERX};
+use crate::detectors::evidence::CharIndex;
+use crate::dynamic_pii::add_experts;
 use crate::{
     DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan, ExecutionBackend, OnnxRuntimeOptions,
     ScanControl, ScanError,
@@ -50,7 +52,7 @@ pub struct Inference {
 }
 
 /// mGLiNERx with the experts its groups have run so far, until it is idle for its TTL. Texts
-/// run on it from several threads at once, and with `parallel_windows` the windows of one text
+/// run on it from several threads at once, and with `execution.parallel_windows` the windows of one text
 /// run side by side on free places of the L3 pool ([`Mglinerx::parallel_windows`]).
 pub struct Runtime {
     dir: PathBuf,
@@ -109,17 +111,19 @@ impl Runtime {
         }
     }
 
-    /// [`Self::new`] with the graphs run in process.
+    /// [`Self::new`] with the graphs run in process, at most `cap` sets of them
+    /// ([`crate::L3PoolOptions::session_cap`]).
     pub fn in_process(
         dir: PathBuf,
         ttl: Duration,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
+        cap: Option<std::num::NonZeroUsize>,
     ) -> Self {
         Self::new(
             dir,
             ttl,
-            Box::new(move |dir, experts| Mglinerx::open(dir, experts, backend, options)),
+            Box::new(move |dir, experts| Mglinerx::open(dir, experts, backend, options, cap)),
         )
     }
 
@@ -156,7 +160,7 @@ impl Runtime {
 
     /// The mentions of `text` for `groups` (of `config`): each group on the whole text or its
     /// ranges, window by window, from `cache` where it holds the window. With `config`'s
-    /// `parallel_windows` the windows the model runs run side by side; either way `on_entity`
+    /// `execution.parallel_windows` the windows the model runs run side by side; either way `on_entity`
     /// sees each mention at or above its threshold in window order, before the mentions are
     /// merged, and the answer is the same.
     pub fn infer(
@@ -176,11 +180,7 @@ impl Runtime {
         }
         let mut experts = Vec::new();
         for group in groups {
-            for expert in &group.config.experts {
-                if !experts.contains(expert) {
-                    experts.push(expert.clone());
-                }
-            }
+            add_experts(&mut experts, &group.config.experts);
         }
         let engine = self.engine(&experts)?;
         // One split and tokenization of the text for every group and window.
@@ -192,7 +192,7 @@ impl Runtime {
         // The first planned window the model runs, by group and window text.
         let mut first_run: std::collections::HashMap<(usize, &str), usize> = Default::default();
         let mut cache_hits = 0;
-        let mut chars = CharCursor::default();
+        let chars = CharIndex::new(text);
         for (index, group) in groups.iter().enumerate() {
             let group_config = &group.config;
             plans.push(GroupPlan {
@@ -239,11 +239,7 @@ impl Runtime {
                 }
             }
         }
-        let parallel = if config.parallel_windows {
-            engine.parallel_windows()
-        } else {
-            1
-        };
+        let parallel = config.execution.parallel(engine.parallel_windows());
         let windows = planned.len();
         let candidates = crate::l3_pool::in_order(
             &runs,
@@ -298,7 +294,7 @@ impl Runtime {
                             label: label.to_string(),
                             score: entity.score,
                         };
-                        on_entity(&evidence(text, &entity, &mut chars));
+                        on_entity(&evidence(text, &entity, &chars));
                         candidates.push(entity);
                     }
                 }
@@ -309,7 +305,7 @@ impl Runtime {
         Ok(Inference {
             evidence_spans: flat(candidates)
                 .iter()
-                .map(|entity| evidence(text, entity, &mut chars))
+                .map(|entity| evidence(text, entity, &chars))
                 .collect(),
             cache_hits,
             windows,
@@ -330,11 +326,7 @@ impl Runtime {
             .is_none_or(|loaded| experts.iter().any(|expert| !loaded.contains(expert)))
         {
             let mut wanted = loaded.unwrap_or_default();
-            for expert in experts {
-                if !wanted.contains(expert) {
-                    wanted.push(expert.clone());
-                }
-            }
+            add_experts(&mut wanted, experts);
             state.engine = None;
             let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
             state.engine = Some(Arc::new((*open)(&self.dir, &wanted)?));
@@ -383,38 +375,16 @@ fn query(engine: &Mglinerx, group: &DynamicPiiConfig) -> Result<Query, ScanError
     )
 }
 
-/// The char offset of a byte offset of one text, counted from the last one asked for: mentions
-/// come in about text order, so each count covers the distance from the one before, not the
-/// text before it.
-#[derive(Default)]
-struct CharCursor {
-    byte: usize,
-    char: usize,
-}
-
-impl CharCursor {
-    fn at(&mut self, text: &str, byte: usize) -> usize {
-        if byte >= self.byte {
-            self.char += text[self.byte..byte].chars().count();
-        } else {
-            self.char -= text[byte..self.byte].chars().count();
-        }
-        self.byte = byte;
-        self.char
-    }
-}
-
 /// The evidence of a mention of `text`, with its char offsets.
-fn evidence(text: &str, entity: &Entity, chars: &mut CharCursor) -> EvidenceSpan {
-    let start_char = chars.at(text, entity.start);
+fn evidence(text: &str, entity: &Entity, chars: &CharIndex<'_>) -> EvidenceSpan {
     EvidenceSpan {
         label: entity.label.clone(),
         text: text[entity.start..entity.end].to_string(),
         score: f64::from(entity.score),
         start_byte: entity.start,
         end_byte: entity.end,
-        start_char,
-        end_char: start_char + text[entity.start..entity.end].chars().count(),
+        start_char: chars.at(entity.start),
+        end_char: chars.at(entity.end),
     }
 }
 
@@ -452,20 +422,6 @@ fn group_ranges(
 mod tests {
     use super::*;
     use crate::DynamicPiiTextRange;
-
-    #[test]
-    fn the_char_cursor_counts_from_the_last_offset_either_way() {
-        let text = "Grüße an Jürgen, née Müller";
-        let mut cursor = CharCursor::default();
-        for byte in [10, 3, 0, 27, 10, 10] {
-            let byte = text.floor_char_boundary(byte);
-            assert_eq!(
-                cursor.at(text, byte),
-                text[..byte].chars().count(),
-                "{byte}"
-            );
-        }
-    }
 
     fn group(ranges: Option<Vec<(usize, usize)>>) -> DynamicPiiInferenceGroup {
         DynamicPiiInferenceGroup {
@@ -512,7 +468,7 @@ mod tests {
                 label: "person".into(),
                 score: 0.75,
             },
-            &mut CharCursor::default(),
+            &CharIndex::new(text),
         );
         assert_eq!(span.text, "Jörg Müller");
         assert_eq!((span.start_char, span.end_char), (9, 20));
@@ -584,7 +540,15 @@ mod tests {
             intra_threads: Some(1),
             ..Default::default()
         };
-        let runtime = Runtime::in_process(dir, Duration::MAX, ExecutionBackend::Cpu, one_thread);
+        // The cap reaches mGLiNERx's sessions as it reaches Wolf's ([`L3PoolOptions`]).
+        let cap = crate::L3PoolOptions {
+            max_sessions: std::num::NonZeroUsize::new(2),
+            ..Default::default()
+        }
+        .session_cap()
+        .unwrap();
+        let runtime =
+            Runtime::in_process(dir, Duration::MAX, ExecutionBackend::Cpu, one_thread, cap);
         let mut config = DynamicPiiConfig {
             labels: ["person", "organization", "city"]
                 .map(String::from)
@@ -616,9 +580,16 @@ mod tests {
             (inference.evidence_spans, seen, inference.windows)
         };
         let alone = run(&config);
+        let places = crate::l3_pool::cpu_places(one_thread);
+        let engine = runtime
+            .lock()
+            .engine
+            .clone()
+            .expect("the run loaded the model");
+        assert_eq!(engine.parallel_windows(), places.min(2));
         assert!(alone.2 > 1, "the text spans several windows");
         assert!(!alone.0.is_empty());
-        config.parallel_windows = true;
+        config.execution.parallel_windows = true;
         assert_eq!(run(&config), alone);
         // Several texts at once on the one runtime.
         std::thread::scope(|scope| {

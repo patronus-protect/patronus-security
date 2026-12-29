@@ -307,6 +307,23 @@ impl ScannerConfig {
         })
     }
 
+    /// The pool settings of every L3 model the config holds ([`crate::L3PoolOptions`]), each
+    /// with its config key: Wolf's and Tiger Guard's `execution` when they are configured, and
+    /// mGLiNERx's `dynamic_pii.execution`. Each model reads its session cap and parallel windows
+    /// from these the same way, so a caller sets them for all models in one place.
+    #[cfg(feature = "wolf")]
+    pub fn l3_pools_mut(&mut self) -> Vec<(&'static str, &mut crate::L3PoolOptions)> {
+        let mut pools = Vec::with_capacity(3);
+        if let Some(wolf) = &mut self.wolf {
+            pools.push(("wolf", &mut wolf.execution.pool));
+        }
+        if let Some(tiger) = &mut self.tiger_guard {
+            pools.push(("tiger_guard", &mut tiger.execution.pool));
+        }
+        pools.push(("dynamic_pii", &mut self.dynamic_pii.execution));
+        pools
+    }
+
     /// Tiger Guard's config when it runs: configured, one of its categories
     /// scanned and L3 allowed.
     #[cfg(feature = "wolf")]
@@ -638,6 +655,7 @@ impl Scanner {
                     std::time::Duration::MAX,
                     config.execution_backend,
                     config.onnx_runtime,
+                    config.dynamic_pii.execution.session_cap()?,
                 );
                 runtime.warmup(&config.dynamic_pii)?;
                 Some(runtime)
@@ -800,7 +818,7 @@ impl Scanner {
             (Vec::new(), None)
         };
         control.check()?;
-        let (decision, wolf) = self.run_cascade(
+        let (decision, gate_results, wolf) = self.run_cascade(
             &prepared,
             categories,
             metadata,
@@ -809,7 +827,7 @@ impl Scanner {
             control,
         )?;
         #[cfg(not(feature = "wolf"))]
-        let () = wolf;
+        let ((), _) = (wolf, gate_results);
         control.check()?;
         #[cfg(feature = "wolf")]
         let mut native = native;
@@ -819,8 +837,7 @@ impl Scanner {
                 text,
                 metadata,
                 dynamic_pii,
-                &native,
-                &decision,
+                &gate_results,
                 control,
             )?);
         }
@@ -840,8 +857,8 @@ impl Scanner {
         })
     }
     /// The `dynamic-pii` result of `text`, when mGLiNERx is loaded: the scanner's config, or
-    /// the request's `request` on it, resolved against the scan's results (`native` and the
-    /// module decisions `decisions`, by pipeline) and run unless a conditional gate on
+    /// the request's `request` on it, resolved against the cascade's gate results `results`
+    /// ([`crate::dynamic_pii::classes_by_pipeline`]) and run unless a conditional gate on
     /// `dynamic-pii` at L3 holds it back. Conditional rules hold for the whole text: the Core
     /// scanner has no per-chunk results of other pipelines.
     #[cfg(feature = "wolf")]
@@ -850,8 +867,7 @@ impl Scanner {
         text: &str,
         metadata: &serde_json::Value,
         request: Option<crate::DynamicPiiRequestConfig>,
-        native: &[NativeResult],
-        decisions: &[ModuleDecision],
+        results: &[crate::cascade::GateResult],
         control: &crate::ScanControl,
     ) -> Result<Option<NativeResult>, ScanError> {
         let Some(runtime) = self.dynamic_pii.as_ref() else {
@@ -870,21 +886,14 @@ impl Scanner {
                 .map_err(ScanError::Config)?,
             None => self.config.dynamic_pii.clone(),
         };
-        let results = dynamic_pii_gate_results(native, decisions);
         let pipeline = SecurityCategory::DynamicPii.as_str();
         if !self
             .execution
-            .allows_pipeline(SecurityLevel::L3, pipeline, metadata, &results)
+            .allows_pipeline(SecurityLevel::L3, pipeline, metadata, results)
         {
             return Ok(None);
         }
-        let mut classes = std::collections::HashMap::<String, Vec<String>>::new();
-        for result in &results {
-            let pipeline = classes.entry(result.pipeline.clone()).or_default();
-            if !pipeline.contains(&result.class_name) {
-                pipeline.push(result.class_name.clone());
-            }
-        }
+        let classes = crate::dynamic_pii::classes_by_pipeline(results);
         let Some(resolution) = config.resolve(&classes, &std::collections::HashMap::new()) else {
             return Ok(None);
         };
@@ -927,10 +936,18 @@ impl Scanner {
         native: &[NativeResult],
         routing: Option<&mut Routing>,
         control: &crate::ScanControl,
-    ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
+    ) -> Result<
+        (
+            Vec<ModuleDecision>,
+            Vec<crate::cascade::GateResult>,
+            CascadeWolf,
+        ),
+        ScanError,
+    > {
         // `sensitive_document` is Orca's answer at L1 and has no stages: its
         // result is a gate result, not a module.
         let modules = self.native_modules(categories);
+        let reads_results = self.reads_gate_results(categories);
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -988,7 +1005,7 @@ impl Scanner {
         let text_kind = routing
             .as_ref()
             .map(|routing| (routing.text_kind, routing.p.text_kind));
-        let decisions = run_cascade(
+        let (decisions, results) = run_cascade(
             &self.execution,
             metadata,
             CascadeHost {
@@ -998,6 +1015,7 @@ impl Scanner {
                     tokenizer,
                     token_offsets: &mut self.token_offsets,
                     text_kind,
+                    reads_results,
                 },
                 l2: &mut [],
                 l3,
@@ -1020,7 +1038,21 @@ impl Scanner {
             .and_then(crate::l3::ModelL3::into_result);
         #[cfg(not(feature = "wolf"))]
         let wolf = ();
-        Ok((decisions, wolf))
+        Ok((decisions, results, wolf))
+    }
+
+    /// Whether this scan reads the cascade's gate results beyond the gates: dynamic PII's
+    /// conditional rules (the config's or a request's) do when mGLiNERx runs.
+    fn reads_gate_results(&self, categories: &[SecurityCategory]) -> bool {
+        #[cfg(feature = "wolf")]
+        let reads =
+            self.dynamic_pii.is_some() && categories.contains(&SecurityCategory::DynamicPii);
+        #[cfg(not(feature = "wolf"))]
+        let reads = {
+            let _ = categories;
+            false
+        };
+        reads
     }
     /// Cat's `patronus.verdict/1` for one shell command, which is never
     /// executed. `context` is the harness context (cwd, home, repo root);
@@ -1143,40 +1175,6 @@ impl Scanner {
         }
         Ok(results)
     }
-}
-
-/// The results conditional rules and gates on `dynamic-pii` read: the native L1 results and,
-/// for each decided module, the classes of its layers and, when it detected, the module's name
-/// (the class an L1 rule detection carries), at the module's final level.
-#[cfg(feature = "wolf")]
-fn dynamic_pii_gate_results(
-    native: &[NativeResult],
-    decisions: &[ModuleDecision],
-) -> Vec<crate::cascade::GateResult> {
-    let mut results = crate::cascade::l1_gate_results(native);
-    for decision in decisions {
-        let pipeline = decision.module.as_str();
-        results.extend(
-            decision
-                .layers
-                .iter()
-                .map(|layer| crate::cascade::GateResult {
-                    pipeline: pipeline.to_string(),
-                    class_name: layer.class_name.clone(),
-                    confidence: layer.confidence,
-                    level: layer.level.parse().unwrap_or(SecurityLevel::L1),
-                }),
-        );
-        if decision.outcome == crate::cascade::StageOutcome::Detected {
-            results.push(crate::cascade::GateResult {
-                pipeline: pipeline.to_string(),
-                class_name: pipeline.to_string(),
-                confidence: decision.score,
-                level: SecurityLevel::L1,
-            });
-        }
-    }
-    results
 }
 
 /// Wolf's result of a cascade run (unit without the `wolf` feature).
@@ -1924,6 +1922,65 @@ mod config_tests {
         assert_eq!(resolved.gates.cascade.config(), &expected);
         assert_eq!(resolved.wolf.unwrap().threshold, None);
         assert_eq!(resolved.tiger_guard.unwrap().threshold, None);
+    }
+
+    /// Wolf, Tiger Guard and mGLiNERx take the same `execution` pool settings and resolve their
+    /// session cap the same way, so one setting reaches all three.
+    #[cfg(feature = "wolf")]
+    #[test]
+    fn every_l3_model_takes_the_same_pool_settings() {
+        let mut config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": ["injection", "toxic_language", "dynamic_pii"],
+            "wolf": {"execution": {"max_sessions": 2, "window_tokens": 512}},
+            "tiger_guard": {"execution": {"max_sessions": 2}},
+            "dynamic_pii": {"execution": {"max_sessions": 2}},
+        }))
+        .unwrap();
+        let keys: Vec<_> = config
+            .l3_pools_mut()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, ["wolf", "tiger_guard", "dynamic_pii"]);
+        for (key, pool) in config.l3_pools_mut() {
+            assert_eq!(
+                pool.session_cap_with(Some("7")).unwrap(),
+                std::num::NonZeroUsize::new(2),
+                "{key}"
+            );
+            assert!(!pool.parallel_windows, "{key}");
+            pool.parallel_windows = true;
+        }
+        assert!(
+            config
+                .wolf
+                .as_ref()
+                .unwrap()
+                .execution
+                .pool
+                .parallel_windows
+        );
+        assert!(
+            config
+                .tiger_guard
+                .as_ref()
+                .unwrap()
+                .execution
+                .pool
+                .parallel_windows
+        );
+        assert!(config.dynamic_pii.execution.parallel_windows);
+        // mGLiNERx takes only the pool settings; the window sizes are Wolf's and Tiger Guard's.
+        assert!(serde_json::from_value::<ScannerConfig>(serde_json::json!({
+            "categories": ["dynamic_pii"],
+            "dynamic_pii": {"execution": {"window_tokens": 512}},
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<ScannerConfig>(serde_json::json!({
+            "categories": ["dynamic_pii"],
+            "dynamic_pii": {"parallel_windows": true},
+        }))
+        .is_err());
     }
 
     #[cfg(feature = "wolf")]
@@ -3160,43 +3217,6 @@ mod mglinerx_tests {
             "{error}"
         );
         std::fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn conditional_rules_read_native_results_and_each_module_decision() {
-        use crate::cascade::{Stage, StageOutcome};
-        let native = NativeResult {
-            category: "sensitive_document".into(),
-            class_name: "legal".into(),
-            confidence: 0.9,
-            level: "L1".into(),
-            ..NativeResult::default()
-        };
-        let decision = ModuleDecision {
-            module: SecurityCategory::Injection,
-            outcome: StageOutcome::Detected,
-            decided_by: Stage::L3,
-            score: 0.97,
-            layers: vec![crate::LayerResult {
-                level: "L3".into(),
-                class_name: "attack".into(),
-                confidence: 0.97,
-                layer_type: "l3".into(),
-                matched: true,
-                duration_ms: 1.0,
-                thresholds: Default::default(),
-                details: Default::default(),
-            }],
-        };
-        let results = dynamic_pii_gate_results(&[native], &[decision]);
-        let found = |pipeline: &str, class: &str, level| {
-            results.iter().any(|result| {
-                result.pipeline == pipeline && result.class_name == class && result.level == level
-            })
-        };
-        assert!(found("sensitive_document", "legal", SecurityLevel::L1));
-        assert!(found("injection", "attack", SecurityLevel::L3));
-        assert!(found("injection", "injection", SecurityLevel::L1));
     }
 
     /// Dynamic PII through the scanner on the pinned mGLiNERx: only the experts the config

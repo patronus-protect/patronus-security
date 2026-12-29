@@ -239,16 +239,22 @@ class OnnxRuntimeOptions(TypedDict, total=False):
     spinning: bool | None
 
 
-class L3WindowOptions(TypedDict, total=False):
-    """The document windows of a windowed L3 model (`execution` of Wolf and Tiger Guard). Sizes
-    count tokens, `batch_size` the windows of one model call; unset sizes follow the bundle.
-    `max_sessions` caps the model's in-process sessions (unset: `PATRONUS_WOLF_MAX_SESSIONS`);
-    `parallel_windows` runs the windows of one document on several of them (default off)."""
+class L3PoolOptions(TypedDict, total=False):
+    """The pool settings of one L3 model, the same for each (`dynamic_pii.execution`, and part of
+    `execution` of Wolf and Tiger Guard): `max_sessions` caps the model's in-process sessions
+    (unset: `PATRONUS_L3_MAX_SESSIONS`, else one per place of the L3 pool); `parallel_windows`
+    runs the windows of one text on several of them (default off)."""
+    max_sessions: int
+    parallel_windows: bool
+
+
+class L3WindowOptions(L3PoolOptions, total=False):
+    """The document windows of a windowed L3 model (`execution` of Wolf and Tiger Guard) and its
+    pool settings (`L3PoolOptions`). Sizes count tokens, `batch_size` the windows of one model
+    call; unset sizes follow the bundle."""
     window_tokens: int
     overlap_tokens: int
     batch_size: int
-    max_sessions: int
-    parallel_windows: bool
 
 
 _RENAMED = {"WolfExecutionOptions": "L3WindowOptions"}
@@ -564,8 +570,8 @@ class DynamicPiiRequest(TypedDict):
 class DynamicPiiConfig(TypedDict, total=False):
     """The config's `dynamic_pii`: mGLiNERx's labels and thresholds (0 to 1), the experts it
     loads (none by default: the shared span head alone; `models: {"mglinerx:<id>": False}`
-    leaves one out), the conditional rules, and its input limit and windows (`parallel_windows` runs the windows of one text
-    side by side on the process's L3 places; default off)."""
+    leaves one out), the conditional rules, its input limit and windows, and its pool settings
+    (`execution`, the same as every L3 model's)."""
 
     labels: list[str]
     threshold: float
@@ -577,7 +583,7 @@ class DynamicPiiConfig(TypedDict, total=False):
     max_text_bytes: int
     chunk_size_words: int
     chunk_overlap_words: int
-    parallel_windows: bool
+    execution: L3PoolOptions
     timeout_ms: int
     timeout_per_chunk_ms: int
     max_timeout_ms: int
