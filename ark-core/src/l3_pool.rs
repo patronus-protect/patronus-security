@@ -636,10 +636,15 @@ mod tests {
                 parallel,
                 |&item| {
                     ran.fetch_add(1, Ordering::SeqCst);
-                    if item == 2 {
-                        Err(ScanError::Cancelled)
-                    } else {
-                        Ok(item)
+                    match item {
+                        2 => Err(ScanError::Cancelled),
+                        // The items behind the error are slow, so the stop reaches the threads
+                        // before they took every item.
+                        3.. => {
+                            std::thread::sleep(Duration::from_millis(20));
+                            Ok(item)
+                        }
+                        _ => Ok(item),
                     }
                 },
                 |next| (0..items.len()).try_for_each(|_| next().map(drop)),
