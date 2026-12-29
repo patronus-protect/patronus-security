@@ -50,9 +50,11 @@ NativeCategory = Literal[
     "harmful_content",
     "toxic_language",
     "sensitive_document",
+    "dynamic-pii",
 ]
 """The text-scan categories; `sensitive_document` takes its class from Orca
-Sonar Commander's topics and needs `routing` on."""
+Sonar Commander's topics and needs `routing` on; `dynamic-pii` (also read as
+`dynamic_pii`) runs mGLiNERx with the config's `dynamic_pii`."""
 
 
 class NativeResult(TypedDict):
@@ -519,6 +521,66 @@ class ScanGates(TypedDict, total=False):
     cascade: CascadeConfig | None
 
 
+class DynamicPiiResultCondition(TypedDict):
+    """Matches when `pipeline`'s final result is one of `classes` (the deprecated key `results`
+    still reads)."""
+
+    pipeline: str
+    classes: list[str]
+
+
+class DynamicPiiConditionalLabels(TypedDict):
+    labels: list[str]
+    when: DynamicPiiResultCondition
+
+
+class DynamicPiiConditionalExperts(TypedDict):
+    experts: list[str]
+    when: DynamicPiiResultCondition
+
+
+class DynamicPiiAssignment(TypedDict):
+    expert: str
+    tag: str
+
+
+class DynamicPiiRequest(TypedDict):
+    """`scan(dynamic_pii=...)`: the `dynamic-pii` labels, thresholds and
+    mGLiNERx experts of one scan, replacing the config's (`labels` at most
+    30). `experts` unset keeps the config's; a scan's experts must be ones
+    the scanner loads (its `experts` and `conditional_experts`). `assignments`
+    (label -> expert and BIO tag) replace the match by name. Input limits,
+    windows and timeouts stay the config's."""
+
+    labels: list[str]
+    threshold: NotRequired[float]
+    label_thresholds: NotRequired[dict[str, float]]
+    conditional_labels: NotRequired[list[DynamicPiiConditionalLabels]]
+    experts: NotRequired[list[str]]
+    conditional_experts: NotRequired[list[DynamicPiiConditionalExperts]]
+    assignments: NotRequired[dict[str, DynamicPiiAssignment]]
+
+
+class DynamicPiiConfig(TypedDict, total=False):
+    """The config's `dynamic_pii`: mGLiNERx's labels and thresholds (0 to 1), the experts it
+    loads (none by default: the shared span head alone; `models: {"mglinerx:<id>": False}`
+    leaves one out), the conditional rules, and its input limit and windows."""
+
+    labels: list[str]
+    threshold: float
+    label_thresholds: dict[str, float]
+    conditional_labels: list[DynamicPiiConditionalLabels]
+    experts: list[str]
+    conditional_experts: list[DynamicPiiConditionalExperts]
+    assignments: dict[str, DynamicPiiAssignment]
+    max_text_bytes: int
+    chunk_size_words: int
+    chunk_overlap_words: int
+    timeout_ms: int
+    timeout_per_chunk_ms: int
+    max_timeout_ms: int
+
+
 class ScannerConfig(ScanGates, total=False):
     """The Core scanner's config; Ark's config is this config plus Ark's keys."""
     # empty only for a verdict-only scanner (`shell` and/or `tool`): no text rules, `scan` is an error
@@ -537,6 +599,10 @@ class ScannerConfig(ScanGates, total=False):
     shell: ShellConfig | None
     tool: ToolConfig | None
     routing: RoutingConfig
+    dynamic_pii: DynamicPiiConfig
+    l3_ttl_secs: int
+    """Idle seconds before mGLiNERx unloads; -1 keeps it loaded. Unset reads
+    `PATRONUS_L3_TTL_SECS` (default 300)."""
 
 
 
@@ -559,3 +625,4 @@ class ModelPaths(TypedDict, total=False):
     shell: str
     tool: str
     routing: str
+    mglinerx: str

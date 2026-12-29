@@ -56,7 +56,7 @@ impl Hash for DecisionCacheKey {
 pub struct CachedScanParts {
     pub decision: Option<DecisionEnvelope>,
     pub label_scores: Vec<LabelScore>,
-    pub evidence_spans: Vec<crate::dynamic_pii::EvidenceSpan>,
+    pub evidence_spans: Vec<patronus_ark_core::EvidenceSpan>,
 }
 
 #[derive(Clone)]

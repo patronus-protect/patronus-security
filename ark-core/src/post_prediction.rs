@@ -89,7 +89,7 @@ pub trait PostPredictionHook: Send + Sync {
     fn retain(&self, category: SecurityCategory, text: &str, span: &EvidenceSpan) -> bool;
 }
 
-/// Suppresses GLiNER/native \`person\` spans that are merely usernames in local
+/// Suppresses mGLiNERx/native \`person\` spans that are merely usernames in local
 /// POSIX/macOS paths. Other labels and person spans in prose are unchanged.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LocalPathPersonHook;

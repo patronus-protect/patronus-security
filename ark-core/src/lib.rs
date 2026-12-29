@@ -28,6 +28,8 @@ mod scanner;
 pub use scanner::*;
 mod scan_request;
 pub use scan_request::*;
+mod dynamic_pii;
+pub use dynamic_pii::*;
 pub mod warmup;
 pub use warmup::{DownloadPolicy, WarmupOptions};
 pub mod aggregation;

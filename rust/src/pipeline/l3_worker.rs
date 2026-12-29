@@ -13,11 +13,11 @@ use crate::ml::onnx::{LazyOnnxTextClassifier, TokenTextChunk};
 use crate::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UNIFIED_MODEL};
 use crate::pipeline::l3_schedule::{attach_l2_embeddings, selected_l3_chunks, SelectedL3Chunk};
 use crate::{
-    dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk},
     DynamicPiiConfig, L3Strategy, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevel, SecurityRequestCompletion, SecurityScanResult,
 };
+use patronus_ark_core::{DynamicPiiInferenceGroup, DynamicPiiSourceChunk};
 
 use super::decision_cache::DecisionCache;
 use super::l3_routing::estimated_cost_ms;
@@ -1787,8 +1787,8 @@ fn elapsed_ms(started: Instant) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamic_pii::DynamicPiiTextRange;
     use crate::LayerResult;
+    use patronus_ark_core::DynamicPiiTextRange;
 
     /// Regression: a skipped or cancelled L3 leaves a layered-exit L2 with the answer of its
     /// class (L2 withholds `matched` while L3 is pending).

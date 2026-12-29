@@ -44,16 +44,16 @@ does not read back.
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
-| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
-| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
+| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf and mGLiNERx included (default `"auto"`). | yes | yes |
+| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf and mGLiNERx included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
 | `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python; in an HTTP API worker one per CPU core the process may use, at most 16. | no | yes |
-| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
+| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | yes | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
-| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted in Ark; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. The Core scanner checks the value and keeps mGLiNERx loaded. See [Config keys and variables](#config-keys-and-variables). | checked only | yes |
 | `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models and GLiNER: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
 | `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, GLiNER and a layered-exit package run one job at a time each. | no | yes |
 | `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
@@ -262,7 +262,8 @@ any other category with an error. Ark accepts every category.
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
 | `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes; with `routing` on from Orca's topics, else from the deprecated old classifier |
-| Ark-only: `dynamic-pii`, `routing`, `shell_command`, `tool_call` | no | yes |
+| `dynamic-pii` | with the `wolf` feature and L3 allowed ([Dynamic PII](#dynamic-pii)) | yes |
+| Ark-only: `routing`, `shell_command`, `tool_call` | no | yes |
 
 These are the canonical names; results and errors use them. Every name reads in any case and with
 `-` or `_` between its words (`dynamic_pii`, `shell-command`, `Prompt-Extraction`).
@@ -1150,6 +1151,12 @@ dynamic_pii_config = {
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "classes": ["attack"]}},
     ],
+    "experts": ["A", "K"],
+    "conditional_experts": [
+        {"experts": ["D"],
+         "when": {"pipeline": "sensitive_document", "classes": ["legal"]}},
+    ],
+    "assignments": {"account identifier": {"expert": "K", "tag": "reference number"}},
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
     "max_text_bytes": 1_048_576,
@@ -1163,14 +1170,17 @@ dynamic_pii_config = {
 | Key | Meaning |
 | --- | --- |
 | `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
-| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds from 0 to 1, e.g. `{"street address": 0.8}`. Ark Core's mGLiNERx decodes at each label's threshold, so a lower one keeps mentions scored below 0.5 too. |
+| `experts` | The mGLiNERx experts that run in Ark Core (default: none, so the shared span head scores every label alone). The scanner loads these and those of `conditional_experts`, and no other; a scan may choose among them. A label is scored by the first running expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name, or by the one `assignments` names; the shared span head scores every label as well. A `models` gate `mglinerx:<id>` set to `false` keeps expert `<id>` from running. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
+| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it. A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
+| `assignments` | The expert and BIO tag that score a label, keyed by label, e.g. `{"account identifier": {"expert": "K", "tag": "reference number"}}`. Set, it replaces the match by name: a label it does not list is scored by the shared span head alone. Each expert must be one of `experts` or `conditional_experts`, each tag one of the expert's BIO tags in `experts.json`, and no tag may serve two labels. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. In Ark Core a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
 | `max_text_bytes` | Hard input size limit. |
-| `timeout_ms` | Minimum inference timeout for the pipeline. |
-| `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
-| `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
-| `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+| `timeout_ms` | Ark only: minimum inference timeout for the pipeline. |
+| `queue_timeout_ms` | Ark only: maximum wait after the L2 gate resolves and before inference starts. |
+| `timeout_per_chunk_ms` | Ark only: inference budget contributed by each planned chunk. |
+| `max_timeout_ms` | Ark only: upper bound for the adaptive inference timeout. |
 
 Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
 GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:

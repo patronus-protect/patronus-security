@@ -247,7 +247,9 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
 - `moderation_config(classes, tiger_guard=True)`: the L1 model per class, with Tiger Guard for
   unclear cases.
 - `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
-- `privacy_config(categories)`: the rules for personal data (`pii`) and secrets (`dlp`).
+- `privacy_config(categories, labels=..., experts=..., threshold=..., label_thresholds=...)`: the
+  rules for personal data (`pii`) and secrets (`dlp`); with `labels`, also mGLiNERx's entities for
+  those labels (`dynamic_pii`), loading and downloading only the `experts` you list.
 - All four take `cache_root` and `download` (`"missing"` or `"never"`; presets default to
   `"missing"` and download missing model files while the scanner is built, whereas a bare
   `Scanner` config without `download` never downloads: pass `download="never"` offline), and

@@ -500,7 +500,7 @@ pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilde
 }
 
 /// The CPU settings of every session [`configured_session_builder`] builds (the L3 models:
-/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): with ONNX Runtime's CPU memory
+/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and mGLiNERx): with ONNX Runtime's CPU memory
 /// arena. Without it every run allocates its working memory again: Wolf Small on 20 long texts
 /// took 91.5 s instead of 54.9 s (4 threads, Intel Xeon 8488C). The arena keeps the peak working
 /// memory of a long text (about 600 MiB after one long Wolf window) for the life of the session.

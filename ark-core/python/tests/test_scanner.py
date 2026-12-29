@@ -269,6 +269,29 @@ def test_sensitive_document_needs_routing():
         Scanner({"categories": ["routing"]})
 
 
+def test_dynamic_pii_runs_mglinerx_and_a_scan_can_bring_its_own_labels(tmp_path):
+    assert "dynamic-pii" in typing.get_args(patronus_ark_core.NativeCategory)
+    config = {"categories": ["pii", "dynamic_pii"], "cache_root": str(tmp_path),
+              "dynamic_pii": {"labels": ["person"], "experts": ["A"]}}
+    # Without its files and downloads, mGLiNERx does not load.
+    with pytest.raises(patronus_ark_core.AssetError):
+        Scanner(config)
+    for bad in ({"threshold": 1.5}, {"experts": ["Z"]}, {"l3_ttl_secs": -2}):
+        key, value = next(iter(bad.items()))
+        broken = {**config, "dynamic_pii": {**config["dynamic_pii"], key: value}} \
+            if key != "l3_ttl_secs" else {**config, **bad}
+        with pytest.raises(ValueError):
+            Scanner(broken)
+    # Without L3 it neither loads nor runs, and a scan's own config is refused.
+    scanner = Scanner({**config, "l3": False})
+    assert all(r["category"] != "dynamic-pii" for r in scanner.scan("Jane Doe")["native"])
+    with pytest.raises(ValueError, match="not loaded"):
+        scanner.scan("Jane Doe", dynamic_pii={"labels": ["city"]})
+    with pytest.raises(ValueError, match="labels"):
+        scanner.scan("Jane Doe", dynamic_pii={"threshold": 0.5})
+    assert patronus_ark_core.model_paths(config)["mglinerx"] == str(tmp_path / "dynamic_pii/mglinerx")
+
+
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 @pytest.mark.parametrize("inline", [False, True])
 def test_shell_verdict_with_user_policies(tmp_path, inline):

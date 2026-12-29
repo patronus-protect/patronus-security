@@ -412,9 +412,14 @@ switches single steps on or off by these names; an omitted step is on. The older
 `unicode_format_characters`, `zero_width`, `collapse_whitespace`) still work and raise a
 `DeprecationWarning`. An unknown name or a non-boolean value raises `ValueError`.
 
-### `redact(text: str, report: ScanReport, *, categories: Iterable[NativeCategory] = ('pii', 'dlp'), replacement: str = '[{label}]') -> str`
+### `redact(text: str, report: ScanReport, *, categories: Iterable[NativeCategory | str] | None = None, replacement: str = '[{label}]') -> str`
 
 Return `text` with every evidence span of `categories` replaced by `replacement`.
+
+Without `categories` the privacy categories `pii`, `dlp` and `dynamic_pii` are masked;
+attack classes such as `injection` stay in the text unless named. A category may be spelled
+as in the config or as in the report (`dynamic_pii` or `dynamic-pii`); an unknown one is a
+`ValueError`.
 
 `report` must come from scanning exactly `text`; otherwise `ValueError`. `{label}` in
 `replacement` stands for the span's label. Overlapping spans become one replacement with the
