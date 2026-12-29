@@ -33,12 +33,14 @@ class PatronusPrivacy(TextGuardrail):
         self.categories = settings.names("categories", PRIVACY_CATEGORIES, PRIVACY_CATEGORIES)
         self.replacement = settings.text("replacement", "[{label}]")
         # What else to mask, found by mGLiNERx. `privacy_config` and Core check the values.
-        self.dynamic = {
+        dynamic = {
             "labels": settings.optional_strings("dynamic-labels"),
             "experts": settings.optional_strings("dynamic-experts"),
             "threshold": settings.spec.settings.get("dynamic-threshold"),
             "label_thresholds": settings.spec.settings.get("dynamic-label-thresholds"),
         }
+        # Only what is set: Ark Core 0.2.2 does not know these settings.
+        self.dynamic = {name: value for name, value in dynamic.items() if value is not None}
 
     def scanner_config(self) -> dict[str, Any]:
         return privacy_config(self.categories, **self.dynamic, cache_root=self.cache_root, download=self.download,

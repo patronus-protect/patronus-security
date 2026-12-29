@@ -27,9 +27,11 @@ class Finder:
         dynamic_label_thresholds: dict[str, float] | None = None,
         scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
     ) -> None:
-        config = privacy_config(
-            categories, labels=dynamic_labels or None, experts=dynamic_experts or None, threshold=dynamic_threshold,
-            label_thresholds=dynamic_label_thresholds or None, overrides=scanner_config)
+        dynamic = {"labels": dynamic_labels or None, "experts": dynamic_experts or None, "threshold": dynamic_threshold,
+                   "label_thresholds": dynamic_label_thresholds or None}
+        # Only what is set: Ark Core 0.2.2 does not know these settings.
+        config = privacy_config(categories, overrides=scanner_config,
+                                **{name: value for name, value in dynamic.items() if value is not None})
         self.categories: list[Category] = list(categories)  # type: ignore[arg-type]
         self.replacement = replacement
         self.dynamic: dict[str, Any] = {
