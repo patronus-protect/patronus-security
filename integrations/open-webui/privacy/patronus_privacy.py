@@ -212,9 +212,7 @@ class Filter:
                    "experts": _entries(self.valves.dynamic_experts) or None,
                    "threshold": self.valves.dynamic_threshold,
                    "label_thresholds": json.loads(self.valves.dynamic_label_thresholds.strip() or "null")}
-        # Only what is set: Ark Core 0.2.2 does not know these settings. Core checks the values.
-        dynamic = {name: value for name, value in dynamic.items() if value is not None}
-        if not categories and not dynamic:
+        if not categories and all(value is None for value in dynamic.values()):
             return None
         return privacy_config(categories, download="never" if _offline() else "missing",
                               overrides=overrides, **dynamic)
