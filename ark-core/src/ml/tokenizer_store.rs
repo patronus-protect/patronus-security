@@ -132,15 +132,10 @@ mod tests {
         let (base, _) = super::super::mmbert_tokenizer::without_added_tokens(fixture, &[]).unwrap();
         assert_eq!(base, fixture);
         // The added tokens are the last section: bump their count and append the markers.
-        let chars = 8 + 12;
-        let read = |offset: usize| {
-            u32::from_le_bytes(fixture[offset..offset + 4].try_into().unwrap()) as usize
-        };
-        let merges = chars + 4 + 8 * read(chars) + 4 * 256;
-        let added = merges + 4 + 16 * read(merges);
+        let layout = super::super::mmbert_tokenizer::Layout::parse(fixture).unwrap();
+        let (added, count) = (layout.added_at, layout.added.len());
         let mut bytes = fixture.to_vec();
-        bytes[added..added + 4]
-            .copy_from_slice(&((read(added) + markers.len()) as u32).to_le_bytes());
+        bytes[added..added + 4].copy_from_slice(&((count + markers.len()) as u32).to_le_bytes());
         for (id, marker) in (first..).zip(markers) {
             bytes.extend_from_slice(&id.to_le_bytes());
             bytes.extend_from_slice(&0u32.to_le_bytes());

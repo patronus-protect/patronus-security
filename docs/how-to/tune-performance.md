@@ -335,8 +335,8 @@ Every scan releases the GIL, so Python threads scan at the same time.
   threads (default 1; an HTTP API worker defaults to one per CPU core, at most 16). Each running
   Wolf, Tiger Guard and mGLiNERx scan uses ONNX sessions of its own, on places of one L3 pool
   the three share (see [The L3 pool](../reference/configuration.md#the-l3-pool)), and
-  `wolf.execution.max_sessions` (or `PATRONUS_WOLF_MAX_SESSIONS`) caps Wolf's sessions and their
-  memory (see
+  each model's `execution.max_sessions` (or `PATRONUS_L3_MAX_SESSIONS` for all of them) caps its
+  sessions and their memory (see
   [Use all cores of one machine](deploy-http-api.md#use-all-cores-of-one-machine)).
 - **Ark Core `Scanner`:** one scanner serves one call at a time. A simultaneous call waits for it
   with the GIL released. Its `ScanControl` is checked before the wait and again when its scan

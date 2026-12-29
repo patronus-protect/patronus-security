@@ -225,9 +225,10 @@ pub fn redact(text: String, report: Value, options: Option<RedactOptions>) -> Re
         .get("native")
         .ok_or_else(|| invalid("report has no `native` list"))?;
     let replacement = options.replacement.as_deref().unwrap_or("[{label}]");
-    let categories: Vec<&str> = match &options.categories {
-        Some(categories) => categories.iter().map(String::as_str).collect(),
-        None => patronus_ark_core::redaction::PRIVACY_CATEGORIES.to_vec(),
-    };
-    patronus_ark_core::redaction::redact(&text, native, &categories, replacement).map_err(invalid)
+    let categories: Option<Vec<&str>> = options
+        .categories
+        .as_ref()
+        .map(|categories| categories.iter().map(String::as_str).collect());
+    patronus_ark_core::redaction::redact(&text, native, categories.as_deref(), replacement)
+        .map_err(invalid)
 }

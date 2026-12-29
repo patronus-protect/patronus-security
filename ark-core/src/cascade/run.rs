@@ -43,6 +43,10 @@ pub struct L1Host<'a> {
     /// the host ran Orca (`routing`); `None`: `text_kind` conditions never
     /// hold, and L1 gates that read them do nothing.
     pub text_kind: Option<(TextKind, f64)>,
+    /// Whether the host reads the gate results beyond the gates (dynamic PII's conditional
+    /// rules, [`crate::dynamic_pii::classes_by_pipeline`]): they are then built even without
+    /// conditional gates.
+    pub reads_results: bool,
 }
 
 /// What a host plugs into a whole cascade run ([`run_cascade`]).
@@ -63,7 +67,8 @@ pub struct CascadeL1 {
     pub steps: Vec<CascadeStep>,
     /// The request's gate results so far: the native L1 results, the text
     /// kind and every module's L1 model layers; empty without conditional
-    /// gates. The later steps add the L2 and L3 answers.
+    /// gates unless the host reads them ([`L1Host::reads_results`]). The later
+    /// steps add the L2 and L3 answers.
     pub results: Vec<GateResult>,
 }
 
@@ -145,9 +150,12 @@ fn l1_stages(
         tokenizer,
         token_offsets,
         text_kind,
+        reads_results,
     } = host;
-    // Built only when conditional or default L1 gates read them.
-    let gated = !execution.gates().conditional.is_empty() || !cascade.default_l1_gates().is_empty();
+    // Built only when conditional or default L1 gates, or the host, read them.
+    let gated = reads_results
+        || !execution.gates().conditional.is_empty()
+        || !cascade.default_l1_gates().is_empty();
     let mut results = if gated {
         l1_route_results(native, text_kind)
     } else {
@@ -202,7 +210,10 @@ fn l1_stages(
 /// decided only once the modules before it are decided, so its gates read
 /// the L2 and L3 answers of the modules they read, and a `cancel_l3` gate
 /// sees the modules it reads, whatever the order of `modules`. The decisions
-/// come in the order of `modules`; a module no stage ran for has none.
+/// come in the order of `modules`; a module no stage ran for has none. The
+/// gate results come with them: what the gates read, every module's L1, L2 and
+/// L3 answers included (empty without gates unless the host reads them,
+/// [`L1Host::reads_results`]).
 pub fn run_cascade(
     execution: &LayerExecution,
     metadata: &Value,
@@ -211,7 +222,7 @@ pub fn run_cascade(
     modules: &[SecurityCategory],
     native: &[NativeResult],
     control: &ScanControl,
-) -> Result<Vec<ModuleDecision>, ScanError> {
+) -> Result<(Vec<ModuleDecision>, Vec<GateResult>), ScanError> {
     let CascadeHost { l1, l2, mut l3 } = host;
     let (stages, mut results) = l1_stages(execution, metadata, l1, text, modules, native, control)?;
     let cascade = &execution.gates().cascade;
@@ -247,10 +258,13 @@ pub fn run_cascade(
         decisions.extend(decision.map(|decision| (index, decision)));
     }
     decisions.sort_by_key(|(index, _)| *index);
-    Ok(decisions
-        .into_iter()
-        .map(|(_, decision)| decision)
-        .collect())
+    Ok((
+        decisions
+            .into_iter()
+            .map(|(_, decision)| decision)
+            .collect(),
+        results,
+    ))
 }
 
 /// Whether the injection module's L1 model reads this scan's text in chunks

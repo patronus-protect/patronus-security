@@ -38,15 +38,22 @@ result shapes may be breaking for downstream users, and is called out explicitly
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
   once share them, oldest waiting run first. Each model still keeps its weights once and loads
-  another set of sessions only when it needs one; `max_sessions` still caps Wolf's and Tiger
-  Guard's. mGLiNERx now runs texts from several threads at once, and the new
-  `dynamic_pii.parallel_windows` (default off) runs the windows of one text side by side, with the
-  same mentions.
+  another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
+  once.
+- **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
+  `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
+  many sessions as the pool has places; windows one after another), and read them the same way.
+  mGLiNERx's are `dynamic_pii.execution`. `PATRONUS_L3_MAX_SESSIONS` caps every L3 model whose key
+  is unset; its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read, now for every L3 model, and
+  goes in 0.3.0 at the earliest, as does the Rust constant `wolf::MAX_SESSIONS_ENV`. Rust breaking:
+  `L3WindowOptions` holds `max_sessions` and `parallel_windows` in its field `pool`
+  (`L3PoolOptions`); the JSON keys stay where they were.
 - **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
   and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
   `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
   config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
-  an error. Rust adds `redaction::PRIVACY_CATEGORIES`.
+  an error. In Rust, `redaction::redact` takes the categories as an `Option` (`None`: the
+  privacy categories).
 - **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
   keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
   `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come

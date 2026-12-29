@@ -538,7 +538,7 @@ mod progress_tests {
         }
         let bundle = SyntheticBundle::new("parallel-batches");
         let mut config = WolfConfig::new(&bundle.0, 0.8);
-        config.execution.parallel_windows = true;
+        config.execution.pool.parallel_windows = true;
         let runner = WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
         assert!(runner.parallel_batches() >= 2);
         let text = " a".repeat(6000);
@@ -633,12 +633,12 @@ mod progress_tests {
             panic!("a runner without encoder or Triton loads a local session");
         };
         let graph = Arc::clone(graph);
-        assert!(!config.execution.parallel_windows);
+        assert!(!config.execution.pool.parallel_windows);
         assert_eq!(runner.parallel_batches(), 1);
         let alone = runner.scan(&text).unwrap();
         assert!(alone.windows > 1, "the text spans several windows");
         assert_eq!(graph.sessions.loaded(), 1);
-        config.execution.parallel_windows = true;
+        config.execution.pool.parallel_windows = true;
         let parallel =
             WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
         let result = parallel.scan(&text).unwrap();
@@ -665,25 +665,8 @@ mod progress_tests {
             Arc::clone(graph)
         };
         assert_eq!(graph(&config).sessions.limit(), places);
-        config.execution.max_sessions = std::num::NonZeroUsize::new(2);
+        config.execution.pool.max_sessions = std::num::NonZeroUsize::new(2);
         assert_eq!(graph(&config).sessions.limit(), places.min(2));
-    }
-
-    /// `execution.max_sessions` wins over PATRONUS_WOLF_MAX_SESSIONS, which is read only
-    /// without it and must then be a positive integer.
-    #[test]
-    fn configured_max_sessions_wins_over_the_environment() {
-        let two = std::num::NonZeroUsize::new(2);
-        assert_eq!(max_sessions(two, Some("5")).unwrap(), two);
-        assert_eq!(max_sessions(two, Some("many")).unwrap(), two);
-        assert_eq!(max_sessions(None, Some(" 2 ")).unwrap(), two);
-        assert_eq!(max_sessions(None, None).unwrap(), None);
-        for wrong in ["0", "-1", "many", ""] {
-            assert!(matches!(
-                max_sessions(None, Some(wrong)),
-                Err(ScanError::Config(_))
-            ));
-        }
     }
 
     /// Wolf's tokenizer and windowing load without the model graph and cut a text into the
