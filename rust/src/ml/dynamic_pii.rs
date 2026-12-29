@@ -59,7 +59,8 @@ mod tests {
 
     #[test]
     fn a_directory_needs_the_files_of_the_loaded_experts_only() {
-        let dir = std::env::temp_dir().join(format!("ark-mglinerx-validate-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ark-mglinerx-validate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let error = validate_path(&dir, &[]).unwrap_err();
         assert!(error.contains("experts.json"), "{error}");
