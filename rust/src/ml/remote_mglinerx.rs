@@ -7,9 +7,8 @@ use std::path::PathBuf;
 
 use patronus_ark_core::{
     mglinerx::{
-        decode::{Candidates, ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH},
-        routing::PINNED,
-        Graphs, Mglinerx, Runtime, SharedInputs, SharedOutputs, MGLINERX,
+        bio_input, bio_outputs, decode::Candidates, routing::PINNED, Graph, Graphs, Mglinerx,
+        Runtime, SharedInputs, SharedOutputs, FUSION_OUTPUT,
     },
     wolf::{TritonClient, TritonConfig, TritonInput, TritonOutputs},
     ExecutionBackend, OnnxRuntimeOptions, ScanControl, ScanError,
@@ -19,12 +18,13 @@ use super::l3_settings::{L3ModelSettings, MGLINERX_TRITON};
 
 /// The runtime of the model in `dir` under the gateway's L3 `settings`: its idle TTL, and its
 /// graphs on Triton when `triton.mglinerx` names a server, else in process on `backend` with the
-/// worker's ONNX Runtime `options`, as Core's scanner opens it.
+/// worker's ONNX Runtime `options` and at most `cap` sets of sessions, as Core's scanner opens it.
 pub(crate) fn runtime(
     dir: PathBuf,
     settings: &L3ModelSettings,
     backend: ExecutionBackend,
     options: OnnxRuntimeOptions,
+    cap: Option<std::num::NonZeroUsize>,
 ) -> Result<Runtime, String> {
     let triton = settings.triton.mglinerx.clone();
     Ok(Runtime::new(
@@ -33,31 +33,10 @@ pub(crate) fn runtime(
         Box::new(
             move |dir, experts| match RemoteMglinerx::new(&triton, experts)? {
                 Some(remote) => Mglinerx::with_graphs(dir, experts, Box::new(remote)),
-                None => Mglinerx::open(dir, experts, backend, options),
+                None => Mglinerx::open(dir, experts, backend, options, cap),
             },
         ),
     ))
-}
-
-/// The graphs of mGLiNERx, as Triton serves them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Graph<'a> {
-    /// `onnx/fp16/model.onnx`.
-    Shared,
-    /// `onnx/fp16/<expert>.onnx`.
-    Bio(&'a str),
-    /// `onnx/fusion/<expert>.onnx`.
-    Fusion(&'a str),
-}
-
-/// The Triton model that serves `graph` of the pinned mGLiNERx revision.
-pub fn triton_model(graph: Graph) -> String {
-    let revision = MGLINERX.revision;
-    match graph {
-        Graph::Shared => format!("mglinerx_{revision}_shared"),
-        Graph::Bio(expert) => format!("mglinerx_{revision}_bio_{expert}"),
-        Graph::Fusion(expert) => format!("mglinerx_{revision}_fusion_{expert}"),
-    }
 }
 
 /// mGLiNERx's graphs on its Triton server, through Core's Triton client.
@@ -73,13 +52,8 @@ impl RemoteMglinerx {
         let Some(client) = TritonClient::at(config, &MGLINERX_TRITON)? else {
             return Ok(None);
         };
-        let graphs = std::iter::once(Graph::Shared).chain(
-            experts
-                .iter()
-                .flat_map(|expert| [Graph::Bio(expert), Graph::Fusion(expert)]),
-        );
-        for graph in graphs {
-            client.ready(&triton_model(graph))?;
+        for graph in Graph::of(experts) {
+            client.ready(&graph.triton_model())?;
         }
         Ok(Some(Self { client }))
     }
@@ -93,7 +67,7 @@ impl RemoteMglinerx {
         outputs: &[(&str, usize)],
     ) -> Result<TritonOutputs, ScanError> {
         self.client.infer_tensors(
-            &triton_model(graph),
+            &graph.triton_model(),
             inputs,
             outputs,
             &ScanControl::default(),
@@ -115,22 +89,9 @@ impl Graphs for RemoteMglinerx {
             .zip(&tensors)
             .map(|(input, (_, shape, _))| (input, &shape[..]))
             .collect();
-        let mut outputs = self.infer(
-            Graph::Shared,
-            &inputs,
-            &[
-                ("span_logits", words * MAX_WIDTH * labels),
-                ("presence_logits", labels),
-                ("shared", words * HIDDEN),
-                ("tail", 5 * words * HIDDEN),
-            ],
-        )?;
-        Ok(SharedOutputs {
-            span_logits: outputs.fp32("span_logits")?,
-            presence: outputs.fp32("presence_logits")?,
-            hidden: outputs.fp32("shared")?,
-            tail: outputs.fp32("tail")?,
-        })
+        let mut outputs =
+            self.infer(Graph::Shared, &inputs, &SharedOutputs::names(words, labels))?;
+        SharedOutputs::read(|name| outputs.fp32(name))
     }
 
     fn bio(
@@ -143,32 +104,35 @@ impl Graphs for RemoteMglinerx {
             .index(expert)
             .map(|index| PINNED.experts[index].tags.len())
             .ok_or_else(|| ScanError::Inference(format!("unknown mGLiNERx expert {expert}")))?;
+        let (input, shape) = bio_input(words);
+        let names = bio_outputs(words, tags);
         let mut outputs = self.infer(
             Graph::Bio(expert),
-            &[(&TritonInput::Fp32("tail", tail), &[5, 1, words, HIDDEN])],
-            &[("state", words * HIDDEN), ("bio", words * (1 + 2 * tags))],
+            &[(&TritonInput::Fp32(input, tail), &shape)],
+            &names,
         )?;
-        Ok((outputs.fp32("state")?, outputs.fp32("bio")?))
+        let [(state, _), (bio, _)] = names;
+        Ok((outputs.fp32(state)?, outputs.fp32(bio)?))
     }
 
     fn fusion(&mut self, expert: &str, candidates: &Candidates) -> Result<Vec<f32>, ScanError> {
         let count = candidates.keys.len();
+        let inputs = candidates.inputs();
+        let (endpoints, tags, features) = (
+            TritonInput::Fp32(inputs.endpoints.0, inputs.endpoints.2),
+            TritonInput::Int64(inputs.tags.0, inputs.tags.2),
+            TritonInput::Fp32(inputs.features.0, inputs.features.2),
+        );
         self.infer(
             Graph::Fusion(expert),
             &[
-                (
-                    &TritonInput::Fp32("endpoints", &candidates.endpoints),
-                    &[count, ENDPOINTS],
-                ),
-                (&TritonInput::Int64("tags", &candidates.tags), &[count]),
-                (
-                    &TritonInput::Fp32("features", &candidates.features),
-                    &[count, FEATURES],
-                ),
+                (&endpoints, &inputs.endpoints.1),
+                (&tags, &inputs.tags.1),
+                (&features, &inputs.features.1),
             ],
-            &[("scores", count)],
+            &[(FUSION_OUTPUT, count)],
         )?
-        .fp32("scores")
+        .fp32(FUSION_OUTPUT)
     }
 }
 
@@ -176,12 +140,13 @@ impl Graphs for RemoteMglinerx {
 pub(crate) mod tests {
     use super::*;
     use crate::ml::remote_unified::tests::one_request_server;
+    use patronus_ark_core::mglinerx::decode::{ENDPOINTS, FEATURES, HIDDEN, MAX_WIDTH};
     use serde_json::json;
     use std::time::Duration;
 
     /// The request the client sends to expert A's fusion graph for `count` candidates.
     pub(crate) fn fusion_request(count: usize) -> serde_json::Value {
-        let model = triton_model(Graph::Fusion("A"));
+        let model = Graph::Fusion("A").triton_model();
         let (endpoint, server) =
             one_request_server(&model, "503 Service Unavailable", "{}", Duration::ZERO);
         let candidates = Candidates {
@@ -208,25 +173,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_graph_has_its_own_model_of_the_pinned_revision() {
-        let revision = MGLINERX.revision;
-        assert_eq!(
-            triton_model(Graph::Shared),
-            format!("mglinerx_{revision}_shared")
-        );
-        assert_eq!(
-            triton_model(Graph::Bio("K")),
-            format!("mglinerx_{revision}_bio_K")
-        );
-        assert_eq!(
-            triton_model(Graph::Fusion("A")),
-            format!("mglinerx_{revision}_fusion_A")
-        );
-    }
-
-    #[test]
     fn the_shared_graph_gets_its_inputs_and_gives_its_four_outputs() {
-        let model = triton_model(Graph::Shared);
+        let model = Graph::Shared.triton_model();
         let (words, labels) = (2, 1);
         let width = MAX_WIDTH;
         let output = |name: &str, count: usize| json!({"name": name, "datatype": "FP32", "shape": [count], "data": vec![0.5; count]});
@@ -258,7 +206,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_wrong_model_count_or_value_is_refused() {
-        let model = triton_model(Graph::Fusion("A"));
+        let model = Graph::Fusion("A").triton_model();
         let candidates = Candidates {
             keys: Vec::new(),
             bio: Default::default(),
@@ -283,7 +231,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_refused_request_gives_tritons_reason() {
-        let model = triton_model(Graph::Bio("K"));
+        let model = Graph::Bio("K").triton_model();
         let (endpoint, server) = one_request_server(
             &model,
             "400 Bad Request",

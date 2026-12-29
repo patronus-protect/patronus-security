@@ -3,6 +3,7 @@
 # in front) and run smoke.py --l1-only, the coordinator's smoke.py, the checks that need Docker,
 # and a Redis and a worker outage against it.
 # Usage: run.sh IMAGE COORDINATOR_IMAGE   (images in the local Docker daemon, e.g. built with load: true)
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEPLOY=$(dirname "$HERE")
@@ -19,8 +20,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "e2e: $*" >&2; "${compose[@]}" ps >&2 || true; exit 1; }
 
-secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
-digest() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+# shellcheck source=../lib.sh
+source "$DEPLOY/lib.sh"
 key_a=$(secret) key_b=$(secret) key_c=$(secret) cube_token=$(secret) worker_token=$(secret)
 printf '%s\n' "$key_a" > "$E2E_DIR/a.key"
 printf '%s\n' "$key_b" > "$E2E_DIR/b.key"

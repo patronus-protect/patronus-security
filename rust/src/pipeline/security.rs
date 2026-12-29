@@ -878,6 +878,7 @@ mod native_adapter_tests {
                 .clone()
                 .unwrap_or_default()
                 .execution
+                .pool
                 .parallel_windows
         );
         assert_eq!(SecurityGateway::new(config).unwrap().l3_threads(), 1);

@@ -1541,7 +1541,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         /// The worker's and the fleet's categories; requests also name `Pii`, which neither runs.
         const CONFIGURED: [SecurityCategory; 3] = [Injection, Dlp, Jailbreak];
 
-        #[derive(Debug, Clone)]
+        #[derive(Debug, Clone, Default)]
         struct KeySpec {
             allowed: Option<Vec<SecurityCategory>>,
             defaults: Option<Vec<SecurityCategory>>,
@@ -1669,6 +1669,12 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 keys: vec![key],
                 gateway: serde_json::from_value(Value::Object(pipeline())).unwrap(),
             }
+        }
+
+        /// The coordinator's key on the worker: it sets nothing, so the client's key the
+        /// coordinator forwards decides.
+        fn cube_key() -> ApiKeyConfig {
+            worker_key(&KeySpec::default())
         }
 
         fn worker_key(spec: &KeySpec) -> ApiKeyConfig {
@@ -1809,13 +1815,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 let key = worker_key(&spec);
                 let config = worker_config(key.clone());
                 let (fleet, fleet_key) = coordinator(&spec);
-                let cube_key = worker_key(&KeySpec {
-                    allowed: None,
-                    defaults: None,
-                    gates: None,
-                    max_level: None,
-                    l3_categories: None,
-                });
+                let cube_key = cube_key();
                 let off: Vec<String> = spec
                     .gates
                     .iter()
@@ -1858,13 +1858,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                         == Some(&Value::Bool(false)))
                     .collect();
                 let (fleet, fleet_key) = coordinator_of(&spec, &categories);
-                let cube_key = worker_key(&KeySpec {
-                    allowed: None,
-                    defaults: None,
-                    gates: None,
-                    max_level: None,
-                    l3_categories: None,
-                });
+                let cube_key = cube_key();
                 let request = Some(json!({
                     "categories": ["dynamic-pii"],
                     "dynamic_pii": {"labels": ["person"], "experts": asked},
@@ -1895,13 +1889,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 let key = worker_key(&spec);
                 let config = worker_config(key.clone());
                 let (fleet, fleet_key) = coordinator(&spec);
-                let cube_key = worker_key(&KeySpec {
-                    allowed: None,
-                    defaults: None,
-                    gates: None,
-                    max_level: None,
-                    l3_categories: None,
-                });
+                let cube_key = cube_key();
                 let direct = worker_resolve(&config, &key, request.clone());
                 let through = coordinator_resolve(&fleet, &fleet_key, request)
                     .and_then(|forwarded| worker_resolve(&config, &cube_key, forwarded));

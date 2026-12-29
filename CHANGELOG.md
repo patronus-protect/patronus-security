@@ -38,17 +38,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
   once share them, oldest waiting run first. Each model still keeps its weights once and loads
-  another set of sessions only when it needs one; `max_sessions` still caps Wolf's and Tiger
-  Guard's. mGLiNERx now runs texts from several threads at once, and the new
-  `dynamic_pii.parallel_windows` (default off) runs the windows of one text side by side, with the
-  same mentions.
-- **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
-  its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
-  process's L3 places. An HTTP API worker now also runs the windows of one text side by side for
-  Tiger Guard (`tiger_guard.execution.parallel_windows`) and mGLiNERx
-  (`dynamic_pii.parallel_windows`) unless they are set, as it does for Wolf.
   another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
   once.
+- **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
+  its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
+  process's L3 places. An HTTP API worker runs the windows of one text side by side for every L3
+  model (`execution.parallel_windows` of `wolf`, `tiger_guard` and `dynamic_pii`) unless it is
+  set, all in one place, and mGLiNERx in process takes `dynamic_pii.execution.max_sessions` like
+  the others. Dynamic PII's conditional rules read the cascade's gate results of L1 and L2, the
+  same classes Ark Core's scanner reads, instead of each raw L1 and L2 result.
 - **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
   `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
   many sessions as the pool has places; windows one after another), and read them the same way.
