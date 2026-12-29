@@ -9,7 +9,7 @@ use patronus_ark_core::mglinerx::{Entity, WindowCache, WindowKey};
 
 use super::{CacheCoordinator, CacheKey, CacheNamespace, CachedHeadOutput, CachedModelOutput};
 
-const CACHE_SCHEMA_VERSION: u32 = 2;
+const CACHE_SCHEMA_VERSION: u32 = 3;
 
 pub(crate) struct PiiChunkCache {
     coordinator: Arc<CacheCoordinator>,
@@ -54,12 +54,18 @@ fn cache_key(key: &WindowKey<'_>, chunk: &str) -> CacheKey {
         material.extend_from_slice(&(value.len() as u64).to_le_bytes());
         material.extend_from_slice(value.as_bytes());
     };
-    field("dynamic-pii-chunk-v2");
+    field("dynamic-pii-chunk-v3");
     for (name, values) in [("labels", key.labels), ("experts", key.experts)] {
         field(name);
         field(&values.len().to_string());
         values.iter().for_each(|value| field(value));
     }
+    // The model decodes at each label's threshold: a window at another one has other mentions.
+    field("cuts");
+    field(&key.cuts.len().to_string());
+    key.cuts
+        .iter()
+        .for_each(|cut| field(&cut.to_bits().to_string()));
     // No assignments (the match by name) and an empty set (the head alone) differ.
     match key.assignments {
         None => field("by-name"),
@@ -94,7 +100,7 @@ mod tests {
     use patronus_ark_core::mglinerx::{Assignment, Assignments};
 
     #[test]
-    fn exact_chunk_hit_is_scoped_by_model_labels_experts_and_assignments() {
+    fn exact_chunk_hit_is_scoped_by_model_labels_thresholds_experts_and_assignments() {
         let cache = PiiChunkCache::new(Arc::new(
             CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
         ));
@@ -110,6 +116,7 @@ mod tests {
         let key = WindowKey {
             revision: "model-a",
             labels: &labels,
+            cuts: &[0.5],
             experts: &experts,
             assignments: None,
         };
@@ -132,6 +139,10 @@ mod tests {
             },
             WindowKey {
                 labels: &location,
+                ..key
+            },
+            WindowKey {
+                cuts: &[0.3],
                 ..key
             },
             WindowKey {
