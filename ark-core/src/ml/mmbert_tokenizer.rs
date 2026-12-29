@@ -483,6 +483,72 @@ fn pair_key(left: u32, right: u32) -> u64 {
     ((left as u64) << 32) | right as u64
 }
 
+/// The compact tokenizer `data` without its added tokens named in `markers`, and their ids in
+/// the order of `markers`: a model that adds its own markers to a tokenizer (mGLiNERx's entity
+/// and separator) gets the bytes of the tokenizer it extends, so both share one instance.
+pub(crate) fn without_added_tokens(
+    data: &[u8],
+    markers: &[&str],
+) -> io::Result<(Vec<u8>, Vec<u32>)> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let count_at = |offset: usize| {
+        data.get(offset..offset + 4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+            .ok_or_else(|| invalid("truncated mmBPE file".into()))
+    };
+    if data.get(..MAGIC.len()) != Some(MAGIC.as_slice()) {
+        return Err(invalid("invalid mmBPE file".into()));
+    }
+    // Magic, bos, eos and unknown; chars (code point and id); the 256 byte ids; merges (four
+    // u32 each); then the added tokens, the last section.
+    let chars = MAGIC.len() + 12;
+    let merges = chars + 4 + 8 * count_at(chars)? + 4 * 256;
+    let added = merges + 4 + 16 * count_at(merges)?;
+    let mut ids = vec![None; markers.len()];
+    let mut kept = Vec::new();
+    let (mut offset, mut count) = (added + 4, 0u32);
+    for _ in 0..count_at(added)? {
+        let length = count_at(offset + 8)?;
+        let end = offset + 12 + length;
+        let content = data
+            .get(offset + 12..end)
+            .ok_or_else(|| invalid("truncated mmBPE file".into()))?;
+        match markers
+            .iter()
+            .position(|marker| marker.as_bytes() == content)
+        {
+            Some(index) if ids[index].is_some() => {
+                return Err(invalid(format!(
+                    "the added token {} occurs twice",
+                    markers[index]
+                )));
+            }
+            Some(index) => ids[index] = Some(count_at(offset)? as u32),
+            None => {
+                kept.extend_from_slice(&data[offset..end]);
+                count += 1;
+            }
+        }
+        offset = end;
+    }
+    if offset != data.len() {
+        return Err(invalid(
+            "trailing bytes after the mmBPE added tokens".into(),
+        ));
+    }
+    let ids = ids
+        .into_iter()
+        .zip(markers)
+        .map(|(id, marker)| {
+            id.ok_or_else(|| invalid(format!("the tokenizer has no added token {marker}")))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut bytes = data[..added].to_vec();
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&kept);
+    Ok((bytes, ids))
+}
+
 fn read_u32(reader: &mut impl Read) -> io::Result<u32> {
     let mut bytes = [0; 4];
     reader.read_exact(&mut bytes)?;

@@ -427,7 +427,9 @@ mod tests {
         let (sent, received) = std::sync::mpsc::channel();
         let sessions = Arc::clone(sessions);
         std::thread::spawn(move || {
-            let _ = sent.send(*sessions.checkout(&ScanControl::default()).unwrap());
+            // The place is given back before the answer, so a test that has it sees the pool free.
+            let session = *sessions.checkout(&ScanControl::default()).unwrap();
+            let _ = sent.send(session);
         });
         received
     }
