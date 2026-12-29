@@ -12,6 +12,7 @@ next patch version and a changelog entry. It refuses a Core version the registri
 `--pr` commits the change to a branch of its own and opens the pull request (needs `gh`).
 
 `publish` releases what is on `main`, from a fresh clone, so the state of this checkout does not matter.
+First start the workflow `integrations-published-core.yml` on `main`: it tests the packages with the published Core.
 It starts the PyPI workflows, publishes to npm (run `npm login` first; npm asks for the one-time password
 of each package) and skips versions that are already published, so a stopped run can be repeated.
 LM Studio Hub cannot be asked what it has: that plugin is pushed only with `--only lm-studio` (run
