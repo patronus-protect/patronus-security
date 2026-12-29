@@ -232,6 +232,9 @@ impl SecurityGateway {
                 text_kind: routing
                     .as_ref()
                     .map(|routing| (routing.text_kind, routing.p.text_kind)),
+                // The queue keeps the gate results for its L3 work: the gates on L3 and
+                // dynamic PII's conditional rules read them.
+                reads_results: true,
             };
             let cascade_l1 = run_cascade_l1(
                 execution,
@@ -1023,6 +1026,7 @@ mod tests {
                                     tokenizer: None,
                                     token_offsets: &mut offsets,
                                     text_kind: None,
+                                    reads_results: false,
                                 },
                                 l2: &mut l2_models,
                                 l3: l3_executor,
@@ -1033,6 +1037,7 @@ mod tests {
                             &ScanControl::default(),
                         )
                         .unwrap()
+                        .0
                         .into_iter()
                         .next();
                         let key = |decision: &Option<crate::ModuleDecision>| {
@@ -1174,6 +1179,7 @@ mod tests {
                     tokenizer: None,
                     token_offsets: &mut Vec::new(),
                     text_kind,
+                    reads_results: false,
                 },
                 &prepared,
                 &[MODULE],
@@ -1199,6 +1205,7 @@ mod tests {
                         tokenizer: None,
                         token_offsets: &mut Vec::new(),
                         text_kind,
+                        reads_results: false,
                     },
                     l2: &mut [],
                     l3: None,
@@ -1209,6 +1216,7 @@ mod tests {
                 &ScanControl::default(),
             )
             .unwrap()
+            .0
             .remove(0);
             let summary = |decision: &ModuleDecision| {
                 (
