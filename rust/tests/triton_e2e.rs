@@ -22,12 +22,10 @@ use patronus_ark::assets::{prepare_mglinerx, UNIFIED_L3_ASSET};
 use patronus_ark::ml::layered::encoder::TokenBatch;
 use patronus_ark::ml::layered::engine::{read_manifest, LayeredExit0, LayeredExitEngine};
 use patronus_ark::ml::layered::remote::engine_model_name;
-use patronus_ark::ml::remote_mglinerx::{
-    triton_model as mglinerx_model, Graph as MglinerxGraph, RemoteMglinerx,
-};
+use patronus_ark::ml::remote_mglinerx::RemoteMglinerx;
 use patronus_ark::ml::remote_unified::triton_model as lion_model;
 use patronus_ark::ml::unified_onnx::{LazyUnifiedOnnxClassifier, UnifiedModelOutput};
-use patronus_ark_core::mglinerx::Mglinerx;
+use patronus_ark_core::mglinerx::{Graph as MglinerxGraph, Mglinerx};
 use patronus_ark_core::warmup::{
     model_cache_root, prepare_wolf_assets, DownloadPolicy, WarmupOptions,
 };
@@ -538,6 +536,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
         &experts,
         ExecutionBackend::Cpu,
         Default::default(),
+        None,
     )
     .unwrap();
     let config = patronus_ark_core::wolf::TritonConfig {
@@ -549,7 +548,7 @@ fn mglinerx_on_triton_answers_as_in_process() {
     let labels: Vec<String> = ["person", "email", "phone number", "address", "organization"]
         .map(String::from)
         .to_vec();
-    let shared = mglinerx_model(MglinerxGraph::Shared);
+    let shared = MglinerxGraph::Shared.triton_model();
     let before = requests(&server.url, &shared);
     let texts = benchmark("dynamic_pii.jsonl", 40);
     let (mut mentions, mut near, mut max_score) = (0, 0, 0.0_f64);
@@ -916,7 +915,7 @@ fn triton_failures_are_clear_and_recover() {
     let engine_model =
         engine_model_name(&package, &read_manifest(&package).unwrap(), &wolf).unwrap();
     let lion_model = lion_model();
-    let shared_model = mglinerx_model(MglinerxGraph::Shared);
+    let shared_model = MglinerxGraph::Shared.triton_model();
     let served = [
         wolf_model.as_str(),
         engine_model.as_str(),

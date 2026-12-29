@@ -22,7 +22,8 @@ pub mod words;
 mod engine;
 #[cfg(feature = "wolf")]
 pub use engine::{
-    files_for, Document, Graphs, Mglinerx, Query, SharedInputs, SharedOutputs, FILES, MGLINERX,
+    bio_input, bio_outputs, files_for, Document, Graph, Graphs, Mglinerx, Query, SharedInputs,
+    SharedOutputs, FILES, FUSION_OUTPUT, MGLINERX,
 };
 #[cfg(feature = "wolf")]
 mod runtime;

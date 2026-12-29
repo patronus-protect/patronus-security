@@ -3,7 +3,8 @@ use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap},
-    io::{self, BufReader, Read},
+    io,
+    ops::Range,
     path::Path,
     sync::Mutex,
 };
@@ -78,58 +79,45 @@ impl MmbertPairTokenizer {
 
     pub(crate) fn from_bytes(data: &[u8]) -> io::Result<Self> {
         let fingerprint = blake3::hash(data);
-        let mut reader = BufReader::new(data);
-        let mut magic = [0; 8];
-        reader.read_exact(&mut magic)?;
-        if &magic != MAGIC {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid mmBPE file",
-            ));
-        }
-        let bos = read_u32(&mut reader)?;
-        let eos = read_u32(&mut reader)?;
-        let unknown = read_u32(&mut reader)?;
-
-        let char_count = read_u32(&mut reader)? as usize;
-        let mut chars = HashMap::with_capacity(char_count);
-        for _ in 0..char_count {
-            let value = char::from_u32(read_u32(&mut reader)?)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid character"))?;
-            chars.insert(value, read_u32(&mut reader)?);
-        }
-
+        let layout = Layout::parse(data)?;
+        let chars = layout
+            .chars
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|entry| {
+                let value = char::from_u32(le_u32(&entry[..4])).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "invalid character")
+                })?;
+                Ok((value, le_u32(&entry[4..])))
+            })
+            .collect::<io::Result<HashMap<_, _>>>()?;
         let mut bytes = [0; 256];
-        for id in &mut bytes {
-            *id = read_u32(&mut reader)?;
+        for (id, entry) in bytes.iter_mut().zip(layout.bytes.as_chunks::<4>().0) {
+            *id = le_u32(entry);
         }
-
-        let merge_count = read_u32(&mut reader)? as usize;
-        let mut merges = HashMap::with_capacity(merge_count);
-        for _ in 0..merge_count {
-            let left = read_u32(&mut reader)?;
-            let right = read_u32(&mut reader)?;
-            let output = read_u32(&mut reader)?;
-            let rank = read_u32(&mut reader)?;
+        let mut merges = HashMap::with_capacity(layout.merges.len() / 16);
+        for entry in layout.merges.as_chunks::<16>().0 {
             merges
-                .entry(pair_key(left, right))
-                .or_insert(Merge { rank, output });
+                .entry(pair_key(le_u32(&entry[..4]), le_u32(&entry[4..8])))
+                .or_insert(Merge {
+                    output: le_u32(&entry[8..12]),
+                    rank: le_u32(&entry[12..]),
+                });
         }
-
-        let added_count = read_u32(&mut reader)? as usize;
-        let mut added = Vec::with_capacity(added_count);
-        for _ in 0..added_count {
-            let id = read_u32(&mut reader)?;
-            let lstrip = read_u32(&mut reader)? != 0;
-            let mut content = vec![0; read_u32(&mut reader)? as usize];
-            reader.read_exact(&mut content)?;
-            added.push(AddedToken {
-                id,
-                content: String::from_utf8(content)
-                    .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?,
-                lstrip,
-            });
-        }
+        let added = layout
+            .added
+            .iter()
+            .map(|token| {
+                Ok(AddedToken {
+                    id: token.id,
+                    content: String::from_utf8(token.content.to_vec())
+                        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?,
+                    lstrip: token.lstrip,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let (bos, eos, unknown) = (layout.bos, layout.eos, layout.unknown);
         let added_matcher = AhoCorasickBuilder::new()
             .match_kind(MatchKind::LeftmostLongest)
             .build(added.iter().map(|token| token.content.as_str()))
@@ -491,31 +479,14 @@ pub(crate) fn without_added_tokens(
     markers: &[&str],
 ) -> io::Result<(Vec<u8>, Vec<u32>)> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let count_at = |offset: usize| {
-        data.get(offset..offset + 4)
-            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
-            .ok_or_else(|| invalid("truncated mmBPE file".into()))
-    };
-    if data.get(..MAGIC.len()) != Some(MAGIC.as_slice()) {
-        return Err(invalid("invalid mmBPE file".into()));
-    }
-    // Magic, bos, eos and unknown; chars (code point and id); the 256 byte ids; merges (four
-    // u32 each); then the added tokens, the last section.
-    let chars = MAGIC.len() + 12;
-    let merges = chars + 4 + 8 * count_at(chars)? + 4 * 256;
-    let added = merges + 4 + 16 * count_at(merges)?;
+    let layout = Layout::parse(data)?;
     let mut ids = vec![None; markers.len()];
     let mut kept = Vec::new();
-    let (mut offset, mut count) = (added + 4, 0u32);
-    for _ in 0..count_at(added)? {
-        let length = count_at(offset + 8)?;
-        let end = offset + 12 + length;
-        let content = data
-            .get(offset + 12..end)
-            .ok_or_else(|| invalid("truncated mmBPE file".into()))?;
+    let mut count = 0u32;
+    for token in &layout.added {
         match markers
             .iter()
-            .position(|marker| marker.as_bytes() == content)
+            .position(|marker| marker.as_bytes() == token.content)
         {
             Some(index) if ids[index].is_some() => {
                 return Err(invalid(format!(
@@ -523,18 +494,12 @@ pub(crate) fn without_added_tokens(
                     markers[index]
                 )));
             }
-            Some(index) => ids[index] = Some(count_at(offset)? as u32),
+            Some(index) => ids[index] = Some(token.id),
             None => {
-                kept.extend_from_slice(&data[offset..end]);
+                kept.extend_from_slice(&data[token.entry.clone()]);
                 count += 1;
             }
         }
-        offset = end;
-    }
-    if offset != data.len() {
-        return Err(invalid(
-            "trailing bytes after the mmBPE added tokens".into(),
-        ));
     }
     let ids = ids
         .into_iter()
@@ -543,16 +508,120 @@ pub(crate) fn without_added_tokens(
             id.ok_or_else(|| invalid(format!("the tokenizer has no added token {marker}")))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let mut bytes = data[..added].to_vec();
+    let mut bytes = data[..layout.added_at].to_vec();
     bytes.extend_from_slice(&count.to_le_bytes());
     bytes.extend_from_slice(&kept);
     Ok((bytes, ids))
 }
 
-fn read_u32(reader: &mut impl Read) -> io::Result<u32> {
-    let mut bytes = [0; 4];
-    reader.read_exact(&mut bytes)?;
-    Ok(u32::from_le_bytes(bytes))
+/// The sections of a compact mmBPE tokenizer file, read once from its bytes: the magic, bos,
+/// eos and unknown ids; the chars (code point and id); the 256 byte ids; the merges (left,
+/// right, output and rank); and the added tokens (id, lstrip, content length and content), the
+/// last section. All numbers are little-endian u32.
+pub(super) struct Layout<'d> {
+    pub(super) bos: u32,
+    pub(super) eos: u32,
+    pub(super) unknown: u32,
+    /// The chars section without its count, eight bytes per char.
+    pub(super) chars: &'d [u8],
+    /// The 256 byte ids.
+    pub(super) bytes: &'d [u8],
+    /// The merges section without its count, sixteen bytes per merge.
+    pub(super) merges: &'d [u8],
+    /// Where the added tokens' count starts.
+    pub(super) added_at: usize,
+    pub(super) added: Vec<LaidOutToken<'d>>,
+}
+
+/// One added token of a [`Layout`].
+pub(super) struct LaidOutToken<'d> {
+    /// Its whole entry in the file.
+    pub(super) entry: Range<usize>,
+    pub(super) id: u32,
+    pub(super) lstrip: bool,
+    pub(super) content: &'d [u8],
+}
+
+impl<'d> Layout<'d> {
+    /// The sections of `data`; refuses a wrong magic, a truncated section and trailing bytes.
+    pub(super) fn parse(data: &'d [u8]) -> io::Result<Self> {
+        let mut file = Cursor { data, at: 0 };
+        if file.take(MAGIC.len()).ok() != Some(MAGIC.as_slice()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid mmBPE file",
+            ));
+        }
+        let (bos, eos, unknown) = (file.number()?, file.number()?, file.number()?);
+        let chars = file.section(8)?;
+        let bytes = file.take(4 * 256)?;
+        let merges = file.section(16)?;
+        let added_at = file.at;
+        let count = file.number()? as usize;
+        let mut added = Vec::with_capacity(count.min(data.len() / 12));
+        for _ in 0..count {
+            let start = file.at;
+            let (id, lstrip) = (file.number()?, file.number()? != 0);
+            let length = file.number()? as usize;
+            let content = file.take(length)?;
+            added.push(LaidOutToken {
+                entry: start..file.at,
+                id,
+                lstrip,
+                content,
+            });
+        }
+        if file.at != data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailing bytes after the mmBPE added tokens",
+            ));
+        }
+        Ok(Self {
+            bos,
+            eos,
+            unknown,
+            chars,
+            bytes,
+            merges,
+            added_at,
+            added,
+        })
+    }
+}
+
+/// Reads a [`Layout`] front to back.
+struct Cursor<'d> {
+    data: &'d [u8],
+    at: usize,
+}
+
+impl<'d> Cursor<'d> {
+    fn take(&mut self, length: usize) -> io::Result<&'d [u8]> {
+        let truncated = || io::Error::new(io::ErrorKind::InvalidData, "truncated mmBPE file");
+        let end = self.at.checked_add(length).ok_or_else(truncated)?;
+        let bytes = self.data.get(self.at..end).ok_or_else(truncated)?;
+        self.at = end;
+        Ok(bytes)
+    }
+
+    fn number(&mut self) -> io::Result<u32> {
+        self.take(4).map(le_u32)
+    }
+
+    /// A section of entries `width` bytes wide, after its count.
+    fn section(&mut self, width: usize) -> io::Result<&'d [u8]> {
+        let count = self.number()? as usize;
+        self.take(
+            count.checked_mul(width).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "truncated mmBPE file")
+            })?,
+        )
+    }
+}
+
+fn le_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
 #[cfg(test)]

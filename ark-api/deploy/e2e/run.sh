@@ -3,6 +3,7 @@
 # in front) and run smoke.py --l1-only, the coordinator's smoke.py, the checks that need Docker,
 # and a Redis and a worker outage against it.
 # Usage: run.sh IMAGE COORDINATOR_IMAGE   (images in the local Docker daemon, e.g. built with load: true)
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEPLOY=$(dirname "$HERE")
@@ -19,8 +20,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "e2e: $*" >&2; "${compose[@]}" ps >&2 || true; exit 1; }
 
-secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
-digest() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+# shellcheck source=../lib.sh
+source "$DEPLOY/lib.sh"
 key_a=$(secret) key_b=$(secret) key_c=$(secret) cube_token=$(secret) worker_token=$(secret)
 printf '%s\n' "$key_a" > "$E2E_DIR/a.key"
 printf '%s\n' "$key_b" > "$E2E_DIR/b.key"
@@ -116,6 +117,28 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
   --post-data "" http://127.0.0.1:8080/admin/reload 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1' \
   < "$E2E_DIR/a.key" || true)
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
+
+# Events of finished requests: a worker keeps the async ones the entrypoint follows, within
+# 64 MiB, and nothing of a sync scan once it answered. Asked from inside worker-1 with the
+# worker token on stdin. The stack is idle here, so only the sync scans below could add any.
+worker_status() {
+  # shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+  "${compose[@]}" exec -T worker-1 sh -c 'wget -q -O - --header "Authorization: Bearer $(cat)" \
+    http://127.0.0.1:8080/internal/status' <<< "$worker_token"
+}
+finished() { python3 -c 'import json, sys; f = json.load(sys.stdin)["finished_events"]
+assert 0 <= f["bytes"] <= 64 * 1024 * 1024, f
+print(f["requests"])'; }
+before_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+# shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+"${compose[@]}" exec -T worker-1 sh -c 'token=$(cat); for i in 1 2 3 4 5; do
+  printf -- "--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nsync scan %s\r\n--b--\r\n" "$i" > /tmp/sync.body
+  wget -q -O /dev/null --header "Authorization: Bearer $token" \
+    --header "Content-Type: multipart/form-data; boundary=b" --post-file /tmp/sync.body \
+    http://127.0.0.1:8080/v1/scan/sync || exit 1
+done' <<< "$worker_token" || fail "sync scans on worker-1 failed"
+after_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+[ "$after_sync" -le "$before_sync" ] || fail "worker-1 kept events of answered sync scans ($before_sync -> $after_sync)"
 
 # Outages. A worker killed under a queue of jobs: its running job fails as review, the rest
 # finish on the other. First, while both workers are in the pool. worker-1 runs on a tenth of a

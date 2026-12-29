@@ -190,13 +190,15 @@ struct WolfSession {
     execution_provider: String,
 }
 
-/// Caps the sessions of one Wolf graph a process loads when the config's
-/// `execution.max_sessions` is unset: a positive integer, to bound the memory each further
-/// session adds.
-pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
+/// The former name of [`crate::MAX_SESSIONS_ENV`] (it now caps every L3 model).
+#[deprecated(
+    since = "0.2.3",
+    note = "use `patronus_ark_core::MAX_SESSIONS_ENV` (`PATRONUS_L3_MAX_SESSIONS`); this name goes in 0.3.0"
+)]
+pub const MAX_SESSIONS_ENV: &str = crate::wolf_options::FORMER_MAX_SESSIONS_ENV;
 
 /// The key under which runners share a loaded Wolf graph: its file, backend, ONNX Runtime
-/// options and session cap ([`max_sessions`]), and on TensorRT the engine's shape profile, which
+/// options and session cap ([`crate::L3PoolOptions::session_cap`]), and on TensorRT the engine's shape profile, which
 /// bounds the batches and windows the session accepts. Runners with larger windows or batches get
 /// their own session.
 fn session_key(
@@ -214,25 +216,6 @@ fn session_key(
         max_sessions,
         tensorrt
     )
-}
-
-/// The session cap of one runner: the config's `execution.max_sessions` when set, else
-/// [`MAX_SESSIONS_ENV`]'s value `env`, a positive integer.
-fn max_sessions(
-    configured: Option<NonZeroUsize>,
-    env: Option<&str>,
-) -> Result<Option<NonZeroUsize>, ScanError> {
-    if configured.is_some() {
-        return Ok(configured);
-    }
-    env.map(|value| {
-        value.trim().parse::<NonZeroUsize>().map_err(|_| {
-            ScanError::Config(format!(
-                "{MAX_SESSIONS_ENV} must be a positive integer, not {value:?}"
-            ))
-        })
-    })
-    .transpose()
 }
 
 /// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
@@ -565,43 +548,21 @@ impl WolfRunner {
                     })
                 })
                 .transpose()?;
-            let cap = max_sessions(
-                options.max_sessions,
-                std::env::var(MAX_SESSIONS_ENV).ok().as_deref(),
-            )?;
+            let cap = options.pool.session_cap()?;
             let key = session_key(&model, backend, runtime_options, cap, tensorrt.as_ref());
             let session = crate::shared_models::shared(&key, || {
-                // Sessions of one graph share the weights ONNX Runtime prepacks. ort rc.10 (the
-                // macOS Intel wheel) cannot send them to another thread: each session packs its own.
-                #[cfg(not(ort_rc_10))]
-                let weights = ort::session::builder::PrepackedWeights::new();
+                let weights = crate::onnx::SharedWeights::new();
                 let (directory, graph) = (bundle_dir.clone(), model.clone());
-                let load = move || -> Result<(Session, String), ScanError> {
-                    let (builder, execution_provider) = crate::onnx::configured_session_builder(
+                let load = move || {
+                    crate::onnx::l3_session(
                         backend,
-                        Some(&directory),
+                        &directory,
                         runtime_options,
                         tensorrt.as_ref(),
+                        &graph,
+                        &weights,
                     )
-                    .map_err(inference)?;
-                    let builder = builder.with_independent_thread_pool().map_err(inference)?;
-                    #[cfg(not(ort_rc_10))]
-                    let builder = builder
-                        .with_prepacked_weights(&weights)
-                        .map_err(inference)?;
-                    // A plugin execution provider (ONNX Runtime keeps the CPU provider
-                    // behind it) replaces the CPU run only; a GPU provider stays as chosen.
-                    let session = if execution_provider == "cpu"
-                        && crate::onnx::plugin_ep().is_some()
-                    {
-                        let builder = crate::onnx::with_plugin_ep(builder).map_err(inference)?;
-                        let model = crate::onnx::plugin_model(&graph).map_err(inference)?;
-                        let dir = graph.parent().unwrap_or(&directory);
-                        crate::onnx::commit_model_in(builder, &model, dir).map_err(inference)?
-                    } else {
-                        crate::onnx::commit_session(builder, &graph).map_err(inference)?
-                    };
-                    Ok((session, execution_provider))
+                    .map_err(inference)
                 };
                 let (first, execution_provider) = load()?;
                 Ok::<_, ScanError>(WolfSession {
@@ -943,7 +904,7 @@ impl WolfRunner {
     /// encoder or Triton, which batch the windows themselves.
     fn parallel_batches(&self) -> usize {
         match &self.backend {
-            WolfBackend::Local(local) if self.options.parallel_windows => local.sessions.limit(),
+            WolfBackend::Local(local) => self.options.pool.parallel(local.sessions.limit()),
             _ => 1,
         }
     }

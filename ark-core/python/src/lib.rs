@@ -463,11 +463,10 @@ fn redact(
     replacement: &str,
 ) -> PyResult<String> {
     let native: serde_json::Value = self::config(py, Some(native))?;
-    let categories: Vec<&str> = match &categories {
-        Some(categories) => categories.iter().map(String::as_str).collect(),
-        None => patronus_ark_core::redaction::PRIVACY_CATEGORIES.to_vec(),
-    };
-    patronus_ark_core::redaction::redact(text, &native, &categories, replacement)
+    let categories: Option<Vec<&str>> = categories
+        .as_ref()
+        .map(|categories| categories.iter().map(String::as_str).collect());
+    patronus_ark_core::redaction::redact(text, &native, categories.as_deref(), replacement)
         .map_err(PyValueError::new_err)
 }
 
