@@ -6,7 +6,8 @@
 //! together with the span head; every other label by the span head alone. The words are
 //! tokenized once with the shared mmBERT tokenizer, and the graphs run in process or through
 //! a caller's [`Graphs`], such as a Triton client. The labels of one group are prepared once
-//! for all its windows ([`Query`]). The decoding ports the published reference loader
+//! for all its windows ([`Query`]). [`Runtime`] runs the groups of a dynamic PII config
+//! ([`crate::DynamicPiiConfig`]) on it, for Ark's gateway and Ark Core's scanner. The decoding ports the published reference loader
 //! (`patronus_mglinerx.py`, `OrtRecognizer`) of the pinned revision. It decodes at each label's
 //! cut, 0 to 1; at the reference's 0.5 it matches the reference loader.
 //!
@@ -23,6 +24,10 @@ mod engine;
 pub use engine::{
     files_for, Document, Graphs, Mglinerx, Query, SharedInputs, SharedOutputs, FILES, MGLINERX,
 };
+#[cfg(feature = "wolf")]
+mod runtime;
+#[cfg(feature = "wolf")]
+pub use runtime::{Inference, Opener, Runtime, WindowCache, WindowKey};
 
 pub use decode::{flat, Entity};
 pub use routing::{expert_gate, Assignment, Assignments, EXPERT_IDS};

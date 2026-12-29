@@ -17,6 +17,34 @@ result shapes may be breaking for downstream users, and is called out explicitly
   is scored by a loaded expert trained for it, or by the expert and tag you assign it, and is
   decoded at its own threshold. Long texts are read in windows, and each word is tokenized once.
   The graphs run in process or through a caller's runner, such as a Triton client.
+- **Names and addresses in Ark Core:** the Ark Core scanner now runs the `dynamic_pii` category
+  with mGLiNERx. It is configured as in Ark (labels, thresholds, conditional rules) plus
+  `experts`, `conditional_experts` (experts added when another category's result matches) and
+  `assignments` (label → expert and tag), in Rust, Python and Node. Only the shared model and the
+  experts you switch on are downloaded and loaded; without any expert the shared model scores
+  every label. Each expert is also a `models` gate, `mglinerx:<id>`. Thresholds are free from 0
+  to 1: mGLiNERx decodes at each label's threshold, and the model stays loaded while the scanner
+  lives. A single scan can bring its own labels and thresholds:
+  `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
+  `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
+  `experts`, `threshold` and `label_thresholds`.
+- **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
+  Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
+  checking each output by its number of values.
+
+### Changed
+
+- **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
+  and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
+  `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
+  config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
+  an error. Rust adds `redaction::PRIVACY_CATEGORIES`.
+- **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
+  keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
+  `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come
+  from Ark Core (`DynamicPiiConfig` is still re-exported).
+- **`gliner_inference_label` is internal (Ark Core, Rust breaking):** it only turned a label's
+  underscores into spaces; `DynamicPiiConfig::inference_labels` gives a config's labels so.
 
 ## [0.2.2] - 2026-12-25
 

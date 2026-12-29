@@ -9,9 +9,9 @@ use regex::Regex;
 
 use crate::{
     cache::PiiChunkCache,
-    dynamic_pii::{DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan},
     gliner_onnx_engine::{Entity, GlinerEngine},
 };
+use patronus_ark_core::{DynamicPiiConfig, DynamicPiiInferenceGroup, EvidenceSpan};
 
 use super::l3_settings::L3ModelSettings;
 
@@ -64,7 +64,7 @@ impl DynamicPiiRuntime {
             engine.extract_entity_candidates(
                 "Patronus security runtime warmup.",
                 &group.inference_labels(),
-                group.inference_threshold(),
+                inference_threshold(&group),
             )?;
         }
         self.last_used = Some(Instant::now());
@@ -99,7 +99,7 @@ impl DynamicPiiRuntime {
         for call in calls {
             let chunk_text = &text[call.range.clone()];
             let labels = call.config.inference_labels();
-            let inference_threshold = call.config.inference_threshold();
+            let inference_threshold = inference_threshold(call.config);
             let chunk_entities = if let Some(entities) = chunk_cache.get(
                 crate::assets::DYNAMIC_PII_ASSET.spec.revision,
                 chunk_text,
@@ -208,7 +208,7 @@ fn planned_inference_calls<'a>(
     for group in groups {
         check_chunk_size(&group.config, max_words)?;
         let ranges = group.ranges.clone().unwrap_or_else(|| {
-            vec![crate::dynamic_pii::DynamicPiiTextRange {
+            vec![patronus_ark_core::DynamicPiiTextRange {
                 start_byte: 0,
                 end_byte: text.len(),
             }]
@@ -245,6 +245,16 @@ fn planned_inference_calls<'a>(
         }
     }
     Ok(calls)
+}
+
+/// The threshold GLiNER decodes a group at: the lowest of its thresholds, each label's own
+/// applied to the candidates afterwards.
+fn inference_threshold(config: &DynamicPiiConfig) -> f32 {
+    config
+        .label_thresholds
+        .values()
+        .copied()
+        .fold(config.threshold, f32::min)
 }
 
 /// GLiNER reads at most `max_words` words per inference and ignores the rest, so a longer chunk
@@ -306,7 +316,7 @@ fn merge_flat_entities(mut candidates: Vec<Entity>) -> Vec<Entity> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamic_pii::{DynamicPiiInferenceGroup, DynamicPiiTextRange};
+    use patronus_ark_core::{DynamicPiiInferenceGroup, DynamicPiiTextRange};
 
     #[test]
     fn base_and_conditional_labels_produce_separate_scoped_model_calls() {

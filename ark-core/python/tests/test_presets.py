@@ -139,6 +139,27 @@ def test_privacy_config_checks_its_categories():
         privacy_config(["injection"])
 
 
+def test_privacy_config_sets_dynamic_pii_from_its_labels():
+    config = privacy_config(labels=["person", "street address"], experts=["A"], threshold=0.6,
+                            label_thresholds={"person": 0.8}, download="never")
+    assert config == {
+        "categories": ["pii", "dlp", "dynamic_pii"], "download": "never",
+        "dynamic_pii": {"labels": ["person", "street address"], "experts": ["A"], "threshold": 0.6,
+                        "label_thresholds": {"person": 0.8}},
+    }
+    # Without pii and dlp, and with the shared graph alone.
+    assert privacy_config([], labels=["person"]) == {
+        "categories": ["dynamic_pii"], "download": "missing", "dynamic_pii": {"labels": ["person"]}}
+    for kwargs in ({"experts": ["A"]}, {"threshold": 0.5}, {"label_thresholds": {"person": 0.5}},
+                   {"categories": ["dynamic_pii"]}):
+        with pytest.raises(ValueError, match="needs `labels`"):
+            privacy_config(**kwargs)
+    # Core checks the block itself when the scanner is built.
+    for block in ({"experts": ["Z"]}, {"label_thresholds": {"city": 0.5}}, {"threshold": 1.5}):
+        with pytest.raises(ValueError, match="dynamic"):
+            Scanner(privacy_config(labels=["person"], download="never", **block))
+
+
 def test_overrides_reach_the_scanner():
     # A detect cut below every score: the L1 model reports even a harmless text.
     config = security_config(["injection"], wolf=False, overrides={

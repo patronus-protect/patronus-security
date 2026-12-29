@@ -84,6 +84,7 @@ fn resolve_request_config(
             require_dynamic_pii_category(&categories)?;
             config
                 .gateway
+                .core
                 .dynamic_pii
                 .clone()
                 .with_request(dynamic_pii)
@@ -647,7 +648,7 @@ mod tests {
         let (mut config, mut key) = config_and_key();
         let categories = vec![SecurityCategory::Injection, SecurityCategory::DynamicPii];
         config.gateway.core.categories = categories.clone();
-        config.gateway.dynamic_pii = DynamicPiiConfig {
+        config.gateway.core.dynamic_pii = DynamicPiiConfig {
             labels: vec!["person".to_string()],
             timeout_ms: 7_000,
             ..DynamicPiiConfig::default()
