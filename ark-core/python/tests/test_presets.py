@@ -20,22 +20,45 @@ def test_security_config_maps_injection_to_its_model_and_adds_wolf():
     assert config["cache_root"] == "/models" and config["download"] == "missing"
 
 
-def test_security_config_leaves_the_injection_cuts_to_core_and_offers_the_hard_point():
-    default = security_config(["injection"])
-    assert "cuts" not in default["cascade"]["modules"]["injection"]["l1_model"]
-    hard = security_config(["injection", "jailbreak"], l1_cuts="hard")
+def test_security_config_takes_the_cuts_in_front_of_wolf_also_by_their_earlier_names():
+    for l1_cuts in ("wolf", "default"):
+        assert security_config(["injection"], l1_cuts=l1_cuts) == security_config(["injection"])
+    assert "cuts" not in security_config(["injection"])["cascade"]["modules"]["injection"]["l1_model"]
+    hard = security_config(["injection", "jailbreak"], l1_cuts="wolf_hard")
+    assert hard == security_config(["injection", "jailbreak"], l1_cuts="hard")
     assert hard["cascade"]["modules"]["injection"]["l1_model"] == {"builtin": "instruction_injection",
                                                                    "cuts": "wolf_hard"}
     assert hard["cascade"]["modules"]["jailbreak"]["l1_model"] == {"builtin": "jailbreak"}
     fast = security_config(["injection"], l1_cuts="fast")
     assert fast["cascade"]["modules"]["injection"]["l1_model"] == {"builtin": "instruction_injection", "cuts": "fast"}
     assert fast["max_level"] == "l3" and fast["wolf"] == {"model": "edge"}
-    for cuts in ("hard", "fast"):
-        for kwargs in ({"wolf": False}, {"classes": ["jailbreak"]}):
-            with pytest.raises(ValueError, match=f"l1_cuts='{cuts}' .* needs wolf and injection"):
-                security_config(l1_cuts=cuts, **kwargs)
-    with pytest.raises(ValueError, match="Unknown l1_cuts value 'soft'. Valid values are: default, hard, fast."):
+    with pytest.raises(ValueError, match="Unknown l1_cuts value 'soft'. Valid values are: fast, wolf, wolf_hard"):
         security_config(l1_cuts="soft")  # type: ignore[arg-type]
+
+
+def test_cuts_and_routing_apply_only_where_wolf_runs():
+    front = {"l1_cuts": "fast", "routing": True}
+    assert security_config(["injection"], **front)["routing"] == {"enabled": True}
+    assert "routing" not in security_config(["injection"])
+    for off in ({"wolf": False}, {"classes": ["jailbreak"]}, {"overrides": {"wolf": None}},
+                {"overrides": {"max_level": "l1"}}, {"overrides": {"l3": False}}):
+        config = security_config(**front, **off)
+        assert config == security_config(**off)
+        Scanner({**config, "download": "never"})  # Core accepts it, and needs no model file
+
+
+def test_threads_and_parallel_windows_reach_the_models():
+    runtime, windows = {"intra_threads": 2}, {"execution": {"parallel_windows": True}}
+    security = security_config(threads=2, parallel_windows=True)
+    assert (security["onnx_runtime"], security["wolf"]) == (runtime, {"model": "edge", **windows})
+    moderation = moderation_config(threads=2, parallel_windows=True)
+    assert (moderation["onnx_runtime"], moderation["tiger_guard"]) == (runtime, windows)
+    assert privacy_config(labels=["person"], threads=2)["onnx_runtime"] == runtime
+    assert "onnx_runtime" not in privacy_config(threads=2)  # the rules run no model
+    assert "wolf" not in security_config(wolf=False, parallel_windows=True)
+    for preset in (security_config, moderation_config, privacy_config):
+        with pytest.raises(ValueError, match="`threads` must be at least 1, not 0"):
+            preset(threads=0)
 
 
 def test_security_config_without_wolf_or_injection_needs_no_model():

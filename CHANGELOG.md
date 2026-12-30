@@ -28,6 +28,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
   `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
   `experts`, `threshold` and `label_thresholds`.
+- **Speed and routing settings in the Ark Core Python presets:** all presets but `shell_config`
+  take `threads`, `security_config` and `moderation_config` take `parallel_windows`, and
+  `security_config` takes `routing` and the cuts by the names the integrations use (`fast`, `wolf`,
+  `wolf_hard`; `default` and `hard` still work). Cuts are now left out where Wolf does not run,
+  instead of raising an error.
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.

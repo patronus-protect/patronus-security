@@ -237,12 +237,14 @@ you change them). `execution_backend` and `onnx_runtime` pick the ONNX provider 
 `patronus_ark_core.presets` builds the configurations that the Patronus integrations (Open WebUI,
 Haystack, HP Wolf for AI) use, so every one of them picks the same models:
 
-- `security_config(classes, wolf=True, l1_cuts="default")`: the L1 model per attack class, with
+- `security_config(classes, wolf=True, l1_cuts="wolf", routing=False)`: the L1 model per attack class, with
   Wolf Defender Edge for unclear injection cases. Without `classes`: every class except
-  `exfiltration`. `l1_cuts="hard"` lets the injection L1 model decide more texts alone, so Wolf
+  `exfiltration`. `l1_cuts="wolf_hard"` lets the injection L1 model decide more texts alone, so Wolf
   reads about 25 % fewer tokens, at about 6 % false positives instead of about 1 %.
   `l1_cuts="fast"` gives Wolf the least work (about 95 % fewer tokens) at very few false
-  positives, but about two thirds of the attacks pass. Both need `wolf` and `injection`. All
+  positives, but about two thirds of the attacks pass. `routing=True` lets Orca Sonar Commander
+  (about 16 MB) tell what kind of text the injection model reads. Cuts and routing apply only where
+  Wolf runs; `"default"` and `"hard"` are the earlier names of `"wolf"` and `"wolf_hard"`. All
   choices with their numbers: [How much goes to Wolf](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/#how-much-goes-to-wolf).
 - `moderation_config(classes, tiger_guard=True)`: the L1 model per class, with Tiger Guard for
   unclear cases.
@@ -250,6 +252,8 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
 - `privacy_config(categories, labels=..., experts=..., threshold=..., label_thresholds=...)`: the
   rules for personal data (`pii`) and secrets (`dlp`); with `labels`, also mGLiNERx's entities for
   those labels (`dynamic_pii`), loading and downloading only the `experts` you list.
+- All but `shell_config` take `threads` (ONNX threads per model run); `security_config` and `moderation_config`
+  take `parallel_windows` (Wolf or Tiger Guard reads the windows of a long text side by side).
 - All four take `cache_root` and `download` (`"missing"` or `"never"`; presets default to
   `"missing"` and download missing model files while the scanner is built, whereas a bare
   `Scanner` config without `download` never downloads: pass `download="never"` offline), and

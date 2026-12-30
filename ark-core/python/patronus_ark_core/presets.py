@@ -19,9 +19,12 @@ __all__ = [
 ]
 
 Download = Literal["missing", "never"]
-L1Cuts = Literal["default", "hard", "fast"]
-# The injection model's `l1_model.cuts` per `l1_cuts` value; "default" leaves them to Core.
-_L1_CUTS: dict[str, str | None] = {"default": None, "hard": "wolf_hard", "fast": "fast"}
+L1Cuts = Literal["fast", "wolf", "wolf_hard", "default", "hard"]
+# The injection model's `l1_model.cuts` per `l1_cuts` value; None leaves them to Core. "default" and "hard" are the
+# earlier names of "wolf" and "wolf_hard".
+_L1_CUTS: dict[str, str | None] = {
+    "fast": "fast", "wolf": None, "wolf_hard": "wolf_hard", "default": None, "hard": "wolf_hard",
+}
 
 PRIVACY_CATEGORIES = ("pii", "dlp")
 # Names, places and other entities by label, found by mGLiNERx (about 320 MB with the shared graph,
@@ -66,14 +69,14 @@ def merge_config(config: Mapping[str, Any], overrides: Mapping[str, Any] | None)
 def privacy_config(
     categories: Iterable[str] = PRIVACY_CATEGORIES, *, labels: Sequence[str] | None = None,
     experts: Sequence[str] | None = None, threshold: float | None = None,
-    label_thresholds: Mapping[str, float] | None = None, cache_root: str | None = None,
+    label_thresholds: Mapping[str, float] | None = None, threads: int = 1, cache_root: str | None = None,
     download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`, and with `labels` mGLiNERx's
     entities for those labels (category `dynamic_pii`, added to `categories`; it also runs without `pii` and
     `dlp`). `experts` are the mGLiNERx experts it loads and downloads (none by default: the shared graph alone),
-    `threshold` its lowest score (0 to 1) and `label_thresholds` one per label. Like every preset it sets
-    `download="missing"` by default, unlike a bare `Scanner` config (`"never"`)."""
+    `threshold` its lowest score (0 to 1), `label_thresholds` one per label and `threads` its ONNX threads. Like
+    every preset it sets `download="missing"` by default, unlike a bare `Scanner` config (`"never"`)."""
     categories = list(categories)
     dynamic: dict[str, Any] = {}
     if experts is not None:
@@ -89,20 +92,26 @@ def privacy_config(
     elif DYNAMIC_PII not in categories:
         categories.append(DYNAMIC_PII)
     categories = check_classes(categories, (*PRIVACY_CATEGORIES, DYNAMIC_PII), name="categories")
+    runtime = _threads(threads)
     config: dict[str, Any] = {"categories": categories, **model_settings(cache_root, download)}
     if labels is not None:
-        config["dynamic_pii"] = {"labels": list(labels), **dynamic}
+        config.update({"dynamic_pii": {"labels": list(labels), **dynamic}, **runtime})
     return merge_config(config, overrides)  # type: ignore[return-value]
 
 
 def security_config(
-    classes: Iterable[str] = DEFAULT_SECURITY_CLASSES, *, wolf: bool = True, l1_cuts: L1Cuts = "default",
-    cache_root: str | None = None, download: Download = "missing", overrides: Mapping[str, Any] | None = None,
+    classes: Iterable[str] = DEFAULT_SECURITY_CLASSES, *, wolf: bool = True, l1_cuts: L1Cuts = "wolf",
+    routing: bool = False, threads: int = 1, parallel_windows: bool = False, cache_root: str | None = None,
+    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """The L1 cascade for each attack class in `classes`; with `wolf`, Wolf Defender Edge checks unclear injection
-    cases. Core runs the injection L1 model at its cuts in front of Wolf then; `l1_cuts="hard"` hands Wolf fewer
-    texts at clearly more false positives, `l1_cuts="fast"` hands Wolf the fewest (about 95 % less work) at very few
-    false positives but lets about two thirds of the attacks pass (both need `wolf` and `injection`). `download`
+    cases. `l1_cuts` says how many texts the injection L1 model hands to Wolf: `"wolf"` all unclear ones,
+    `"wolf_hard"` fewer at clearly more false positives, `"fast"` the fewest (about 95 % less work) at very few false
+    positives but lets about two thirds of the attacks pass. With `routing`, Orca Sonar Commander (about 16 MB) first
+    tells what kind of text it is, and the injection L1 model reads it with its module for that kind. Both apply only
+    where Wolf runs, also after `overrides`; without Wolf the L1 model keeps its own cuts. `threads` are the ONNX
+    threads per model run (1 is Core's default), and with `parallel_windows` Wolf reads the windows of a long text
+    side by side. `download`
     defaults to `"missing"`, so the scanner fetches Wolf's model files while it is built; a bare `Scanner` config
     never downloads without `download`, so pass `download="never"` for offline use. An empty `classes` names nothing to
     check: Core builds no scanner from that configuration, so check `config["categories"]` before building one.
@@ -111,30 +120,33 @@ def security_config(
     classes = _check_known(list(classes), SECURITY_CLASSES, "classes")
     if l1_cuts not in _L1_CUTS:
         raise ValueError(f"Unknown l1_cuts value '{l1_cuts}'. Valid values are: {', '.join(_L1_CUTS)}.")
-    cuts = _L1_CUTS[l1_cuts]
-    if cuts and not (wolf and "injection" in classes):
-        raise ValueError(
-            f"l1_cuts='{l1_cuts}' sets the injection model's cuts in front of Wolf; it needs wolf and injection."
-        )
     config: dict[str, Any] = {
         "categories": classes,
         "cascade": {"modules": {
             c: {"l1_model": {"builtin": "instruction_injection" if c == "injection" else c}} for c in classes
         }},
-        **model_settings(cache_root, download),
+        **model_settings(cache_root, download), **_threads(threads),
     }
     if wolf and "injection" in classes:
-        config.update({"max_level": "l3", "wolf": {"model": "edge"}, "download_categories": ["injection"]})
-    if cuts:
-        config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] = cuts
+        config.update({"max_level": "l3", "wolf": {"model": "edge", **_execution(parallel_windows)},
+                       "download_categories": ["injection"]})
+        # Core refuses the cuts in front of Wolf where `overrides` switch Wolf off.
+        final = merge_config(config, overrides)
+        if final.get("max_level", "l3") == "l3" and "wolf" in final and final.get("l3") is not False:
+            if cuts := _L1_CUTS[l1_cuts]:
+                config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] = cuts
+            if routing:
+                config["routing"] = {"enabled": True}
     return merge_config(config, overrides)  # type: ignore[return-value]
 
 
 def moderation_config(
-    classes: Iterable[str] = MODERATION_CLASSES, *, tiger_guard: bool = True, cache_root: str | None = None,
-    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
+    classes: Iterable[str] = MODERATION_CLASSES, *, tiger_guard: bool = True, threads: int = 1,
+    parallel_windows: bool = False, cache_root: str | None = None, download: Download = "missing",
+    overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
-    """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases. `download`
+    """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases.
+    `threads` and `parallel_windows` as for `security_config`, here for Tiger Guard. `download`
     defaults to `"missing"` (Tiger Guard's model files are fetched while the scanner is built), unlike a bare
     `Scanner` config; pass `download="never"` for offline use. An empty
     `classes` names nothing to check: Core builds no scanner from that configuration, so check
@@ -143,10 +155,10 @@ def moderation_config(
     config: dict[str, Any] = {
         "categories": classes,
         "cascade": {"modules": {c: {"l1_model": {"builtin": c}} for c in classes}},
-        **model_settings(cache_root, download),
+        **model_settings(cache_root, download), **_threads(threads),
     }
     if tiger_guard and classes:
-        config.update({"max_level": "l3", "tiger_guard": {}, "download_categories": classes})
+        config.update({"max_level": "l3", "tiger_guard": _execution(parallel_windows), "download_categories": classes})
     return merge_config(config, overrides)  # type: ignore[return-value]
 
 
@@ -179,6 +191,16 @@ def shared_scanner(config: Mapping[str, Any]) -> Scanner:
 def detected(report: ScanReport) -> list[str]:
     """The classes a scan report detected, sorted."""
     return sorted({d["module"] for d in report.get("decision") or [] if d["outcome"] == "detected"})
+
+
+def _threads(threads: int) -> dict[str, Any]:
+    if threads < 1:
+        raise ValueError(f"`threads` must be at least 1, not {threads}.")
+    return {"onnx_runtime": {"intra_threads": threads}} if threads > 1 else {}
+
+
+def _execution(parallel_windows: bool) -> dict[str, Any]:
+    return {"execution": {"parallel_windows": True}} if parallel_windows else {}
 
 
 def _check_known(classes: list[str], valid: Sequence[str], name: str) -> list[str]:
