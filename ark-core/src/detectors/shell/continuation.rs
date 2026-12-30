@@ -5,13 +5,13 @@ use std::borrow::Cow;
 
 /// Joins a line that ends in ` \` with the next one, as a POSIX shell does, so a wrapped command is judged like the
 /// same command on one line. Lines stay apart where joining could hide a command: after a `#`, whose comment ends at
-/// the newline whatever precedes it, and in any text with a here-document, whose end marker needs its own line.
+/// the newline whatever precedes it, and from the first `<<` on, as a here-document's end marker needs its own line.
 pub fn join_continued_lines(text: &str) -> Cow<'_, str> {
-    if !text.contains(" \\\n") && !text.contains("\t\\\n") || text.contains("<<") {
+    if !text.contains(" \\\n") && !text.contains("\t\\\n") {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
-    let (mut continued, mut comment) = (false, false);
+    let (mut continued, mut comment, mut heredoc) = (false, false, false);
     for line in text.split_inclusive('\n') {
         let line = if continued {
             line.trim_start_matches([' ', '\t'])
@@ -19,8 +19,9 @@ pub fn join_continued_lines(text: &str) -> Cow<'_, str> {
             line
         };
         comment |= line.contains('#');
+        heredoc |= line.contains("<<");
         let body = line.strip_suffix("\\\n").filter(|body| {
-            !comment && (body.ends_with([' ', '\t']) || continued && body.is_empty())
+            !comment && !heredoc && (body.ends_with([' ', '\t']) || continued && body.is_empty())
         });
         out.push_str(body.unwrap_or(line));
         continued = body.is_some();
@@ -39,6 +40,10 @@ mod tests {
             ("wget -q \\\n  -O a \\\n\tURL\nls", "wget -q -O a URL\nls"),
             ("ls \\\n \\\n -l # all\nid", "ls -l # all\nid"),
             ("ls \\\n", "ls "),
+            (
+                "rm \\\n a\ncat <<EOF\nx \\\nEOF\nid",
+                "rm a\ncat <<EOF\nx \\\nEOF\nid",
+            ),
         ] {
             assert_eq!(join_continued_lines(text), joined);
         }

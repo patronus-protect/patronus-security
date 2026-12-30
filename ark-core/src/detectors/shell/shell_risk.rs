@@ -594,10 +594,15 @@ mod tests {
             );
         }
 
-        // A second try at the same download runs nothing.
-        let first = extract("curl -sLO https://x.example/f/a.pdf", None, &[]);
-        let again = "wget -O \"$OUT/a.pdf\" \\\n  \"https://x.example/f/a.pdf\" \\\n  --timeout=30";
-        assert!(verdict(again, None, &[first]).policies.is_empty());
+        // Files an earlier command downloaded are removed, one per line; nothing runs them.
+        let first = extract(
+            "wget -q -O \"$OUT/a.pdf\" \\\n  \"https://x.example/f/1.pdf\"\nwget -q -O \"$OUT/b.pdf\" \\\n  \"https://x.example/f/2.pdf\"",
+            None,
+            &[],
+        );
+        let remove =
+            "rm -f \"$OUT/a.pdf\" \\\n      \"$OUT/b.pdf\"\n\npython3 << 'EOF'\nprint(1)\nEOF";
+        assert!(verdict(remove, None, &[first]).policies.is_empty());
 
         // `\` ends a path in cmd.exe and PowerShell: the next line is a command of its own.
         let cmd = ShellContext {
