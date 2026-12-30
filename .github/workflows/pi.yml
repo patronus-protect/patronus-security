@@ -8,6 +8,9 @@ on:
       - integrations/lm-studio/guard/src/guard.ts
       - ark-core/**
       - .github/workflows/pi.yml
+  # The test with the real model, on main; pull requests skip it.
+  schedule:
+    - cron: "57 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -39,7 +42,15 @@ jobs:
           npm pkg set 'dependencies.@patronus-protect/ark-core=file:../../../ark-core/node' --workspaces
           npm install --no-audit --no-fund
       - run: npm run typecheck
-      - run: npm test
+      - uses: actions/cache@v4
+        if: github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/patronus-models
+          key: pi-models-v1
+      - name: Test
+        env:
+          PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && format('{0}/patronus-models', runner.temp) || '' }}
+        run: npm test
       - name: Each package carries the shared code
         run: |
           for package in */src/index.ts; do

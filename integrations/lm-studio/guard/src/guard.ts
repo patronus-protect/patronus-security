@@ -124,11 +124,12 @@ export function parseScannerConfig(text: string): { overrides: Partial<Record<Ch
   return { overrides: parsed as Partial<Record<Check, Config>> };
 }
 
-/** `dynamicThreshold` from a setting that takes text; `undefined` when it is not set. */
+/** `dynamicThreshold` from a number or a text; `undefined` when it is not set. */
 export function parseThreshold(value: unknown): number | undefined {
-  if (value === undefined || value === "") return undefined;
-  if (Number.isNaN(Number(value))) throw new Error(`the lowest score "${String(value)}" is not a number from 0 to 1`);
-  return Number(value);
+  if (value === undefined || value === null || value === "") return undefined;
+  const score = typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
+  if (Number.isNaN(score)) throw new Error(`the lowest score "${String(value)}" is not a number from 0 to 1`);
+  return score;
 }
 
 /** `person=0.7` entries as `dynamicLabelThresholds`, for settings that take text only. */

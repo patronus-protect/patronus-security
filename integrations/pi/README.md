@@ -45,6 +45,7 @@ Everything is on. These flags change it:
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
+| `--patronus-dynamic-labels "person,street address"` | What Privacy masks as well, in your own words, with the model mGLiNERx (default none; [details](privacy/README.md#mask-names-addresses-and-more)) |
 | `--patronus-security injection,jailbreak` | What Security blocks (default `injection,jailbreak,prompt_extraction,tool_poisoning`) |
 | `--patronus-moderation toxic_language` | What Moderation blocks (default `toxic_language,harmful_content`) |
 
