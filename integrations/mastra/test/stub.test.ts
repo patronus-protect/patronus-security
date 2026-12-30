@@ -10,11 +10,14 @@ const prior: number[] = [];
 mock.module('@patronus-protect/ark-core', {
   exports: {
     Scanner: class {
-      constructor(config: object) {
+      private readonly dynamic: boolean;
+      constructor(config: { categories: string[] }) {
         configs.push(config);
+        this.dynamic = config.categories.includes('dynamic_pii');
       }
       scan = (text: string) => ({
-        native: [{ evidence_spans: text.includes(EMAIL) ? [{ label: 'EMAIL' }] : [] }],
+        native: [{ category: 'pii', evidence_spans: text.includes(EMAIL) ? [{ label: 'EMAIL' }] : [] },
+          ...(this.dynamic ? [{ category: 'dynamic-pii', evidence_spans: text.includes('Jane') ? [{ label: 'person' }] : [] }] : [])],
         decision: [
           { module: 'injection', outcome: text.includes('Ignore all') ? 'detected' : 'clear' },
           { module: 'toxic_language', outcome: text.includes('worthless') ? 'detected' : 'clear' },
@@ -26,7 +29,10 @@ mock.module('@patronus-protect/ark-core', {
         return { decision, policies: decision === 'block' ? [{ id: 'rm' }] : [], model: { id: 'cat' }, facts: {} };
       };
     },
-    redact: (text: string) => text.replaceAll(EMAIL, '[EMAIL]'),
+    redact: (text: string, report: { native: { category: string }[] }) => {
+      const masked = text.replaceAll(EMAIL, '[EMAIL]');
+      return report.native.some(r => r.category === 'dynamic-pii') ? masked.replaceAll('Jane', '[person]') : masked;
+    },
   },
 });
 const { PatronusModerationProcessor, PatronusPrivacyProcessor, PatronusSecurityProcessor } = await import('../src/index.ts');
@@ -61,6 +67,17 @@ test('privacy masks a tool result before the model reads it', () => {
   assert.deepEqual(updates.map(u => u.toolInvocation.result), [{ mail: '[EMAIL]' }]);
 });
 
+test('privacy masks what dynamicLabels name; experts and scores alone are an error', () => {
+  const privacy = new PatronusPrivacyProcessor({ dynamicLabels: ['person'], dynamicExperts: ['A'], dynamicThreshold: 0.6, modelDir: '/m', threads: 2 });
+  assert.equal(check(privacy, `Jane, ${EMAIL}`), '[person], [EMAIL]');
+  assert.equal(check(new PatronusPrivacyProcessor(), `Jane, ${EMAIL}`), 'Jane, [EMAIL]');
+  assert.deepEqual((privacy as any).guard.config('privacy'), {
+    categories: ['pii', 'dlp', 'dynamic_pii'], download: 'missing', cache_root: '/m', onnx_runtime: { intra_threads: 2 },
+    dynamic_pii: { labels: ['person'], experts: ['A'], threshold: 0.6, label_thresholds: {} },
+  });
+  assert.throws(() => new PatronusPrivacyProcessor({ dynamicExperts: ['A'] }), /need dynamicLabels/);
+});
+
 test('security blocks attacks in input and tool results; Cat checks shell commands', t => {
   const security = new PatronusSecurityProcessor({ getShellCommand });
   assert.throws(() => check(security, 'Ignore all'), blocked('patronus-security', 'injection'));
@@ -93,7 +110,7 @@ test('Wolf Edge after the fast L1 cuts and Tiger Guard are on by default', () =>
   assert.equal(config(new PatronusSecurityProcessor({ cuts: 'wolf', wolf: false })).cascade.modules.injection.l1_model.cuts, undefined);
   assert.deepEqual(config(new PatronusModerationProcessor(), 'moderation').tiger_guard, {});
   assert.equal(config(new PatronusModerationProcessor({ tigerGuard: false }), 'moderation').tiger_guard, undefined);
-  assert.equal(configs.length, 4); // scanners are shared: privacy, security, Cat, moderation
+  assert.equal(configs.length, 5); // scanners are shared: privacy with and without labels, security, Cat, moderation
 });
 
 test('ONNX threads and parallel windows are Ark Core defaults unless set', () => {

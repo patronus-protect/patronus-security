@@ -87,11 +87,19 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
   }
 }
 
+type PrivacyOptions = Omit<PatronusOptions<PrivacyCategory, Strategy>, 'parallelWindows'> &
+  /** What else to mask, in your own words, found by mGLiNERx: see `Settings` in Patronus Guard. */
+  Partial<Pick<Settings, 'dynamicLabels' | 'dynamicExperts' | 'dynamicThreshold' | 'dynamicLabelThresholds'>>;
+
 /** Masks personal data (`pii`) and secrets (`dlp`) in user messages, tool results and the final answer. */
 export class PatronusPrivacyProcessor extends PatronusProcessor<'patronus-privacy'> {
   readonly id = 'patronus-privacy';
-  constructor(options: Omit<PatronusOptions<PrivacyCategory, Strategy>, keyof Models> = {}) {
-    super(options.strategy ?? 'redact', { privacy: true, ...overrides('privacy', options.scannerConfig), ...(options.categories && { privacyCategories: options.categories }) });
+  constructor(options: PrivacyOptions = {}) {
+    const { dynamicLabels = [], dynamicExperts = [], dynamicThreshold, dynamicLabelThresholds = {} } = options;
+    super(options.strategy ?? 'redact', {
+      ...overrides('privacy', options.scannerConfig), privacy: true, dynamicLabels, dynamicExperts, dynamicThreshold, dynamicLabelThresholds,
+      ...(options.categories && { privacyCategories: options.categories }),
+    }, options);
   }
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
   processToolResult = (args: ToolResultArgs) => this.checkToolResult(args);
