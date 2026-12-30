@@ -131,7 +131,7 @@ For every chat (LM Studio's plugin settings):
 | Privacy: personal data, Privacy: secrets | on | what Privacy masks: personal data (names, e-mail addresses, phone numbers, …) and secrets (API keys, passwords, tokens, …) |
 | Privacy: more to mask | empty | what Privacy also masks, in your own words; see [below](#mask-more-than-the-rules-find) |
 | Privacy: mGLiNERx experts, lowest score, lowest score per label | empty | used only with **Privacy: more to mask** |
-| Security: prompt injection, jailbreak, prompt extraction, tool poisoning | on | the prompt attacks Security blocks; jailbreaks only in your messages, not in tool results |
+| Security: prompt injection, jailbreak, prompt extraction, tool poisoning | on | the prompt attacks Security blocks |
 | Security: data exfiltration | off | also block attempts to send chat data to outside addresses; this blocks more ordinary messages too, so leave it off unless you need it |
 | Moderation: toxic language, harmful content | on | what Moderation blocks |
 | Replacement text | `[{label}]` | what masked personal data or a secret becomes; `{label}` is its kind, for example `EMAIL` |

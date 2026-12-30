@@ -21,7 +21,7 @@ OpenCode 2, in `opencode.json`:
 
 - **Your messages:** a notice takes the place of a prompt attack, attachments included. The attack is not
   sent to the model.
-- **Tool results:** a notice takes the place of a result with a prompt attack. Jailbreaks are looked for only in your messages.
+- **Tool results:** a notice takes the place of a result with a prompt attack.
 - **Shell commands:** Cat checks each command before it runs, with the commands that ran before in the
   session, so a download and its execution in two calls are seen together. Cat allows, blocks or asks.
 

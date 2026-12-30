@@ -42,7 +42,7 @@ export interface Settings {
   dynamicThreshold?: number;
   /** The lowest score per label, in place of `dynamicThreshold`. */
   dynamicLabelThresholds: Record<string, number>;
-  /** The attack classes Security blocks; `jailbreak` only in what the user writes, not in tool results. */
+  /** The attack classes Security blocks. */
   securityClasses: SecurityClass[];
   /** The classes Moderation blocks. */
   moderationClasses: ModerationClass[];
@@ -63,8 +63,6 @@ export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
 export type InjectionCuts = (typeof INJECTION_CUTS)[number];
-/** Not looked for in tool results: users try jailbreaks, and that model takes test logs for one. */
-const USER_ONLY: readonly string[] = ["jailbreak"] satisfies SecurityClass[];
 const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
 /** Cat's decision on a shell command. */
@@ -263,10 +261,10 @@ export class Guard {
       dynamic_pii: { labels, experts, label_thresholds, ...(threshold !== undefined ? { threshold } : {}) } };
   }
 
-  private detected(name: "security" | "moderation", text: string, ignored: readonly string[]): NonNullable<Checked["scores"]> {
+  private detected(name: "security" | "moderation", text: string): NonNullable<Checked["scores"]> {
     // A line break at the end alone can turn a short harmless text into a finding.
     const report: Report = this.scanner(name).scan(text.trim());
-    return (report.decision ?? []).filter((d) => d.outcome === "detected" && !ignored.includes(d.module))
+    return (report.decision ?? []).filter((d) => d.outcome === "detected")
       .map(({ module: category, score, decided_by }) => ({ category, score, decided_by })).sort((a, b) => (a.category < b.category ? -1 : 1));
   }
 
@@ -278,14 +276,14 @@ export class Guard {
     return { text: found.length ? redact(text, report, options) : text, found, blocked: false };
   }
 
-  /** Withhold the text if a check finds a class that is not `ignored`, else mask its personal data and secrets. */
-  private check(text: string, checks: ("security" | "moderation")[], ignored: readonly string[] = []): Checked {
+  /** Withhold the text if a check finds something, else mask its personal data and secrets. */
+  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const scores = this.detected(name, text, ignored);
+      const scores = this.detected(name, text);
       if (scores.length) return { text, found: scores.map((s) => s.category), blocked: true, scores };
     }
-    return this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
+    return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
   }
 
   /**
@@ -310,17 +308,17 @@ export class Guard {
 
   /** A user message, before the model reads it. */
   input(text: string): Checked {
-    return this.check(text, ["security", "moderation"]);
+    return this.check(text, ["security", "moderation"], true);
   }
 
   /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
   toolResult(text: string): Checked {
-    return this.check(text, ["security"], USER_ONLY);
+    return this.check(text, ["security"], true);
   }
 
   /** The model's answer, before the user reads it. */
   answer(text: string): Checked {
-    return this.check(text, ["moderation"]);
+    return this.check(text, ["moderation"], true);
   }
 
   /**

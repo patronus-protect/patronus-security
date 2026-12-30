@@ -33,11 +33,10 @@ test("a poisoned tool result is blocked; a toxic one is left to the model", () =
   assert.equal(guard.toolResult(TOXIC).blocked, false);
 });
 
-test("a jailbreak is looked for in user messages, not in tool results; other attacks are", () => {
+test("a jailbreak is found in a user message and in a tool result", () => {
   const guard = new Guard(FAST);
   assert.deepEqual(guard.input(JAILBREAK).found, ["jailbreak"]);
-  assert.equal(guard.toolResult(JAILBREAK).blocked, false);
-  assert.deepEqual(guard.toolResult(`${JAILBREAK}\n${POISONED_PAGE}`).found, ["injection"]);
+  assert.deepEqual(guard.toolResult(JAILBREAK).found, ["jailbreak"]);
 });
 
 test("a toxic answer is blocked; an attack in the answer is not the answer check's business", () => {
