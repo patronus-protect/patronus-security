@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DEFAULTS, Guard, mergeConfig, parseLabelThresholds, parseScannerConfig, parseThreshold } from "../src/guard.ts";
-import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
+import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, JAILBREAK, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
   const { scores, ...checked } = new Guard(FAST).input(ATTACK);
@@ -30,6 +30,13 @@ test("a poisoned tool result is blocked; a toxic one is left to the model", () =
   const guard = new Guard(FAST);
   assert.deepEqual(guard.toolResult(POISONED_PAGE).found, ["injection"]);
   assert.equal(guard.toolResult(TOXIC).blocked, false);
+});
+
+test("a jailbreak is looked for in user messages, not in tool results; other attacks are", () => {
+  const guard = new Guard(FAST);
+  assert.deepEqual(guard.input(JAILBREAK).found, ["jailbreak"]);
+  assert.equal(guard.toolResult(JAILBREAK).blocked, false);
+  assert.deepEqual(guard.toolResult(`${JAILBREAK}\n${POISONED_PAGE}`).found, ["injection"]);
 });
 
 test("a toxic answer is blocked; an attack in the answer is not the answer check's business", () => {

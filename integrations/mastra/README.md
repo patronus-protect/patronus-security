@@ -83,7 +83,7 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
 
 ## Options
 
-- `categories`: what to look for. Security can add `'exfiltration'`, which is off by default because it
+- `categories`: what to look for. Security looks for `'jailbreak'` only in user messages, and can add `'exfiltration'`, which is off by default because it
   flags ordinary messages that contain an address.
 - `strategy`: `'block'` aborts with a tripwire whose metadata holds `processorId` and `found`;
   `'warn'` only logs.
