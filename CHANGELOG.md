@@ -32,8 +32,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   take `threads`, `security_config` and `moderation_config` take `parallel_windows`, and
   `security_config` takes `routing` and the cuts by the names the integrations use (`fast`, `wolf`,
   `wolf_hard`; `default` and `hard` still work). Cuts are now left out where Wolf does not run,
-  instead of raising an error. `detected(report, USER_ONLY_CLASSES)` leaves out jailbreaks, which
-  the integrations look for only in what users write.
+  instead of raising an error.
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
