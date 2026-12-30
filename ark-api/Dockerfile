@@ -28,8 +28,9 @@ RUN cargo build --locked --release -p ark-api --bins
 
 # ---- assets -----------------------------------------------------------------
 # Download the revision-pinned models of this release into the image, so the
-# runtime container never needs network access to serve requests. GLiNER runs on
-# the remote L3 server: only its tokenizer and metadata stay. Wolf Small keeps two
+# runtime container never needs network access to serve requests. Dynamic PII's
+# mGLiNERx keeps its FP16 graphs, which a worker runs on its CPU unless they run on
+# Triton (PATRONUS_MGLINERX_TRITON_URL). Wolf Small keeps two
 # graphs:
 # - fp32 (config.build.yaml), the export Triton serves: a worker on Triton
 #   (deploy/worker.template.yaml) names it and reads its token embeddings for
@@ -51,15 +52,12 @@ sed 's/^    precision: fp32$/    precision: fp16/' /etc/ark-api/config.yaml > /t
 grep -qx '    precision: fp16' /tmp/fp16.yaml
 $ark --config /tmp/fp16.yaml --warmup-only
 find /data/models/wolf/wolf-defender-small/onnx -mindepth 1 -maxdepth 1 ! -name onnx_fp32 ! -name onnx_fp16 -exec rm -rf {} +
-rm -rf /data/models/dynamic_pii/gliner_small_v2_5/onnx \
-       /data/models/dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx*
-# The fp16 config starts against the kept files with downloads off; GLiNER's L3,
-# whose graph the image drops, is left out.
-sed -e 's/^  download: missing$/  download: never/' \
-    -e 's/^  l3_categories: \[injection, dynamic-pii\]$/  l3_categories: [injection]/' \
-    /tmp/fp16.yaml > /tmp/fp16-offline.yaml
+# The fp16 config starts against the kept files with downloads off. mGLiNERx's FP16
+# graphs stay in the image: a worker runs them on its CPU unless
+# PATRONUS_MGLINERX_TRITON_URL names the Triton server that serves them.
+sed -e 's/^  download: missing$/  download: never/' /tmp/fp16.yaml > /tmp/fp16-offline.yaml
 grep -qx '  download: never' /tmp/fp16-offline.yaml
-grep -qx '  l3_categories: \[injection\]' /tmp/fp16-offline.yaml
+grep -qx '  l3_categories: \[injection, dynamic-pii\]' /tmp/fp16-offline.yaml
 $ark --config /tmp/fp16-offline.yaml --warmup-only
 rm /tmp/fp16.yaml /tmp/fp16-offline.yaml
 EOF

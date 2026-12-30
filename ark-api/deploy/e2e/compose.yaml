@@ -1,6 +1,7 @@
 # Overlay on ../compose.yaml for the end-to-end test (run.sh): the entrypoint on loopback, two
-# L1-only workers without models or L3, a local Redis, and a coordinator with the entrypoint as
-# its only Cube. A test fixture; never deploy it.
+# L1-only workers without models or L3 (routing with Orca's synthetic test block), a local
+# Redis, and a coordinator with the entrypoint as its only Cube. A test fixture; never deploy
+# it.
 services:
   worker-1:
     networks: !override [workers]
@@ -9,6 +10,7 @@ services:
       TOKIO_WORKER_THREADS: "2"
     volumes: !override
       - ${E2E_DIR:?run.sh sets E2E_DIR}/worker.yaml:/etc/ark-api/config.yaml:ro
+      - ${ORCA_BLOCK:?run.sh sets ORCA_BLOCK}:/etc/ark-api/orca.safetensors:ro
     healthcheck: {interval: 2s, start_period: 60s}
   worker-2:
     networks: !override [workers]
@@ -17,6 +19,7 @@ services:
       TOKIO_WORKER_THREADS: "2"
     volumes: !override
       - ${E2E_DIR:?run.sh sets E2E_DIR}/worker.yaml:/etc/ark-api/config.yaml:ro
+      - ${ORCA_BLOCK:?run.sh sets ORCA_BLOCK}:/etc/ark-api/orca.safetensors:ro
     healthcheck: {interval: 2s, start_period: 60s}
   worker-3:
     profiles: [never]

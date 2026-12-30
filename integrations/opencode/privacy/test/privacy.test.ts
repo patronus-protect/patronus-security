@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, inline, same } from "../../../common/testing.ts";
+import { ARK_CORE, configs, inline, same } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -42,6 +42,26 @@ for (const [text, want] of CASES) {
       assert.deepEqual([system, messages], [[{ type: "text", text: want }], two(want)]);
     });
   }
+}
+
+test("what dynamicLabels name is masked in OpenCode 1 and 2, with options as lists and objects", async () => {
+  const options = { dynamicLabels: ["person"], dynamicExperts: ["A"], dynamicThreshold: 0, dynamicLabelThresholds: { person: 0.7 } };
+  const one = await openCode1(privacy, options);
+  const { system } = same(await one.emit("experimental.chat.system.transform", {}, { system: ["Jane Doe, jane@x.io"] }));
+  assert.deepEqual(system, ["[PERSON_x], [EMAIL_x]"]);
+  assert.deepEqual(configs.at(-1).dynamic_pii, { labels: ["person"], experts: ["A"], threshold: 0, label_thresholds: { person: 0.7 } });
+  const two = await openCode2(privacy, options);
+  const { messages } = same(await two.emit("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text: "Jane Doe" }] }] }));
+  assert.equal(messages[0].content[0].text, "[PERSON_x]");
+});
+
+for (const options of [{ dynamicLabels: { person: true } }, { dynamicLabels: 42 }, { dynamicLabels: ["person"], dynamicExperts: true },
+  { dynamicLabels: ["person"], dynamicLabelThresholds: 0.7 }]) {
+  test(`a dynamic option that is no list withholds the text: ${JSON.stringify(options)}`, async () => {
+    const { emit } = await openCode2(privacy, options);
+    const { messages } = same(await emit("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text: "Jane Doe" }] }] }));
+    assert.match(messages[0].content[0].text, /could not check this .*is not a list/);
+  });
 }
 
 test("line numbers of a read file hide nothing and stay; a value over several lines comes back without them", async () => {

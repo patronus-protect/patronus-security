@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end tests of Ark against a real Triton server, on demand (CI never runs them):
 # prepares the model repository as the README describes, starts the pinned Triton image on
-# loopback, runs rust/tests/triton_e2e.rs and verify_wolf.py, and stops Triton.
+# loopback, runs rust/tests/triton_e2e.rs, a dynamic PII request through an ark-api worker whose
+# mGLiNERx runs on it (smoke.py --dynamic-pii-l3) and verify_wolf.py, and stops Triton.
 # Usage: e2e.sh <layered-exit-package-dir> [results-dir]
 # TRITON_DEVICE=gpu|cpu picks the device; unset, a visible NVIDIA GPU is used.
 # shellcheck source-path=SCRIPTDIR
@@ -21,6 +22,8 @@ fi
 export TRITON_DEVICE
 # shellcheck source=common.sh
 source "${here}/common.sh"
+# shellcheck source=../lib.sh
+source "${here}/../lib.sh"
 port="${TRITON_E2E_PORT:-8090}"
 container=ark-triton-e2e
 export ARK_TRITON_E2E_URL="http://127.0.0.1:${port}"
@@ -31,17 +34,18 @@ echo "== Triton end-to-end tests on ${device}, results in ${results}"
 # 1. Build the tests and the engine's export tool.
 cd "${repo}"
 cargo build --release --locked -p patronus-ark --example layered_triton_export
+cargo build --release --locked -p ark-api --bin ark-api
 "${cargo_test[@]}" --no-run
 
-# 2. Wolf (fp32), GLiNER and Lion in Ark's model cache, downloaded when missing.
+# 2. Wolf (fp32), mGLiNERx and Lion in Ark's model cache, downloaded when missing.
 wolf_bundle="$("${cargo_test[@]}" -- --exact models_are_prepared --nocapture \
   | sed -n 's/^wolf bundle: //p')"
 test -d "${wolf_bundle}"
 
-# 3. The model repository: Lion, Wolf alone, GLiNER and the package's engine.
+# 3. The model repository: Lion, Wolf alone, mGLiNERx's graphs and the package's engine.
 bash "${here}/prepare.sh"
 bash "${here}/prepare_wolf.sh"
-bash "${here}/prepare_gliner.sh"
+bash "${here}/prepare_mglinerx.sh"
 rm -rf "${here}/layered-models"
 cargo run --release --locked -p patronus-ark --example layered_triton_export -- \
   "${wolf_bundle}" fp32 "${package}" "${here}/layered-models" "${device}"
@@ -60,11 +64,11 @@ trap stop EXIT
 docker run -d --name "${container}" "${gpus[@]}" --network host --shm-size 1g \
   -v "${here}/models:/repository/lion:ro" \
   -v "${here}/wolf-models:/repository/wolf:ro" \
-  -v "${here}/gliner-models:/repository/gliner:ro" \
+  -v "${here}/mglinerx-models:/repository/mglinerx:ro" \
   -v "${here}/layered-models:/repository/engine:ro" \
   "${triton_image}" tritonserver \
   --model-repository=/repository/lion --model-repository=/repository/wolf \
-  --model-repository=/repository/gliner --model-repository=/repository/engine \
+  --model-repository=/repository/mglinerx --model-repository=/repository/engine \
   --http-address=127.0.0.1 --http-port="${port}" --allow-grpc=false \
   --metrics-address=127.0.0.1 --metrics-port="$((port + 2))" \
   --exit-on-error=true --strict-readiness=true \
@@ -87,7 +91,40 @@ echo "Triton ready: $(cat "${results}/models.json")"
 "${cargo_test[@]}" -- --test-threads=1 --nocapture 2>&1 | tee "${results}/tests.log"
 grep -o '{"test".*' "${results}/tests.log" > "${results}/results.jsonl"
 
-# 6. Wolf alone against its fp32 ONNX export, as before a plan goes live.
+# 6. An ark-api worker with dynamic PII on L3, its mGLiNERx graphs on Triton: the labels and
+# their routing come back, and a key with mglinerx:A: false keeps expert A off.
+worker_dir="$(mktemp -d)"
+full_key=$(secret) gated_key=$(secret)
+printf '%s\n' "${full_key}" > "${worker_dir}/full.key"
+printf '%s\n' "${gated_key}" > "${worker_dir}/gated.key"
+worker_port=$((port + 100))
+cat > "${worker_dir}/worker.yaml" <<YAML
+server: {bind: "127.0.0.1:${worker_port}", max_upload_mb: 1}
+auth:
+  keys:
+    - {name: full, key_hash: "sha256:$(digest "${full_key}")"}
+    - {name: gated, key_hash: "sha256:$(digest "${gated_key}")", gates: {models: {"mglinerx:A": false}}}
+pipeline:
+  categories: [dynamic-pii]
+  max_level: l3
+  dynamic_pii: {labels: [person, organization, city], experts: [A]}
+  download: missing
+YAML
+PATRONUS_MGLINERX_TRITON_URL="${ARK_TRITON_E2E_URL}" target/release/ark-api \
+  --config "${worker_dir}/worker.yaml" > "${results}/worker.log" 2>&1 &
+worker=$!
+for _ in $(seq 300); do
+  curl -fsS "http://127.0.0.1:${worker_port}/readyz" > /dev/null 2>&1 && break
+  kill -0 "${worker}" 2> /dev/null || { echo "ark-api stopped; see ${results}/worker.log" >&2; exit 1; }
+  sleep 2
+done
+python3 ark-api/deploy/smoke.py --url "http://127.0.0.1:${worker_port}" \
+  --key-file "${worker_dir}/full.key" --dynamic-pii-l3 "${worker_dir}/gated.key" \
+  | tee "${results}/dynamic_pii.json"
+kill "${worker}"
+rm -rf "${worker_dir}"
+
+# 7. Wolf alone against its fp32 ONNX export, as before a plan goes live.
 python3 -m venv "${here}/.venv"
 "${here}/.venv/bin/pip" install -q numpy==2.5.5 tokenizers==0.23.3 onnxruntime==1.32.0
 TRITON_VERIFY_URL="${ARK_TRITON_E2E_URL}" LION_VERIFY_URL="${ARK_TRITON_E2E_URL}" \

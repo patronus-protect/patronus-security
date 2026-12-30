@@ -492,6 +492,7 @@ mod tests {
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         }
     }
 
@@ -760,6 +761,7 @@ mod tests {
                 },
                 internal_l2_chunk_outputs: Vec::new(),
                 module_decision: None,
+                routing: None,
             }),
             SecurityScanResult {
                 native: patronus_ark_core::NativeResult {
@@ -776,6 +778,7 @@ mod tests {
                 },
                 internal_l2_chunk_outputs: Vec::new(),
                 module_decision: None,
+                routing: None,
             },
             NtdbOperatingPoint::BestF1,
         );

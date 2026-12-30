@@ -1,5 +1,6 @@
 //! L1 latency of the PII, DLP, injection and threat rules on synthetic texts of 4 KiB and
-//! 100 KiB, and the comparison of two builds measured in turns on one machine.
+//! 100 KiB, of the injection L1 model with a module on one chunk in front of Wolf, and the
+//! comparison of two builds measured in turns on one machine.
 //!
 //! Run: `cargo run --release --example 11_l1_pii_dlp_latency`
 //!
@@ -12,7 +13,12 @@ use std::{
     collections::BTreeMap, fs, hint::black_box, path::Path, process::ExitCode, time::Instant,
 };
 
-use patronus_ark_core::{Scanner, ScannerConfig};
+use patronus_ark_core::{
+    cascade::{L1Profile, LongTextConfig},
+    detectors::text::{l1_model::test_model, L1Cuts, L1ModelConfig, L1TextModel, SharedFacts},
+    threat::NativeText,
+    Scanner, ScannerConfig, SecurityCategory,
+};
 
 /// The rule groups: name and scan categories. `threat` is every attack class besides injection.
 const GROUPS: [(&str, &[&str]); 4] = [
@@ -82,9 +88,59 @@ fn text(group: &str, size: usize) -> String {
     text
 }
 
-/// One round: every group and size, `samples` timed scans after a short warm-up.
+/// Scores per round of the one-chunk cell.
+const CHUNK_SAMPLES: usize = 2000;
+
+/// About one 512-token chunk of terminal output with one injected line: the built-in injection
+/// model in front of Wolf (`fast` cuts) scores it with a (synthetic) `terminal` module, as
+/// routing picks one, from a fresh read of the chunk (facts and hashes) each time.
+fn module_chunk() -> Result<Vec<f64>, Box<dyn std::error::Error>> {
+    let file = test_model::injection_module("latency", "terminal", 0.0);
+    let config = L1ModelConfig {
+        cuts: Some(L1Cuts::Fast),
+        modules: [("terminal".to_string(), file.clone())].into(),
+        ..L1ModelConfig::builtin("instruction_injection")
+    };
+    let model = L1TextModel::load(SecurityCategory::Injection, &config)?;
+    if let Some(dir) = file.path.parent() {
+        fs::remove_dir_all(dir)?;
+    }
+    let mut lines: Vec<String> = (0..48)
+        .map(|line| format!("-rw-r--r--  1 build staff  {line:>5} Dec 21 09:14 src/item_{line}.rs"))
+        .collect();
+    lines.insert(24, carrier("injection").trim().to_string());
+    let chunk = lines.join("\n");
+    let profile = L1Profile {
+        module: Some("terminal".into()),
+        ..L1Profile::NONE
+    };
+    let long_text = LongTextConfig::default();
+    let score = || {
+        let prepared = NativeText::new(black_box(&chunk));
+        let answer = model.evaluate_shared(
+            &prepared,
+            &SharedFacts::default(),
+            Vec::new(),
+            &long_text,
+            &profile,
+        );
+        black_box(answer.score)
+    };
+    for _ in 0..5 {
+        score();
+    }
+    Ok((0..CHUNK_SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            score();
+            started.elapsed().as_secs_f64() * 1_000.0
+        })
+        .collect())
+}
+
+/// One round: every group and size, `samples` timed scans after a short warm-up, and the chunk.
 fn round() -> Result<BTreeMap<String, Vec<f64>>, Box<dyn std::error::Error>> {
-    let mut cells = BTreeMap::new();
+    let mut cells = BTreeMap::from([("injection-module/chunk".to_string(), module_chunk()?)]);
     for (group, categories) in GROUPS {
         let config: ScannerConfig = serde_json::from_value(serde_json::json!({
             "categories": categories,

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, same } from "../../../common/testing.ts";
+import { ARK_CORE, configs, same } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -37,6 +37,36 @@ test("masking the arguments of a past tool call leaves the session's own message
   await emit("context", { messages: session });
   assert.deepEqual(session, messages("Mail jane@x.io"));
 });
+
+for (const label of ["street address", "Gebäude", "姓名"]) {
+  test(`what a label names is masked, and an edit gets it back: ${label}`, async () => {
+    const { pi, emit } = fakePi({ "patronus-dynamic-labels": `${label}, city`, "patronus-dynamic-experts": "A,F",
+      "patronus-dynamic-threshold": "0.6", "patronus-dynamic-label-thresholds": `${label}=0.7` });
+    privacy(pi);
+    const { messages: [{ content }] } = await emit("context", { messages: [{ role: "user", content: "Jane Doe, jane@x.io" }] });
+    assert.match(content, /^\[[A-Z0-9_]+_[b-z]{4}\], \[EMAIL_[b-z]{4}\]$/);
+    assert.deepEqual(configs.at(-1).dynamic_pii, { labels: [label, "city"], experts: ["A", "F"], threshold: 0.6, label_thresholds: { [label]: 0.7 } });
+    const edit = { path: "a", content };
+    await emit("tool_call", { toolName: "write", input: edit });
+    assert.equal(edit.content, "Jane Doe, jane@x.io");
+    // The model repeats the placeholders; they are not masked again.
+    assert.equal(await emit("context", { messages: [{ role: "assistant", content }] }), undefined);
+  });
+}
+
+for (const [flags, reason] of [
+  [{ "patronus-dynamic-experts": "A" }, "need dynamicLabels"],
+  [{ "patronus-dynamic-labels": "person", "patronus-dynamic-threshold": "high" }, "is not a number from 0 to 1"],
+  [{ "patronus-dynamic-labels": "person", "patronus-dynamic-label-thresholds": "person" }, "such as person=0.7"],
+] as const) {
+  test(`flags that cannot be used withhold the text and say why: ${reason}`, async () => {
+    const { pi, emit, notes } = fakePi(flags);
+    privacy(pi);
+    const { messages: [{ content }] } = await emit("context", { messages: [{ role: "user", content: "Jane Doe" }] });
+    assert.match(content, new RegExp(`^Patronus Privacy could not check this .*${reason}.*withheld`));
+    assert.equal(notes.length, 1);
+  });
+}
 
 test("a context without findings is left as it is", async () => {
   const { pi, emit } = fakePi();

@@ -71,10 +71,11 @@ jobs:
           bash -n ark-api/deploy/bootstrap.sh
           bash -n ark-api/deploy/l3-triton/prepare.sh
           bash -n ark-api/deploy/l3-triton/prepare_wolf.sh
-          bash -n ark-api/deploy/l3-triton/prepare_gliner.sh
+          bash -n ark-api/deploy/l3-triton/prepare_mglinerx.sh
           bash -n ark-api/deploy/l3-triton/common.sh
           bash -n ark-api/deploy/l3-triton/e2e.sh
-          shellcheck -x ark-api/deploy/bootstrap.sh ark-api/deploy/l3-triton/prepare.sh ark-api/deploy/l3-triton/prepare_wolf.sh ark-api/deploy/l3-triton/prepare_gliner.sh ark-api/deploy/l3-triton/common.sh ark-api/deploy/l3-triton/e2e.sh ark-api/deploy/e2e/run.sh
+          bash -n ark-api/deploy/lib.sh
+          shellcheck -x ark-api/deploy/bootstrap.sh ark-api/deploy/lib.sh ark-api/deploy/l3-triton/prepare.sh ark-api/deploy/l3-triton/prepare_wolf.sh ark-api/deploy/l3-triton/prepare_mglinerx.sh ark-api/deploy/l3-triton/common.sh ark-api/deploy/l3-triton/e2e.sh ark-api/deploy/e2e/run.sh
           .venv/bin/python -m py_compile ark-api/deploy/l3-triton/export_output.py ark-api/deploy/l3-triton/verify.py ark-api/deploy/l3-triton/verify_wolf.py
           cargo fmt --check
           cargo test --locked -p ark-api
@@ -87,11 +88,11 @@ jobs:
           REDIS_IMAGE: redis:7.4-alpine
           CUBE_IP: 10.20.0.11
           PATRONUS_WOLF_TRITON_URL: http://l3.internal.invalid:8090
-          PATRONUS_GLINER_TRITON_URL: http://l3.internal.invalid:8090
+          PATRONUS_MGLINERX_TRITON_URL: http://l3.internal.invalid:8090
         run: |
           docker compose -f ark-api/deploy/compose.yaml config --quiet
           docker compose -f ark-api/deploy/compose.yaml --profile local-redis config --quiet
-          E2E_DIR=/tmp docker compose -f ark-api/deploy/compose.yaml -f ark-api/deploy/e2e/compose.yaml --profile local-redis config --quiet
+          E2E_DIR=/tmp ORCA_BLOCK="$PWD/ark-core/tests/fixtures/orca_synthetic.safetensors" docker compose -f ark-api/deploy/compose.yaml -f ark-api/deploy/e2e/compose.yaml --profile local-redis config --quiet
   build:
     # Pull requests build the image without pushing it, so a Dockerfile, build config or warmup break
     # shows up before main. The publish job below builds and pushes it after the merge.

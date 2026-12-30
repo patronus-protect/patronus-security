@@ -101,6 +101,7 @@ def test_unknown_actions_are_refused():
 
 def test_agent_with_the_hook_survives_serialization():
     hook = PatronusPrivacyHook(categories=["pii"], label_actions={"IBAN": "stop"}, replacement="<{label}>",
+                               dynamic_labels=["person"], dynamic_label_thresholds={"person": 0.7},
                                scanner_config={"pii_mode": "strict"}, timeout_ms=500)
     agent = Agent(chat_generator=ScriptedChat(["ok"]), hooks={"before_llm": [hook], "after_run": [hook]})
     data = agent.to_dict()["init_parameters"]["hooks"]["before_llm"][0]

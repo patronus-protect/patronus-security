@@ -100,16 +100,45 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
   and "Ark L1 (wolf) -> Wolf Edge").
 
 - `tigerGuard` (Moderation): Tiger Guard decides unclear cases. Default `true`.
+- `dynamicLabels` (Privacy): what else to mask, in your own words; see [below](#mask-names-addresses-and-more).
 - `download`: `'missing'` (default) downloads missing models on the first check; `'never'` for offline use.
-- `modelDir` (Security and Moderation): where the models are stored. Unset: Ark Core's default folder.
+- `modelDir`: where the models are stored. Unset: Ark Core's default folder.
 - `scannerConfig`: [Ark Core configuration keys](https://github.com/patronus-protect/patronus-security/blob/main/docs/reference/configuration.md)
   laid over the processor's own, for example `{ wolf: { threshold: 0.7 } }`; `null` removes a key.
-- `threads`, `parallelWindows` (Security and Moderation): ONNX threads per model run and whether Wolf
+- `threads`, `parallelWindows` (only Security and Moderation): ONNX threads per model run and whether Wolf
   Defender and Tiger Guard read the windows of a long text side by side. Unset: Ark Core's defaults, one
   thread and one window after the other. `{ threads: 2, parallelWindows: true }` is what ark-api runs.
 - `getShellCommand` (Security): the command of a tool call. A command Cat would ask about counts as blocked.
 
 Checks run synchronously. With `stream()`, the answer is checked after its text has streamed.
+
+## Mask names, addresses and more
+
+The rules find data with a fixed shape, such as e-mail addresses. For names, addresses and other things
+without one, name them in `dynamicLabels`:
+
+```ts
+new PatronusPrivacyProcessor({
+  dynamicLabels: ['person', 'street address'],
+  dynamicExperts: ['A', 'F'],
+  dynamicLabelThresholds: { person: 0.7 },
+})
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your CPU, and `Jane Doe`
+reaches the model as `[person]`.
+
+- `dynamicLabels`: up to 30. Default none: mGLiNERx is neither downloaded nor loaded. Broad labels, such as
+  `organization` or `location`, also mask names in code and file paths.
+- `dynamicExperts`: specialists to load as well, `'A'` to `'I'` and `'K'`. Default none: the general model
+  looks for every label. An expert helps with labels in its
+  [list](https://huggingface.co/patronus-studio/mGLiNERx); `A` knows `person`, `F` knows `street address`.
+- `dynamicThreshold`, `dynamicLabelThresholds`: the lowest score that counts, 0 to 1, for all labels and per
+  label. Default 0.5. Lower finds more and masks more by mistake.
+
+The first check downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while it is
+used. It reads every text, not only unclear ones. **The check runs in your app's own thread, so a long text
+holds up other requests until it is done.**
 
 ## How well it works
 

@@ -30,6 +30,7 @@ NOT_IN_PYTHON = {
     "shell_verdict": "Python takes it from Ark Core's `Scanner.shell_verdict`",
     "tool_verdict": "Python takes it from Ark Core's `Scanner.tool_verdict`",
     "gates_for_request": "per-request gate overlay of ark-api's HTTP layer",
+    "dynamic_pii_request_config": "`enqueue(dynamic_pii=...)` checks the request with it and raises `ValueError`",
     "scan_with_control": "`scan(control=...)`",
     "scan_with_metadata": "`scan(metadata=...)`",
     "try_scan_categories": "Python raises instead of returning a `Result`: `scan_categories`",

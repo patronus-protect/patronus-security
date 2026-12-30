@@ -3,13 +3,11 @@
 // LM Studio Guard's checks (guard.ts), into each package's src/shared, so every package carries its own copy.
 import { randomInt } from "node:crypto";
 
-import { DEFAULTS, INJECTION_CUTS, SHELL_CLEAR_MAX, parseScannerConfig, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
+import { DEFAULTS, INJECTION_CUTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
 
-/** One value for all shell output: large `git status` and `ls -la` pass in about 0.1 s (Pi README, Speed). */
-export const SHELL_CLEAR = 0;
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 export const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
@@ -190,11 +188,30 @@ export interface Host {
 export interface Choices {
   /** The classes to check, as a list or comma-separated. */
   classes?: unknown;
+  /** Privacy only: what else to mask (see `Settings` in guard.ts), as lists or comma-separated. */
+  dynamicLabels?: unknown;
+  dynamicExperts?: unknown;
+  dynamicThreshold?: unknown;
+  /** An object of scores per label, or `person=0.7` entries. */
+  dynamicLabelThresholds?: unknown;
   injectionCuts?: unknown;
-  /** `off`: shell output as any other text. */
-  shellClear?: unknown;
   wolf?: boolean;
   tigerGuard?: boolean;
+}
+
+/** A setting that is a list, or a text with commas between the entries; `undefined` when it is not set. Throws for anything else. */
+function listOf(value: unknown): any[] | undefined {
+  if (value === undefined || value === null || Array.isArray(value)) return value ?? undefined;
+  if (typeof value !== "string") throw new Error(`${JSON.stringify(value)} is not a list, or a text with commas between the entries`);
+  return value.trim() ? value.split(",").map((entry) => entry.trim()).filter(Boolean) : undefined;
+}
+
+/** What Privacy masks beyond its classes; throws if a score cannot be read. */
+function dynamicPii({ dynamicLabels, dynamicExperts, dynamicThreshold: threshold, dynamicLabelThresholds: scores }: Choices): Partial<Settings> {
+  return { dynamicLabels: listOf(dynamicLabels) ?? [], dynamicExperts: listOf(dynamicExperts) ?? [],
+    dynamicThreshold: parseThreshold(threshold),
+    dynamicLabelThresholds: scores && typeof scores === "object" && !Array.isArray(scores) ? scores as Record<string, number>
+      : parseLabelThresholds(listOf(scores) ?? []) };
 }
 
 /**
@@ -207,15 +224,15 @@ export class Checker<G extends { load(): unknown }> {
   private readonly make: (settings: Partial<Settings>) => G;
   private readonly check: Check;
   private readonly choices: () => Choices;
-  private readonly labels: { injectionCuts: string; shellClear: string };
+  private readonly cutsLabel: string;
   readonly name: string;
 
-  /** `labels`: what the agent calls these settings, for warnings. */
-  constructor(check: Check, choices: () => Choices, make: (settings: Partial<Settings>) => G, labels = { injectionCuts: "injectionCuts", shellClear: "shellClear" }) {
+  /** `cutsLabel`: what the agent calls `injectionCuts`, for warnings. */
+  constructor(check: Check, choices: () => Choices, make: (settings: Partial<Settings>) => G, cutsLabel = "injectionCuts") {
     this.check = check;
     this.choices = choices;
     this.make = make;
-    this.labels = labels;
+    this.cutsLabel = cutsLabel;
     this.name = check[0].toUpperCase() + check.slice(1);
   }
 
@@ -270,29 +287,18 @@ export class Checker<G extends { load(): unknown }> {
   private cuts(host: Host, value: unknown): InjectionCuts {
     if (value === undefined || value === "") return DEFAULTS.injectionCuts;
     if ((INJECTION_CUTS as readonly unknown[]).includes(value)) return value as InjectionCuts;
-    host.notify(`Patronus ${this.name}: ${this.labels.injectionCuts} ${String(value)} is not one of ${INJECTION_CUTS.join(", ")}; ` +
+    host.notify(`Patronus ${this.name}: ${this.cutsLabel} ${String(value)} is not one of ${INJECTION_CUTS.join(", ")}; ` +
       `using ${DEFAULTS.injectionCuts}.`, "warning");
     return DEFAULTS.injectionCuts;
   }
 
-  /** The chosen clear score of shell output; an unusable one gives a warning and the default. */
-  private shellClear(host: Host, choice: unknown): number | undefined {
-    if (choice === undefined) return SHELL_CLEAR;
-    if (choice === "off") return undefined;
-    const value = typeof choice === "number" || (typeof choice === "string" && choice.trim()) ? Number(choice) : Number.NaN;
-    if (Number.isFinite(value) && value <= SHELL_CLEAR_MAX) return value;
-    host.notify(`Patronus ${this.name}: ${this.labels.shellClear}=${String(choice)} is not off or a number up to ${SHELL_CLEAR_MAX}; ` +
-      `using ${SHELL_CLEAR}.`, "warning");
-    return SHELL_CLEAR;
-  }
-
   /** A guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
   private build(host: Host): G {
-    const { classes, injectionCuts, shellClear, wolf = true, tigerGuard = true } = this.choices();
-    const list = Array.isArray(classes) ? classes : typeof classes === "string" && classes ? classes.split(",").map((c) => c.trim()) : DEFAULTS[LIST[this.check]];
-    const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: list, shell: this.check === "security", cwd: host.cwd,
-      wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts),
-      ...(this.check === "security" ? { shellClear: this.shellClear(host, shellClear) } : {}),
+    const choices = this.choices();
+    const { classes, injectionCuts, wolf = true, tigerGuard = true } = choices;
+    const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: listOf(classes) ?? DEFAULTS[LIST[this.check]],
+      ...(this.check === "privacy" ? dynamicPii(choices) : {}), shell: this.check === "security", cwd: host.cwd,
+      wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts), routing: true,
       // Environment variables, as all packages of an agent share them.
       modelDir: process.env.PATRONUS_MODEL_DIR ?? "", scannerConfig: process.env.PATRONUS_SCANNER_CONFIG ?? "",
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };

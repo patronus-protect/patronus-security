@@ -18,6 +18,7 @@ pub use types::*;
 mod control;
 #[doc(hidden)]
 pub mod injection_l1;
+pub mod mglinerx;
 #[doc(hidden)]
 pub mod post_prediction;
 #[cfg(feature = "wolf")]
@@ -27,6 +28,8 @@ mod scanner;
 pub use scanner::*;
 mod scan_request;
 pub use scan_request::*;
+mod dynamic_pii;
+pub use dynamic_pii::*;
 pub mod warmup;
 pub use warmup::{DownloadPolicy, WarmupOptions};
 pub mod aggregation;
@@ -38,10 +41,12 @@ pub mod shared_models;
 #[doc(hidden)]
 pub mod test_fixtures;
 mod wolf_options;
-pub use wolf_options::{L3WindowOptions, WolfExecutionOptions};
+pub use wolf_options::{L3PoolOptions, L3WindowOptions, WolfExecutionOptions, MAX_SESSIONS_ENV};
 #[cfg(feature = "wolf")]
 #[doc(hidden)]
 pub mod l3;
+#[cfg(feature = "wolf")]
+pub mod l3_pool;
 #[cfg(feature = "wolf")]
 pub mod ml;
 #[cfg(feature = "wolf")]

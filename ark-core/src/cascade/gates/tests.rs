@@ -106,7 +106,17 @@ fn gate_schema_refuses_old_keys_and_bad_values() {
         serde_json::json!({"l3_policy": {"pipelines": {"injection": {"max_cluster_size": 0}}}}),
         serde_json::json!({"l3_policy": {"pipelines": {"injection": {"min_cluster_similarity": 1.5}}}}),
         serde_json::json!({"l3_policy": {"pipelines": {"injection": {"aggregation": {"type": "any_positive_or_highest", "positive_class": " ", "threshold": 0.5}}}}}),
-        serde_json::json!({"conditional": [{"level": "l1", "when": {"metadata": {"path": "a", "exists": true}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "when": {"metadata": {"path": "a", "exists": true}}, "action": "cancel_l3"}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "l3_policy": {"max_cluster_size": 2}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "when": {"text_kind": ["code"]}, "action": {"profile": {"detect_threshold": 1.0}}}]}),
+        serde_json::json!({"conditional": [{"level": "l2", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {"detect_threshold": 1.0}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {"detect_threshold": 1.0, "clear_threshold": 2.0}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {"detect": 1.0}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {"module": " "}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}, "action": {"profile": {"module": "code"}}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": []}}]}),
+        serde_json::json!({"conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["shell"]}}]}),
         serde_json::json!({"conditional": [{"level": "l3", "pipeline": "injection", "when": {"metadata": {"path": "a", "exists": true}}, "l3_policy": {"max_cluster_size": 0}}]}),
     ] {
         assert!(gates(invalid.clone()).is_err(), "{invalid} must be refused");
@@ -796,4 +806,303 @@ fn limit_gate_keys_keeps_off_what_the_ceiling_turns_off() {
     let mut unlimited = object(serde_json::json!({"l2": false}));
     limit_gate_keys(&mut unlimited, &serde_json::Map::new());
     assert_eq!(Value::Object(unlimited), serde_json::json!({"l2": false}));
+}
+
+/// The gates of the L1 routing tests: injection's L1 model runs on every
+/// kind but terminal output, at its own cuts but on code; on code from the
+/// tenant `a` its detect cut moves again.
+fn l1_routing_gates() -> LayerExecution {
+    LayerExecution::with_gates(
+        SecurityLevel::L3,
+        gates(serde_json::json!({
+            "conditional": [
+                {"level": "l1", "pipeline": "injection",
+                 "when": {"not": {"text_kind": ["terminal"]}}},
+                {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code", "web"]},
+                 "action": {"profile": {"detect_threshold": 3.0, "clear_threshold": -2.0}}},
+                {"level": "l1", "pipeline": "injection",
+                 "when": {"all": [{"text_kind": ["code"]},
+                                  {"metadata": {"path": "tenant", "equals": "a"}}]},
+                 "action": {"profile": {"detect_threshold": 5.0}}},
+            ],
+        }))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn l1_gates_route_the_l1_model_by_text_kind() {
+    let execution = l1_routing_gates();
+    let module = SecurityCategory::Injection;
+    let kind = |kind| vec![text_kind_result(kind, 0.9)];
+    let route =
+        |metadata: Value, results: &[GateResult]| execution.l1_route(module, &metadata, results);
+    // Terminal output: the model does not run.
+    let terminal = route(Value::Null, &kind(TextKind::Terminal));
+    assert!(!terminal.l1_model);
+    assert!(terminal.profile.is_none());
+    // Code: the profile's cuts; the tenant's gate comes later and wins its cut.
+    assert_eq!(
+        route(Value::Null, &kind(TextKind::Code)),
+        L1Route {
+            l1_model: true,
+            profile: L1Profile {
+                detect_threshold: Some(3.0),
+                clear_threshold: Some(-2.0),
+                module: None,
+            },
+        }
+    );
+    assert_eq!(
+        route(serde_json::json!({"tenant": "a"}), &kind(TextKind::Code)).profile,
+        L1Profile {
+            detect_threshold: Some(5.0),
+            clear_threshold: Some(-2.0),
+            module: None,
+        }
+    );
+    // General text, and no text kind at all (routing off): as without gates.
+    assert!(route(Value::Null, &kind(TextKind::General)).is_default());
+    assert!(route(Value::Null, &[]).is_default());
+    // Without a text kind a gate that reads it does nothing, not even stop
+    // the model; a metadata gate still holds.
+    let only_code = LayerExecution::with_gates(
+        SecurityLevel::L3,
+        gates(serde_json::json!({"conditional": [
+            {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["code"]}},
+            {"level": "l1", "pipeline": "jailbreak",
+             "when": {"metadata": {"path": "tenant", "equals": "a"}}},
+        ]}))
+        .unwrap(),
+    );
+    assert!(only_code.l1_route(module, &Value::Null, &[]).l1_model);
+    assert!(
+        !only_code
+            .l1_route(module, &Value::Null, &kind(TextKind::Web))
+            .l1_model
+    );
+    assert!(
+        !only_code
+            .l1_route(SecurityCategory::Jailbreak, &Value::Null, &[])
+            .l1_model
+    );
+    // Other modules are not gated.
+    assert!(execution
+        .l1_route(
+            SecurityCategory::Jailbreak,
+            &Value::Null,
+            &kind(TextKind::Terminal)
+        )
+        .is_default());
+    // The `models` gate switches one module's L1 model off.
+    let off = LayerExecution::with_gates(
+        SecurityLevel::L3,
+        gates(serde_json::json!({"models": {"l1_model:jailbreak": false}})).unwrap(),
+    );
+    assert!(off.gates().routes_l1(&[SecurityCategory::Jailbreak]));
+    assert!(!off.gates().routes_l1(&[SecurityCategory::Pii]));
+    assert!(
+        !off.l1_route(SecurityCategory::Jailbreak, &Value::Null, &[])
+            .l1_model
+    );
+    assert!(off.l1_route(module, &Value::Null, &[]).is_default());
+    assert!(!LayerExecution::default().gates().routes_l1(&[module]));
+    assert!(execution.gates().routes_l1(&[module]));
+    // A gate of one pipeline routes no other one.
+    assert!(!only_code.gates().routes_l1(&[SecurityCategory::Pii]));
+}
+
+#[test]
+fn l1_profile_modules_must_exist_for_their_text_kind_and_the_key_can_drop_them() {
+    let file =
+        crate::detectors::text::l1_model::test_model::injection_module("gates", "terminal", 7.0);
+    let dir = file.path.parent().unwrap().to_path_buf();
+    let cascade = serde_json::json!({"modules": {"injection": {"l1_model": {
+        "builtin": "instruction_injection", "modules": {"terminal": file},
+    }}}});
+    let gate = |when: Value, module: &str| {
+        serde_json::json!({"cascade": cascade, "conditional": [{
+            "level": "l1", "pipeline": "injection", "when": when,
+            "action": {"profile": {"module": module}},
+        }]})
+    };
+    let terminal = serde_json::json!({"text_kind": ["terminal"]});
+    let read = gates(gate(terminal.clone(), "terminal")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&read).unwrap()["conditional"][0]["action"],
+        serde_json::json!({"profile": {"module": "terminal"}})
+    );
+    // An `all` that needs the kind holds only for it too.
+    let tenant = serde_json::json!({"metadata": {"path": "tenant", "exists": true}});
+    assert!(gates(gate(
+        serde_json::json!({"all": [terminal, tenant]}),
+        "terminal"
+    ))
+    .is_ok());
+    // Refused: a module the model lacks, and a `when` that can hold for
+    // another kind than the module's.
+    for (when, module) in [
+        (terminal.clone(), "code"),
+        (serde_json::json!({"text_kind": ["code"]}), "terminal"),
+        (
+            serde_json::json!({"text_kind": ["terminal", "code"]}),
+            "terminal",
+        ),
+        (serde_json::json!({"any": [terminal, tenant]}), "terminal"),
+        (
+            serde_json::json!({"not": {"text_kind": ["code"]}}),
+            "terminal",
+        ),
+        (tenant.clone(), "terminal"),
+    ] {
+        assert!(
+            gates(gate(when.clone(), module)).is_err(),
+            "{when} {module}"
+        );
+    }
+    // `set_conditional` checks the same.
+    let mut set = gates(serde_json::json!({"cascade": cascade})).unwrap();
+    let wrong = read.conditional.iter().cloned().map(|mut gate| {
+        gate.when = GateExpression::TextKind(vec![TextKind::Code]);
+        gate
+    });
+    assert!(set.set_conditional(wrong.collect()).is_err());
+    set.set_conditional(read.conditional.clone()).unwrap();
+    // The route names the module for terminal text only, and not at all
+    // without a text kind (routing off) or where the key drops modules.
+    let module = SecurityCategory::Injection;
+    let route = |gates: ScanGateMatrix, kind: Option<TextKind>| {
+        let results: Vec<_> = kind
+            .map(|kind| text_kind_result(kind, 0.9))
+            .into_iter()
+            .collect();
+        LayerExecution::with_gates(SecurityLevel::L3, gates).l1_route(
+            module,
+            &Value::Null,
+            &results,
+        )
+    };
+    assert_eq!(
+        route(read.clone(), Some(TextKind::Terminal))
+            .profile
+            .module
+            .as_deref(),
+        Some("terminal")
+    );
+    assert!(route(read.clone(), Some(TextKind::Code)).is_default());
+    assert!(route(read.clone(), None).is_default());
+    let dropped = read.clone().with_model("l1_module:injection", false);
+    assert!(!dropped.allows_l1_module(module));
+    assert!(dropped.allows_l1_module(SecurityCategory::Jailbreak));
+    assert!(route(dropped, Some(TextKind::Terminal)).is_default());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn with_routing_the_default_gate_picks_the_builtin_module_of_the_kind() {
+    use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
+    let module = SecurityCategory::Injection;
+    let model = std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast));
+    let with_gates = |value: Value| {
+        let mut gates = gates(value).unwrap();
+        gates.cascade.set_l1_model(module, model.clone());
+        LayerExecution::with_gates(SecurityLevel::L3, gates)
+    };
+    let route = |execution: &LayerExecution, kind: Option<TextKind>| {
+        let results: Vec<_> = kind
+            .map(|kind| text_kind_result(kind, 0.9))
+            .into_iter()
+            .collect();
+        execution.l1_route(module, &Value::Null, &results)
+    };
+    let plain = with_gates(serde_json::json!({}));
+    let terminal = route(&plain, Some(TextKind::Terminal));
+    assert!(terminal.l1_model);
+    assert_eq!(terminal.profile.module.as_deref(), Some("terminal"));
+    // Routing off (no text kind) and kinds without a built-in module: as before.
+    assert!(route(&plain, None).is_default());
+    assert!(route(&plain, Some(TextKind::Code)).is_default());
+    assert!(route(&plain, Some(TextKind::General)).is_default());
+    // Profile gates apply over the default; the key's `l1_module` off drops it.
+    let cut = with_gates(serde_json::json!({"conditional": [
+        {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"clear_threshold": -3.0}}},
+    ]}));
+    assert_eq!(
+        route(&cut, Some(TextKind::Terminal)).profile,
+        L1Profile {
+            clear_threshold: Some(-3.0),
+            module: Some("terminal".into()),
+            ..L1Profile::NONE
+        }
+    );
+    let dropped = with_gates(serde_json::json!({"models": {"l1_module:injection": false}}));
+    assert!(route(&dropped, Some(TextKind::Terminal)).is_default());
+}
+
+#[test]
+fn an_l1_profile_sets_only_its_cuts() {
+    let model = L1Thresholds {
+        detect_threshold: 4.0,
+        clear_threshold: Some(-1.0),
+    };
+    let detect = L1Profile {
+        detect_threshold: Some(2.0),
+        clear_threshold: None,
+        module: None,
+    };
+    assert_eq!(
+        detect.apply(model),
+        L1Thresholds {
+            detect_threshold: 2.0,
+            clear_threshold: Some(-1.0),
+        }
+    );
+    // A model that never clears clears at the profile's clear cut.
+    let clear = L1Profile {
+        detect_threshold: None,
+        clear_threshold: Some(-3.0),
+        module: None,
+    };
+    let never_clears = L1Thresholds {
+        clear_threshold: None,
+        ..model
+    };
+    assert_eq!(clear.apply(never_clears).clear_threshold, Some(-3.0));
+    assert_eq!(L1Profile::NONE.apply(model), model);
+}
+
+#[test]
+fn text_kind_gates_read_and_write_back() {
+    let written = serde_json::json!({"conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["terminal", "documents"]},
+         "action": {"profile": {"detect_threshold": 1.5}}},
+        {"level": "L3", "pipeline": "injection", "when": {"text_kind": ["general"]}},
+    ]});
+    let read = gates(written.clone()).unwrap();
+    assert_eq!(
+        read.conditional[0].action,
+        GateAction::Profile(L1Profile {
+            detect_threshold: Some(1.5),
+            clear_threshold: None,
+            module: None,
+        })
+    );
+    let back = gates(serde_json::to_value(&read).unwrap()).unwrap();
+    assert_eq!(back.conditional, read.conditional);
+    assert_eq!(
+        serde_json::to_value(&read).unwrap()["conditional"][0]["action"],
+        written["conditional"][0]["action"]
+    );
+    // An L3 gate on the text kind reads the same gate result.
+    let execution = LayerExecution::with_gates(SecurityLevel::L3, read);
+    let general = [text_kind_result(TextKind::General, 0.4)];
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "injection", &Value::Null, &general));
+    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &Value::Null, &[]));
+    assert!(gate_reads(
+        &execution.gates().conditional,
+        SecurityLevel::L3,
+        "injection",
+        TEXT_KIND_PIPELINE
+    ));
 }

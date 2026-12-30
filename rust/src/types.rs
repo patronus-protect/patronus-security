@@ -237,6 +237,12 @@ pub struct SecurityScanResult {
     /// `decision` list, once per module.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_decision: Option<crate::ModuleDecision>,
+    /// Orca Sonar Commander's labels of the text when `routing` is on
+    /// (Core's [`patronus_ark_core::detectors::orca::Routing`]), on the
+    /// text's first L1 result only. The synchronous `scan_*` reports move it
+    /// to the report's `routing` ([`crate::scan_report`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<Box<patronus_ark_core::detectors::orca::Routing>>,
 }
 
 impl std::ops::Deref for SecurityScanResult {
@@ -449,6 +455,11 @@ impl ScanExecution {
         self.core.tiger_guard.as_ref()
     }
 
+    /// Core's `routing` config: Orca Sonar Commander on L1.
+    pub(crate) fn routing(&self) -> &patronus_ark_core::detectors::orca::RoutingConfig {
+        &self.core.routing
+    }
+
     /// Deprecated: the ONNX batch mode changes no execution; it is only
     /// reported in the L3 result's `batch_mode`.
     #[doc(hidden)]
@@ -582,6 +593,7 @@ impl From<patronus_ark_core::NativeResult> for SecurityScanResult {
             native,
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         }
     }
 }

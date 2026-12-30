@@ -9,6 +9,185 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
+  finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
+  the experts you load are read; without any, the shared span head scores every label. Each label
+  is scored by a loaded expert trained for it, or by the expert and tag you assign it, and is
+  decoded at its own threshold. Long texts are read in windows, and each word is tokenized once.
+  The graphs run in process or through a caller's runner, such as a Triton client.
+- **Names and addresses in Ark Core:** the Ark Core scanner now runs the `dynamic_pii` category
+  with mGLiNERx. It is configured as in Ark (labels, thresholds, conditional rules) plus
+  `experts`, `conditional_experts` (experts added when another category's result matches) and
+  `assignments` (label → expert and tag), in Rust, Python and Node. Only the shared model and the
+  experts you switch on are downloaded and loaded; without any expert the shared model scores
+  every label. Each expert is also a `models` gate, `mglinerx:<id>`. Thresholds are free from 0
+  to 1: mGLiNERx decodes at each label's threshold, and the model stays loaded while the scanner
+  lives. A single scan can bring its own labels and thresholds:
+  `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
+  `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
+  `experts`, `threshold` and `label_thresholds`.
+- **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
+  Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
+  checking each output by its number of values.
+
+### Changed
+
+- **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
+  models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
+  of a session limit per model. A model running alone gets every place; several models running at
+  once share them, oldest waiting run first. Each model still keeps its weights once and loads
+  another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
+  once.
+- **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
+  its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
+  process's L3 places. An HTTP API worker runs the windows of one text side by side for every L3
+  model (`execution.parallel_windows` of `wolf`, `tiger_guard` and `dynamic_pii`) unless it is
+  set, all in one place, and mGLiNERx in process takes `dynamic_pii.execution.max_sessions` like
+  the others. Dynamic PII's conditional rules read the cascade's gate results of L1 and L2, the
+  same classes Ark Core's scanner reads, instead of each raw L1 and L2 result.
+- **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
+  `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
+  many sessions as the pool has places; windows one after another), and read them the same way.
+  mGLiNERx's are `dynamic_pii.execution`. `PATRONUS_L3_MAX_SESSIONS` caps every L3 model whose key
+  is unset; its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read, now for every L3 model, and
+  goes in 0.3.0 at the earliest, as does the Rust constant `wolf::MAX_SESSIONS_ENV`. Rust breaking:
+  `L3WindowOptions` holds `max_sessions` and `parallel_windows` in its field `pool`
+  (`L3PoolOptions`); the JSON keys stay where they were.
+- **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
+  and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
+  `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
+  config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
+  an error. In Rust, `redaction::redact` takes the categories as an `Option` (`None`: the
+  privacy categories).
+- **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
+  keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
+  `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come
+  from Ark Core (`DynamicPiiConfig` is still re-exported).
+- **`gliner_inference_label` is internal (Ark Core, Rust breaking):** it only turned a label's
+  underscores into spaces; `DynamicPiiConfig::inference_labels` gives a config's labels so.
+- **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
+  data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
+  cache folder `dynamic_pii/mglinerx`, about 320 MB plus about 6 MB per expert); its result
+  `model` and its gate and policy name are `mglinerx`. It runs on the worker's CPU, or on Triton
+  as before: `triton.gliner` and `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
+  `prepare_mglinerx.sh` stages its shared graph and each expert's two graphs (a config that still
+  sets `triton.gliner` is refused with that migration); a worker whose graphs run on Triton
+  downloads only mGLiNERx's configs and tokenizer. No expert runs by default: a worker
+  downloads and loads only the experts its `dynamic_pii` config switches on (`experts` and
+  `conditional_experts`), and a request may choose among those. Request and gateway configs also
+  take `assignments`; an API key or request can switch an expert off with the `models` gate
+  `mglinerx:<id>`. Each inference group in the result details lists its experts and, per label,
+  the expert and tag that scored it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at
+  each label's threshold, so a threshold below 0.5 also reports mentions scored below 0.5.
+  mGLiNERx runs on the worker's `execution_backend` and `onnx_runtime` threads, stops at its
+  inference budget (`timeout_ms`), and an expert the worker's own `mglinerx:<id>: false` gate
+  switches off can't be asked for (`422` in the HTTP API, `ValueError` in Python), whatever
+  gates the key or request sets.
+
+### Removed
+
+- **GLiNER pin (Ark Core):** `model_assets::GLINER_SMALL` is gone; `mglinerx::MGLINERX` is the
+  dynamic PII model's pin.
+- **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
+  `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
+  gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
+  prepares only the chosen experts' files.
+### Fixed
+
+- **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
+  request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
+  grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request
+  now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
+  `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
+  `GET /internal/status` reports them as `finished_events`.
+
+## [0.2.2] - 2026-12-25
+
+This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less
+benign agent traffic to Wolf. In short:
+
+- **Routing by text kind (off by default).** With `routing: {"enabled": true}`, Orca Sonar
+  Commander labels each text (terminal output, code, web page, document or general text) when a
+  scanned category reads the label. It reads at most the first 7,000 characters and adds about
+  0.4 to 1.8 ms per text; scans that read no label do not run it.
+- **Injection modules for terminal output, code and web pages.** With routing on, the built-in
+  injection L1 model scores each of these kinds with its own module and cuts, line by line, in
+  front of Wolf. On held-out shell and tool output at `fast`, about 4 % of benign texts go to
+  Wolf instead of 17 %, and more hidden attacks are caught. Without routing nothing changes.
+- **`sensitive_document` from Orca** in Ark Core and Ark; the old transformer classifier is
+  deprecated.
+- **Less memory and faster L1**, and scans no longer fail on wide whitespace.
+
+### Added
+
+- **Routing by text kind (Ark Core, off by default):** with `routing: {"enabled": true}` Ark Core
+  runs Orca Sonar Commander on each scanned text whose categories read it (an L1 gate, the
+  built-in modules' default gates included, a gate on the text kind at any level, or
+  `sensitive_document`) and reports what
+  kind of text it is: topics,
+  document type, layout, whether a request carries a pasted document, whether it looks like code,
+  terminal output or HTML, and fixed formats such as JSON, CSV, XML, diffs or tool descriptions.
+  It runs after the L1 rules and changes no finding. Off, nothing changes and no model is loaded.
+- **L1 profiles per text kind (Ark Core):** with routing on, each text gets one kind (`terminal`,
+  `code`, `web`, `documents` or `general`; `routing.min_confidence` sends unsure ones to
+  `general`), and conditional gates at L1 read it: `{"level": "L1", "pipeline": "injection",
+  "when": {"text_kind": ["terminal"]}, "action": {"profile": {"detect_threshold": 6.0}}}` runs the
+  injection L1 model at other cuts on terminal output, and a plain L1 gate decides whether the
+  model runs at all. The rules always run. The report shows the kind and the changed L1 routes in
+  `routing`. A category's L1 model can also be switched off with the `models` gate
+  `l1_model:<category>`, which an API key can hold for its requests. No profiles ship yet; with
+  routing off everything runs as before.
+- **L1 modules per text kind (Ark Core):** an L1 model can take modules, each a second table of
+  the same model for one text kind with its own cuts, listed under
+  `cascade.modules.<category>.l1_model.modules` (a pinned packed file each, 256 KiB of memory).
+  An L1 profile with `"module": "<name>"` makes the model score that kind of text with the module:
+  the text is still read once, only the table changes. The report shows the module in the L1
+  model's layer and in `routing.profiles`. An unknown module, or a gate that can match another
+  kind than the module's, is refused with the config; the `models` gate `l1_module:<category>`
+  keeps a model on its own table. Without a module nothing changes.
+- **Line-by-line clearing for L1 modules in front of Wolf (Ark Core):** when the injection L1
+  model reads Wolf's chunks with a module, a chunk is clear only when each of its lines is clear
+  on its own (a chunk of more than 64 lines in 64 blocks of lines); the whole chunk's score still
+  decides detection. One injected line in long benign output then goes to Wolf instead of being
+  cleared. The L1 model's layer shows it in `details.line_bag`. Without a module nothing changes.
+- **Built-in L1 modules per text kind (Ark Core):** in front of Wolf, the built-in injection model
+  loads one module each for terminal output, code and web pages, each with a default
+  L1 profile gate for its kind, so with routing on each scores its kind; your L1 profile gates
+  apply over the default gates and
+  `l1_module:injection` off turns them off. Each module has its own cuts for `fast`, `wolf` and
+  `wolf_hard`, one pair per set for every language. On benign shell and tool output at `fast`, far less goes to Wolf than with the
+  model alone, and more hidden attacks are caught. With routing off
+  nothing changes.
+- **Sensitive documents in Ark Core:** with routing on, Ark Core scans `sensitive_document` too.
+  Its class is the most likely of Orca's topics that reaches its threshold (`legal`, `hr`,
+  `finance`, `medical`, `source_code`, `tech_ops`, `business_internal`, `personal`,
+  `public_sector`, `education`, `marketing`, `other`), with every topic in `label_scores` and a
+  decision envelope, in the same result shape as Ark's. Conditional gates read it like any result.
+  It costs nothing beyond Orca's one pass and needs `routing.enabled`; without it the config is
+  refused.
+- **Routing in Ark:** `routing: {"enabled": true}` now works in Ark too. Orca loads at warmup and
+  reads a text on L1 before the L1 models when a scanned category reads its labels (as in Ark
+  Core), the L1 gates route by its text kind, scan reports
+  carry `routing`, and `sensitive_document` comes from Orca's topics as in Ark Core. With routing
+  off nothing changes.
+- **Routing in the HTTP API:** with `routing` on in the pipeline, `/v1/scan/sync` jobs of
+  `ark-api`, the gateway and the coordinator, and the jobs of `GET /v1/scan/{job_id}`, carry the
+  text's `routing` (its kind, labels, probabilities and the L1 profiles the gates chose). The
+  coordinator gives a text split into chunks the routing of its first chunk. Off, answers are
+  unchanged.
+
+### Deprecated
+
+- **The old `sensitive_document` classifier:** the transformer `orca-sonar-document-classifier`
+  and its NTDB package `sensitive_document_current` are deprecated and are removed in 0.3.0. Ark
+  warns once when it loads them, the Python gateway when `sensitive_document` is configured without
+  routing. Turn on `routing`: Orca Sonar Commander's topics then answer `sensitive_document`. Their
+  classes are Orca's topics (`tech_ops` and `business_internal` instead of `internal_and_tech`;
+  `personal` and `public_sector` are new), so gates and `conditional_labels` that name
+  `internal_and_tech` need the new names.
+
 ### Changed
 
 - **Less memory and faster L1:** all of L1 takes about a third of the memory after loading, and its

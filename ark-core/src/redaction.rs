@@ -2,6 +2,7 @@
 //! Replace the findings of a scan report in the scanned text: the one
 //! implementation behind `redact` in the Python and Node bindings.
 
+use crate::SecurityCategory;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -18,9 +19,17 @@ struct Span {
     end_byte: usize,
 }
 
+/// The categories `redact` masks when the caller names none: the ones that
+/// find personal and confidential data, whichever of them the scan ran. Attack
+/// classes (`injection`, `tool_poisoning`, ...) stay in the text unless named;
+/// `sensitive_document` carries no evidence spans.
+const MASKED_BY_DEFAULT: [&str; 3] = ["pii", "dlp", "dynamic_pii"];
+
 /// `text` with every evidence span of `categories` in `native` (a scan
 /// report's `native` list, as JSON) replaced by `replacement`, in which
-/// `{label}` stands for the span's label.
+/// `{label}` stands for the span's label. A category may be spelled as in the
+/// config or as in the report (`dynamic_pii` or `dynamic-pii`); an unknown one is
+/// refused. `None` masks the privacy categories `pii`, `dlp` and `dynamic_pii`.
 ///
 /// `native` must come from scanning exactly `text`. Overlapping spans become
 /// one replacement with the label of the span that starts first (the longer
@@ -28,13 +37,23 @@ struct Span {
 pub fn redact(
     text: &str,
     native: &serde_json::Value,
-    categories: &[&str],
+    categories: Option<&[&str]>,
     replacement: &str,
 ) -> std::result::Result<String, String> {
+    let categories = categories
+        .unwrap_or(&MASKED_BY_DEFAULT)
+        .iter()
+        .map(|category| category.parse::<SecurityCategory>())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let results = Vec::<Result>::deserialize(native).map_err(|error| format!("native: {error}"))?;
     let mut spans: Vec<Span> = results
         .into_iter()
-        .filter(|result| categories.contains(&result.category.as_str()))
+        .filter(|result| {
+            result
+                .category
+                .parse::<SecurityCategory>()
+                .is_ok_and(|category| categories.contains(&category))
+        })
         .flat_map(|result| result.evidence_spans)
         .collect();
     spans.sort_by_key(|span| (span.start_byte, std::cmp::Reverse(span.end_byte)));
@@ -82,13 +101,41 @@ mod tests {
         ]);
         let text = "mail a@b.de key XYZ attack";
         assert_eq!(
-            redact(text, &native, &["pii", "dlp"], "[{label}]").unwrap(),
+            redact(text, &native, Some(&["pii", "dlp"]), "[{label}]").unwrap(),
             "mail [EMAIL] key [CREDENTIAL] attack"
         );
         assert_eq!(
-            redact(text, &native, &["pii"], "<{label}>").unwrap(),
+            redact(text, &native, Some(&["pii"]), "<{label}>").unwrap(),
             "mail <EMAIL> key XYZ attack"
         );
+    }
+
+    #[test]
+    fn privacy_categories_by_default_and_both_spellings_of_a_category() {
+        let native = json!([
+            {"category": "pii", "evidence_spans": [span("EMAIL", 0, 6)]},
+            {"category": "dynamic-pii", "evidence_spans": [span("person", 7, 15)]},
+            {"category": "injection", "evidence_spans": [span("x", 16, 22)]},
+        ]);
+        let text = "a@b.de Jane Doe ignore";
+        // The privacy categories mask the names too and leave the attack's evidence.
+        assert_eq!(
+            redact(text, &native, None, "[{label}]").unwrap(),
+            "[EMAIL] [person] ignore"
+        );
+        assert_eq!(
+            redact(text, &native, Some(&["injection"]), "[{label}]").unwrap(),
+            "a@b.de Jane Doe [x]"
+        );
+        for spelling in ["dynamic_pii", "dynamic-pii"] {
+            assert_eq!(
+                redact(text, &native, Some(&[spelling]), "[{label}]").unwrap(),
+                "a@b.de [person] ignore"
+            );
+        }
+        assert!(redact(text, &native, Some(&["names"]), "[{label}]")
+            .unwrap_err()
+            .contains("names"));
     }
 
     #[test]
@@ -101,7 +148,7 @@ mod tests {
             redact(
                 "0123456789abcdefghij",
                 &native,
-                &["pii", "dlp"],
+                Some(&["pii", "dlp"]),
                 "[{label}]"
             )
             .unwrap(),
@@ -116,7 +163,7 @@ mod tests {
         let native =
             json!([{"category": "pii", "evidence_spans": [span("EMAIL", start, text.len())]}]);
         assert_eq!(
-            redact(text, &native, &["pii"], "[{label}]").unwrap(),
+            redact(text, &native, Some(&["pii"]), "[{label}]").unwrap(),
             "Grüße an [EMAIL]"
         );
     }
@@ -124,9 +171,9 @@ mod tests {
     #[test]
     fn a_report_of_another_text_is_refused() {
         let native = json!([{"category": "pii", "evidence_spans": [span("EMAIL", 2, 40)]}]);
-        assert!(redact("short", &native, &["pii"], "[{label}]").is_err());
+        assert!(redact("short", &native, Some(&["pii"]), "[{label}]").is_err());
         let native = json!([{"category": "pii", "evidence_spans": [span("EMAIL", 2, 3)]}]);
-        assert!(redact("Grüße", &native, &["pii"], "[{label}]").is_err());
+        assert!(redact("Grüße", &native, Some(&["pii"]), "[{label}]").is_err());
     }
 
     proptest::proptest! {
@@ -148,7 +195,7 @@ mod tests {
             let text = parts.join(" ");
             let report = SCANNER.lock().unwrap().scan(&text).unwrap();
             let native = serde_json::to_value(&report.native).unwrap();
-            let redacted = redact(&text, &native, &["dlp"], "[{label}]").unwrap();
+            let redacted = redact(&text, &native, Some(&["dlp"]), "[{label}]").unwrap();
             for span in report.native.iter().flat_map(|result| &result.evidence_spans) {
                 let secret = &text.as_bytes()[span.start_byte..span.end_byte];
                 for piece in secret.windows(secret.len().clamp(1, 16)) {

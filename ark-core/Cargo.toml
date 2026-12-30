@@ -1,6 +1,6 @@
 [package]
 name = "patronus-ark-core"
-version = "0.2.0"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.92"
 build = "build.rs"
@@ -29,7 +29,7 @@ onnx-directml = ["wolf", "ort/directml"]
 onnx-tensorrt = ["onnx-cuda", "ort/tensorrt"]
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 regex = "1.10"
 regex-syntax = "0.8"

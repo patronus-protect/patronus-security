@@ -19,7 +19,7 @@ decide is on [How a scan decides](layered-scanning.md).
 | Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender and Tiger Guard runners, Cat and Husky | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
 | Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
 | NTDB executor, L2 packages, threshold tables, the layered NTDB engine (its first exit is L2, its deeper exits run inside Wolf as part of L3) | Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
-| L3 models: unified multitask (Lion Warden), Orca Sonar, Panther Read, threat classifier, GLiNER | Ark | AGPL-3.0-only or commercial |
+| L3 models: unified multitask (Lion Warden), Orca Sonar, Panther Read, threat classifier, mGLiNERx | Ark | AGPL-3.0-only or commercial |
 | L3 workers, model-output cache, async queue and streaming, HTTP API, coordinator | Ark | AGPL-3.0-only or commercial |
 
 Ark Core never depends on Ark. Ark builds on Core and plugs its models into a set of traits that
@@ -139,7 +139,7 @@ again on every hit. To turn it on, see [Configure caching](../how-to/configure-c
 | L2 decision cache | Same text, same configuration | The L2 result | Skips L2 inference. In memory only, 100,000 entries / 128 MiB; entries live 1 hour for texts under 256 bytes, up to 48 hours for texts over 10 KiB. |
 | Exact classifier cache | Same model version (SHA) and exact chunk bytes | Raw model outputs (logits) per head | Skips dedicated or unified L3 inference. Current policy and thresholds are applied again. |
 | Historical similarity cache | Same L2 vector space and a close cosine match | Decision per logical head, plus the producing model's logits | Schedules chunks that resemble earlier non-safe ones first. Above cosine similarity 0.985, a non-safe head can be reused without L3 inference. |
-| Dynamic PII cache | Exact GLiNER chunk input | Raw candidate entities | Exact chunks skip GLiNER. |
+| Dynamic PII cache | Exact mGLiNERx window input, labels and experts | Raw candidate entities | Exact windows skip mGLiNERx. |
 
 Unified L3 also keeps each completed run for an hour, so a repeated text skips its whole run. Its
 run results, the exact classifier entries and the similarity entries held in memory each keep at
@@ -196,7 +196,7 @@ on-disk form once. See [Manage model assets](../how-to/manage-assets.md) and
 
 ## Deployment shape
 
-![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine, GLiNER or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
+![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine, mGLiNERx or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
 
 - **In process:** your application builds a `SecurityGateway` (Python or Rust) and everything
   above runs in its process.
@@ -206,7 +206,7 @@ on-disk form once. See [Manage model assets](../how-to/manage-assets.md) and
   their answers; it and `ark-api` only distribute work, they never decide (see
   [Spread scans over several hosts](../how-to/deploy-coordinator.md)).
 - **GPU:** L3 models run in the worker's process by default. A deployment can serve Wolf, the
-  layered NTDB engine, GLiNER and the unified model from an NVIDIA Triton server instead; the
+  layered NTDB engine, mGLiNERx and the unified model from an NVIDIA Triton server instead; the
   worker then keeps tokenizing, windowing and deciding, and only the model runs on Triton (see
   the [L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 

@@ -462,7 +462,7 @@ mod progress_tests {
     /// second one (before, both waited on one session behind a lock).
     #[test]
     fn runners_of_one_graph_scan_concurrently() {
-        if session_limit("cpu", Default::default(), None) < 2 {
+        if crate::l3_pool::cpu_places(Default::default()) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
@@ -532,13 +532,13 @@ mod progress_tests {
             intra_threads: Some(1),
             ..Default::default()
         };
-        if session_limit("cpu", one_thread, None) < 2 {
+        if crate::l3_pool::cpu_places(one_thread) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
         let bundle = SyntheticBundle::new("parallel-batches");
         let mut config = WolfConfig::new(&bundle.0, 0.8);
-        config.execution.parallel_windows = true;
+        config.execution.pool.parallel_windows = true;
         let runner = WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
         assert!(runner.parallel_batches() >= 2);
         let text = " a".repeat(6000);
@@ -633,12 +633,12 @@ mod progress_tests {
             panic!("a runner without encoder or Triton loads a local session");
         };
         let graph = Arc::clone(graph);
-        assert!(!config.execution.parallel_windows);
+        assert!(!config.execution.pool.parallel_windows);
         assert_eq!(runner.parallel_batches(), 1);
         let alone = runner.scan(&text).unwrap();
         assert!(alone.windows > 1, "the text spans several windows");
         assert_eq!(graph.sessions.loaded(), 1);
-        config.execution.parallel_windows = true;
+        config.execution.pool.parallel_windows = true;
         let parallel =
             WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
         let result = parallel.scan(&text).unwrap();
@@ -646,46 +646,27 @@ mod progress_tests {
         assert_eq!(result.document_logit, alone.document_logit);
     }
 
+    /// A graph on the CPU runs as many scans at once as the process's L3 pool has places, at
+    /// most its `max_sessions`, and shares that pool with the other L3 models.
     #[test]
-    fn wolf_loads_one_session_per_run_the_cores_fit_on_the_cpu_only() {
-        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-        let threads = |intra_threads| crate::OnnxRuntimeOptions {
-            intra_threads,
+    fn a_graph_runs_as_many_scans_as_the_pool_has_places_at_most_its_cap() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
             ..Default::default()
         };
-        let limit = |provider, intra_threads, cap: Option<usize>| {
-            session_limit(
-                provider,
-                threads(intra_threads),
-                cap.and_then(std::num::NonZeroUsize::new),
-            )
+        let places = crate::l3_pool::cpu_places(one_thread);
+        let bundle = SyntheticBundle::new("pool-places");
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
+        let graph = |config: &WolfConfig| {
+            let runner = WolfRunner::new(config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+            let WolfBackend::Local(graph) = &runner.backend else {
+                panic!("a runner without encoder or Triton loads a local session");
+            };
+            Arc::clone(graph)
         };
-        assert_eq!(limit("cpu", Some(1), None), cores);
-        assert_eq!(limit("cpu", Some(2), None), (cores / 2).max(1));
-        assert_eq!(limit("cpu", Some(cores + 1), None), 1);
-        assert_eq!(limit("cpu", None, None), 1);
-        assert_eq!(limit("cuda", Some(1), None), 1);
-        // The cap lowers the limit, never raises it.
-        assert_eq!(limit("cpu", Some(1), Some(1)), 1);
-        assert_eq!(limit("cpu", Some(1), Some(2)), cores.min(2));
-        assert_eq!(limit("cpu", None, Some(8)), 1);
-    }
-
-    /// `execution.max_sessions` wins over PATRONUS_WOLF_MAX_SESSIONS, which is read only
-    /// without it and must then be a positive integer.
-    #[test]
-    fn configured_max_sessions_wins_over_the_environment() {
-        let two = std::num::NonZeroUsize::new(2);
-        assert_eq!(max_sessions(two, Some("5")).unwrap(), two);
-        assert_eq!(max_sessions(two, Some("many")).unwrap(), two);
-        assert_eq!(max_sessions(None, Some(" 2 ")).unwrap(), two);
-        assert_eq!(max_sessions(None, None).unwrap(), None);
-        for wrong in ["0", "-1", "many", ""] {
-            assert!(matches!(
-                max_sessions(None, Some(wrong)),
-                Err(ScanError::Config(_))
-            ));
-        }
+        assert_eq!(graph(&config).sessions.limit(), places);
+        config.execution.pool.max_sessions = std::num::NonZeroUsize::new(2);
+        assert_eq!(graph(&config).sessions.limit(), places.min(2));
     }
 
     /// Wolf's tokenizer and windowing load without the model graph and cut a text into the

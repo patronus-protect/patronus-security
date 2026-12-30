@@ -24,6 +24,10 @@ def test_model_paths_place_the_configured_models_below_the_cache_root(tmp_path):
     }
     explicit = str(tmp_path / "cat.safetensors")
     assert model_paths({"shell": {"block_path": explicit}})["shell"] == explicit
+    # Orca's block only while routing is on.
+    assert "routing" not in model_paths({"cache_root": str(tmp_path), "routing": {"enabled": False}})
+    assert model_paths({"cache_root": str(tmp_path), "routing": {"enabled": True}})["routing"] == str(
+        tmp_path / "routing/orca_sonar_commander/block.safetensors")
 
 
 def test_asset_readiness_checks_without_downloading(tmp_path):

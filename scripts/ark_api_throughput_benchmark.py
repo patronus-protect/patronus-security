@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sustained one-Ark enqueue/consume benchmark for native L1/L2 and unified L3.
 
-Dynamic PII/GLiNER is intentionally excluded: its useful request-size and chunking
+Dynamic PII (mGLiNERx) is intentionally excluded: its useful request-size and chunking
 profile differs substantially and belongs in a dedicated benchmark.
 """
 
@@ -208,7 +208,7 @@ def workload(
         ))
     prose = "Alice Example met Example GmbH in Berlin on 14 May 2026 to review the customer account."
     # Roughly 256-token increments exercise short documents of increasing size
-    # without involving the separately benchmarked Dynamic PII/GLiNER pipeline.
+    # without involving the separately benchmarked Dynamic PII (mGLiNERx) pipeline.
     for cycle in range(short_cycles):
         for chunks in range(1, 6):
             seed = prose

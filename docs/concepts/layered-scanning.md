@@ -64,7 +64,7 @@ Layers L1 / L2 / L3
     for `injection`, `unsafe_action`, `sensitive_document` and `routing`. **L3**: transformer
     models: in Ark Core Wolf Defender (`injection`) and Tiger Guard (`toxic_language`,
     `harmful_content`); in Ark also Lion Warden, Orca Sonar, Panther Read, the Wolf Defender
-    threat classifier and GLiNER (`dynamic-pii`). Each L3 model runs at its own default
+    threat classifier and mGLiNERx (`dynamic-pii`). Each L3 model runs at its own default
     threshold.
 
 NTDB

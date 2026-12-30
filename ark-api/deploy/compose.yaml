@@ -26,7 +26,7 @@ x-worker: &worker
     TOKIO_WORKER_THREADS: "2"
     PATRONUS_L3_PRECISION: fp16
     PATRONUS_WOLF_TRITON_URL: ${PATRONUS_WOLF_TRITON_URL:?Set the private L4 Triton URL}
-    PATRONUS_GLINER_TRITON_URL: ${PATRONUS_GLINER_TRITON_URL:?Set the private L4 Triton URL}
+    PATRONUS_MGLINERX_TRITON_URL: ${PATRONUS_MGLINERX_TRITON_URL:?Set the private L4 Triton URL}
     # Loaded L3 sessions stay resident (-1, the image default); set a number of
     # idle seconds (e.g. 300) to evict them when worker memory is tight.
     PATRONUS_L3_TTL_SECS: ${PATRONUS_L3_TTL_SECS:--1}

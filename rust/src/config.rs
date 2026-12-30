@@ -13,9 +13,9 @@ use patronus_ark_core::{deprecation::map_without_removed_keys, ScannerConfig};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    check_l3_categories, CacheEncryptionConfig, CacheWriteMode, DynamicPiiConfig, ExactCacheConfig,
-    L3Strategy, MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig,
-    ScanGateMatrix, SecurityCategory, SecurityLevel,
+    check_l3_categories, CacheEncryptionConfig, CacheWriteMode, ExactCacheConfig, L3Strategy,
+    MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig, ScanGateMatrix,
+    SecurityCategory, SecurityLevel,
 };
 
 /// The default of `queue_workers`.
@@ -24,7 +24,8 @@ const DEFAULT_QUEUE_WORKERS: usize = 2;
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 /// [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 /// `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
-/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`) with the same
+/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`, `dynamic_pii`,
+/// `l3_ttl_secs`) with the same
 /// meaning, plus Ark's own keys. Ark accepts every category, not only Core's
 /// text-scan ones; its own ONNX models run on Core's `execution_backend` and
 /// `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
@@ -56,8 +57,6 @@ pub struct GatewayConfig {
     /// The number of L1/L2 queue workers, started with the first queued
     /// request. Default 2; must be positive.
     pub queue_workers: usize,
-    /// The `dynamic_pii` (GLiNER) pipeline's config.
-    pub dynamic_pii: DynamicPiiConfig,
     /// The exact decision cache (key `cache`): `storage_location`,
     /// `encryption_key_hex`, `entry_ttl_ms` (its deprecated alias
     /// `entry_ttl_seconds` still reads), `memory_max_entries`,
@@ -67,19 +66,14 @@ pub struct GatewayConfig {
         serialize_with = "serialize_cache"
     )]
     pub cache: ExactCacheConfig,
-    /// Idle seconds before a session of Ark's own L3 models or GLiNER is
-    /// evicted; `-1` keeps loaded sessions resident. Unset reads
-    /// `PATRONUS_L3_TTL_SECS` (default 300).
-    pub l3_ttl_secs: Option<i64>,
-    /// The graph of Ark's own L3 models and GLiNER (Wolf has `wolf.precision`):
-    /// `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
+    /// The graph of Ark's own L3 models (Wolf has `wolf.precision`; mGLiNERx
+    /// always runs FP16): `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
     pub l3_precision: Option<L3Precision>,
     /// Threads that run L3 jobs (default 1). Jobs on different models, and Wolf documents, run
     /// at once; a Wolf runner's ONNX sessions are shared by all of them.
     pub l3_threads: Option<usize>,
-    /// The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`),
-    /// each `url` and `timeout_ms`; Wolf's is `wolf.triton`. Each unset key
-    /// reads its variable.
+    /// The Triton server of Lion Warden (`unified`): `url` and `timeout_ms`;
+    /// Wolf's is `wolf.triton`. Each unset key reads its variable.
     pub triton: L3TritonConfig,
     /// Extensions Ark fetches from pinned Hugging Face repositories, verifies and loads at
     /// warmup ([`crate::extensions`]): each `repo`, `revision` and `options`.
@@ -91,7 +85,7 @@ pub struct GatewayConfig {
     pub licence_file: Option<std::path::PathBuf>,
 }
 
-/// The graph Ark's own L3 models and GLiNER load (`l3_precision`): their
+/// The graph Ark's own L3 models load (`l3_precision`): their
 /// quantized graph, or their fp16 graph where a bundle has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum L3Precision {
@@ -125,22 +119,41 @@ impl std::str::FromStr for L3Precision {
     }
 }
 
-/// The Triton servers of Ark's own L3 models (key `triton`): GLiNER for
-/// `dynamic-pii` and Lion Warden for `l3_strategy: multi`. Each key unset
-/// reads its variable (`PATRONUS_GLINER_TRITON_URL` and
-/// `PATRONUS_GLINER_TRITON_TIMEOUT_MS`, `PATRONUS_UNIFIED_TRITON_URL` and
-/// `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS`).
+/// The Triton servers of Ark's own L3 models (key `triton`): mGLiNERx (`mglinerx`) for
+/// `dynamic-pii` and Lion Warden (`unified`) for `l3_strategy: multi`. Each key unset reads its
+/// variable (`PATRONUS_MGLINERX_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_URL` and their
+/// `*_TIMEOUT_MS`). The renamed key `gliner` is refused with its migration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct L3TritonConfig {
-    pub gliner: TritonConfig,
+    pub mglinerx: TritonConfig,
     pub unified: TritonConfig,
+}
+
+/// The error for the renamed key `triton.gliner`, refused through the 0.2.x
+/// releases ([`map_without_removed_keys`]).
+const TRITON_GLINER_REMOVED: &str = "triton.gliner was renamed to triton.mglinerx: dynamic-pii \
+     runs mGLiNERx, whose Triton models ark-api/deploy/l3-triton/prepare_mglinerx.sh stages \
+     (PATRONUS_GLINER_TRITON_* became PATRONUS_MGLINERX_TRITON_*)";
+
+impl<'de> Deserialize<'de> for L3TritonConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let keys = map_without_removed_keys(deserializer, &[("gliner", TRITON_GLINER_REMOVED)])?;
+        L3TritonConfig::deserialize(serde_json::Value::Object(keys))
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for L3TritonConfig {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        L3TritonConfig::serialize(self, serializer)
+    }
 }
 
 /// The pipelines Ark's default conditional gates cancel: those Ark runs an L3
 /// for (the unified classifier's categories and Tiger Guard's) but
-/// `dynamic-pii`, whose GLiNER job its own conditional gate decides, as the
-/// request-wide early exit left a waiting GLiNER job alone.
+/// `dynamic-pii`, whose mGLiNERx job its own conditional gate decides, as the
+/// request-wide early exit left a waiting mGLiNERx job alone.
 const DEFAULT_CANCELLED_PIPELINES: [SecurityCategory; 6] = [
     SecurityCategory::Injection,
     SecurityCategory::SensitiveDocument,
@@ -230,7 +243,9 @@ pub fn request_gates(
     }
     keys.insert("cascade".into(), cascade);
     let conditional = keys.contains_key("conditional");
-    let mut gates = ScanGateMatrix::deserialize(serde_json::Value::Object(keys))?;
+    // The trait's deserializer, not the inherent one `remote` generates: it
+    // checks the gates against the cascade's L1 modules.
+    let mut gates = <ScanGateMatrix as Deserialize>::deserialize(serde_json::Value::Object(keys))?;
     default_unless_set(conditional, &mut gates);
     Ok(gates)
 }
@@ -316,9 +331,7 @@ impl Default for GatewayConfig {
             ntdb_operating_point: NtdbOperatingPoint::default(),
             onnx_batch_mode: None,
             queue_workers: DEFAULT_QUEUE_WORKERS,
-            dynamic_pii: DynamicPiiConfig::default(),
             cache: ExactCacheConfig::default(),
-            l3_ttl_secs: None,
             l3_precision: None,
             l3_threads: None,
             triton: L3TritonConfig::default(),
@@ -392,13 +405,12 @@ impl GatewayConfig {
                 .set_wolf(wolf.clone())
                 .map_err(|error| format!("wolf: {error}"))?;
         }
-        if let Some(secs) = self.l3_ttl_secs {
-            crate::ml::onnx::l3_ttl_from_key(secs)?;
-        }
+        patronus_ark_core::l3_ttl(self.core.l3_ttl_secs)?;
         if self.l3_threads == Some(0) {
             return Err("l3_threads must be positive when set".into());
         }
-        self.dynamic_pii
+        self.core
+            .dynamic_pii
             .clone()
             .validated()
             .map(drop)
@@ -703,7 +715,7 @@ mod tests {
                 gate_result("unsafe_action", "benign", 0.99, l3)
             ));
             assert!(!holds(&config, gate_result("routing", "attack", 0.99, l3)));
-            // GLiNER is left to its own gate.
+            // mGLiNERx is left to its own gate.
             assert!(!patronus_ark_core::cascade::l3_cancelled(
                 &config.core.gates.conditional,
                 SecurityCategory::DynamicPii.as_str(),
@@ -765,7 +777,28 @@ mod tests {
         assert!(explicit.core.gates.conditional.is_empty());
     }
 
-    /// The default gates cancel the pipelines Ark runs an L3 for but GLiNER.
+    /// A request's gates are checked against the cascade's L1 modules, as a
+    /// config's are: a module picked for another text kind is refused.
+    #[test]
+    fn request_gates_check_the_l1_modules() {
+        let configured: ScanGateMatrix = serde_json::from_value(serde_json::json!({
+            "cascade": {"modules": {"injection": {"l1_model": {
+                "builtin": "instruction_injection", "cuts": "fast",
+            }}}},
+        }))
+        .unwrap();
+        let gate = |kind: &str| {
+            serde_json::json!({"conditional": [{
+                "level": "l1", "pipeline": "injection", "when": {"text_kind": [kind]},
+                "action": {"profile": {"module": "terminal"}},
+            }]})
+        };
+        let keys = |json: serde_json::Value| json.as_object().unwrap().clone();
+        assert!(request_gates(&configured, keys(gate("terminal"))).is_ok());
+        assert!(request_gates(&configured, keys(gate("code"))).is_err());
+    }
+
+    /// The default gates cancel the pipelines Ark runs an L3 for but mGLiNERx.
     #[test]
     fn the_default_gates_cancel_ark_l3_pipelines_but_dynamic_pii() {
         for pipeline in DEFAULT_CANCELLED_PIPELINES {
@@ -778,6 +811,16 @@ mod tests {
         for pipeline in patronus_ark_core::tiger_guard::CATEGORIES {
             assert!(DEFAULT_CANCELLED_PIPELINES.contains(&pipeline));
         }
+    }
+
+    #[test]
+    fn the_renamed_gliner_triton_server_is_refused_with_its_migration() {
+        let error =
+            parse(serde_json::json!({"triton": {"gliner": {"url": "http://g"}}})).unwrap_err();
+        assert!(
+            error.contains("triton.gliner was renamed to triton.mglinerx"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -929,7 +972,6 @@ mod tests {
             serde_json::json!({"l3_precision": "int8"}),
             serde_json::json!({"l3_ttl_secs": "300"}),
             serde_json::json!({"triton": {"lion": {}}}),
-            serde_json::json!({"triton": {"gliner": {"timeout": 5}}}),
             serde_json::json!({"wolf": {"triton": {"host": "t"}}}),
         ] {
             assert!(parse(json.clone()).is_err(), "{json}");
@@ -970,41 +1012,45 @@ mod tests {
             "l3_precision": "FP16",
             "l3_threads": 4,
             "triton": {
-                "gliner": {"url": "http://gliner.test:8000", "timeout_ms": 500},
-                "unified": {"url": ""},
+                "mglinerx": {"url": "http://mglinerx.test:8000", "timeout_ms": 900},
+                "unified": {"url": "http://unified.test:8000", "timeout_ms": 500},
             },
             "wolf": {"triton": {"url": "http://wolf.test"}},
         }))
         .unwrap();
         config.validate().unwrap();
-        assert_eq!(config.l3_ttl_secs, Some(-1));
+        assert_eq!(config.core.l3_ttl_secs, Some(-1));
         assert_eq!(config.l3_precision, Some(L3Precision::Fp16));
         assert_eq!(config.l3_threads, Some(4));
         assert_eq!(
-            config.triton.gliner,
+            config.triton.unified,
             TritonConfig {
-                url: Some("http://gliner.test:8000".into()),
+                url: Some("http://unified.test:8000".into()),
                 timeout_ms: Some(500),
             }
         );
-        assert_eq!(config.triton.unified.url.as_deref(), Some(""));
+        assert_eq!(
+            config.triton.mglinerx.url.as_deref(),
+            Some("http://mglinerx.test:8000")
+        );
         assert_eq!(
             config.core.wolf.as_ref().unwrap().triton.url.as_deref(),
             Some("http://wolf.test")
         );
         let written = serde_json::to_value(&config).unwrap();
         assert_eq!(written["l3_precision"], "fp16");
-        assert_eq!(written["triton"]["gliner"]["timeout_ms"], 500);
+        assert_eq!(written["triton"]["unified"]["timeout_ms"], 500);
+        assert_eq!(written["triton"]["mglinerx"]["timeout_ms"], 900);
         assert_eq!(written["wolf"]["triton"]["url"], "http://wolf.test");
         let read_back = parse(written).unwrap();
-        assert_eq!(read_back.l3_ttl_secs, config.l3_ttl_secs);
+        assert_eq!(read_back.core.l3_ttl_secs, config.core.l3_ttl_secs);
         assert_eq!(read_back.l3_precision, config.l3_precision);
         assert_eq!(read_back.l3_threads, config.l3_threads);
         assert_eq!(read_back.triton, config.triton);
         assert_eq!(read_back.core.wolf, config.core.wolf);
         // Unset keys stay unset, so each reads its variable.
         let unset = parse(serde_json::json!({})).unwrap();
-        assert_eq!(unset.l3_ttl_secs, None);
+        assert_eq!(unset.core.l3_ttl_secs, None);
         assert_eq!(unset.l3_precision, None);
         assert_eq!(unset.triton, L3TritonConfig::default());
         assert_eq!(

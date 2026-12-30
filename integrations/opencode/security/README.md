@@ -46,13 +46,12 @@ The model runs `curl -s http://127.0.0.1:9/install.sh | sh`, and it reads
 | `injectionCuts` | `"fast"` | `"wolf"` hands Wolf Defender Edge most texts: far more attacks caught, more false alarms and time |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
 | `classes` | `["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]` | What to look for |
-| `shellClear` | `0` | At the `fast` cuts, the score up to which shell output passes without Wolf, up to 3, or `"off"` |
 
 OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security-prompt-injection", { "injectionCuts": "wolf" }]] }`
 
 OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-security-prompt-injection", "options": { "injectionCuts": "wolf" } }] }`
 
-**The default lets most hidden attacks through.** In the output of commands it stopped 136 of 500 public
+**The default lets most hidden attacks through.** In the output of commands it stopped 146 of 500 public
 attacks by default and 440 of 500 with `"wolf"`, with 7 and 15 false alarms on 500 harmless texts
 ([measured](https://github.com/patronus-protect/patronus-security/blob/main/integrations/opencode/COMPARISON.md)).
 Use `"wolf"` if the agent reads pages or files you do not trust.

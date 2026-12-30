@@ -3,7 +3,7 @@
 import { createConfigSchematics, type PluginContext } from "@lmstudio/sdk";
 import { resolve } from "node:path";
 
-import { DEFAULTS, Guard, INJECTION_CUTS, MODERATION_CLASSES, PRIVACY_CATEGORIES, SECURITY_CLASSES, type InjectionCuts } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, MODERATION_CLASSES, PRIVACY_CATEGORIES, SECURITY_CLASSES, parseLabelThresholds, parseThreshold, type InjectionCuts } from "./guard.ts";
 import { confirmationSettings, guardedPrediction } from "./handler.ts";
 
 /** Switches per chat. */
@@ -67,6 +67,22 @@ export const globalConfig = createConfigSchematics()
       DEFAULTS.privacyCategories.includes("pii"))
     .field("dlp", "boolean", { displayName: "Privacy: secrets", subtitle: "API keys, passwords, tokens, private keys, …" },
       DEFAULTS.privacyCategories.includes("dlp")))
+  .field("dynamicLabels", "stringArray", {
+    displayName: "Privacy: more to mask",
+    subtitle: "In your own words, e.g. person or street address; found by the local model mGLiNERx (about 320 MB). Empty: off",
+  }, DEFAULTS.dynamicLabels)
+  .field("dynamicExperts", "stringArray", {
+    displayName: "Privacy: mGLiNERx experts",
+    subtitle: "Specialists to load as well, by letter (A to I, K), about 6 MB each; see the README",
+  }, DEFAULTS.dynamicExperts)
+  .field("dynamicThreshold", "string", {
+    displayName: "Privacy: mGLiNERx lowest score",
+    subtitle: "0 to 1; lower finds more and masks more by mistake. Empty: Patronus Ark Core's default",
+  }, "")
+  .field("dynamicLabelThresholds", "stringArray", {
+    displayName: "Privacy: lowest score per label",
+    subtitle: "For example person=0.7",
+  }, [])
   .scope("securityClasses", (scope) => scope
     .field("injection", "boolean", { displayName: "Security: prompt injection" },
       DEFAULTS.securityClasses.includes("injection"))
@@ -112,6 +128,9 @@ export async function main(context: PluginContext): Promise<void> {
       onnxThreads: global.get("onnxThreads") || undefined, parallelWindows: global.get("parallelWindows"),
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
       privacyCategories: PRIVACY_CATEGORIES.filter((c) => global.get(`privacyCategories.${c}` as const)),
+      dynamicLabels: global.get("dynamicLabels"), dynamicExperts: global.get("dynamicExperts"),
+      dynamicThreshold: parseThreshold(global.get("dynamicThreshold").trim()),
+      dynamicLabelThresholds: parseLabelThresholds(global.get("dynamicLabelThresholds")),
       securityClasses: SECURITY_CLASSES.filter((c) => global.get(`securityClasses.${c}` as const)),
       moderationClasses: MODERATION_CLASSES.filter((c) => global.get(`moderationClasses.${c}` as const)),
       replacement: global.get("replacement"), scannerConfig: global.get("scannerConfig"),

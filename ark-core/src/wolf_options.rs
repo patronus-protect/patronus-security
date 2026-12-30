@@ -1,8 +1,75 @@
 use crate::ScanError;
 use serde::{Deserialize, Serialize};
 
+use std::num::NonZeroUsize;
+
+/// The pool settings of one L3 model, the same for each: the `execution` key of `dynamic_pii`
+/// (mGLiNERx), and part of `wolf.execution` and `tiger_guard.execution` ([`L3WindowOptions`]).
+/// Unset, a model loads as many sessions as the process's L3 pool has places and runs the
+/// windows of one text one after another.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct L3PoolOptions {
+    /// Most in-process sessions of the model's graphs, each holding the model's memory again;
+    /// unset reads [`MAX_SESSIONS_ENV`], else as many as the L3 pool has places.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<NonZeroUsize>,
+    /// Run the windows of one text on several sessions at once (up to the sessions the model
+    /// may load). Off by default, so one text uses one session and the memory of one model;
+    /// the HTTP API worker turns it on for every L3 model. The results are the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parallel_windows: bool,
+}
+
+/// Caps the sessions of every L3 model whose `execution.max_sessions` is unset, a positive
+/// integer.
+pub const MAX_SESSIONS_ENV: &str = "PATRONUS_L3_MAX_SESSIONS";
+/// The former name of [`MAX_SESSIONS_ENV`], read when it is unset; removed in 0.3.0 at the
+/// earliest.
+pub(crate) const FORMER_MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
+
+impl L3PoolOptions {
+    /// The model's session cap: `max_sessions` when set, else [`MAX_SESSIONS_ENV`] (or its
+    /// former name `PATRONUS_WOLF_MAX_SESSIONS`); `None` leaves it to the pool's places.
+    pub fn session_cap(self) -> Result<Option<NonZeroUsize>, ScanError> {
+        let env = std::env::var(MAX_SESSIONS_ENV)
+            .or_else(|_| std::env::var(FORMER_MAX_SESSIONS_ENV))
+            .ok();
+        self.session_cap_with(env.as_deref())
+    }
+
+    /// [`Self::session_cap`] with the variable's value `env`.
+    pub(crate) fn session_cap_with(
+        self,
+        env: Option<&str>,
+    ) -> Result<Option<NonZeroUsize>, ScanError> {
+        if self.max_sessions.is_some() {
+            return Ok(self.max_sessions);
+        }
+        env.map(|value| {
+            value.trim().parse::<NonZeroUsize>().map_err(|_| {
+                ScanError::Config(format!(
+                    "{MAX_SESSIONS_ENV} must be a positive integer, not {value:?}"
+                ))
+            })
+        })
+        .transpose()
+    }
+
+    /// How many windows of one text run at once on a model whose sessions run `limit` at once:
+    /// one unless `parallel_windows` is on.
+    #[cfg(any(feature = "wolf", test))]
+    pub(crate) fn parallel(self, limit: usize) -> usize {
+        if self.parallel_windows {
+            limit
+        } else {
+            1
+        }
+    }
+}
+
 /// The document windows of a windowed L3 model (Wolf's and Tiger Guard's
-/// `execution` key). Sizes count tokens, batches count document windows.
+/// `execution` key) and its pool settings. Sizes count tokens, batches count document windows.
 /// Unset sizes follow the bundle's published settings (`POOLING.json`; Wolf
 /// Defender publishes 2048-token windows with 64 overlap).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,15 +81,9 @@ pub struct L3WindowOptions {
     pub overlap_tokens: Option<usize>,
     /// Maximum windows in a single ONNX call (not concurrent requests).
     pub batch_size: usize,
-    /// Most in-process sessions of the model's graph, each holding the model's memory again;
-    /// unset reads [`crate::wolf::MAX_SESSIONS_ENV`], else one per run the CPU cores fit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_sessions: Option<std::num::NonZeroUsize>,
-    /// Run the window batches of one document on several sessions at once (up to the
-    /// sessions the graph may load). Off by default, so one document uses one session and the
-    /// memory of one model; the HTTP API worker turns it on.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub parallel_windows: bool,
+    /// `max_sessions` and `parallel_windows`, the same as for every L3 model.
+    #[serde(flatten)]
+    pub pool: L3PoolOptions,
 }
 
 /// The former name of [`L3WindowOptions`], kept until 0.3.0 at the earliest.
@@ -34,8 +95,7 @@ impl Default for L3WindowOptions {
             window_tokens: None,
             overlap_tokens: None,
             batch_size: 1,
-            max_sessions: None,
-            parallel_windows: false,
+            pool: L3PoolOptions::default(),
         }
     }
 }
@@ -131,13 +191,59 @@ mod tests {
     }
     #[test]
     fn max_sessions_is_a_positive_count_left_out_when_unset() {
-        let options: L3WindowOptions = serde_json::from_str(r#"{"max_sessions":2}"#).unwrap();
-        assert_eq!(options.max_sessions, std::num::NonZeroUsize::new(2));
+        let options: L3WindowOptions =
+            serde_json::from_str(r#"{"max_sessions":2,"parallel_windows":true}"#).unwrap();
+        assert_eq!(options.pool.max_sessions, NonZeroUsize::new(2));
+        assert!(options.pool.parallel_windows);
         assert!(serde_json::from_str::<L3WindowOptions>(r#"{"max_sessions":0}"#).is_err());
+        assert!(serde_json::from_str::<L3WindowOptions>(r#"{"batch_size":1,"bogus":1}"#).is_err());
         assert_eq!(
             serde_json::to_value(L3WindowOptions::default()).unwrap(),
             serde_json::json!({"window_tokens": null, "overlap_tokens": null, "batch_size": 1})
         );
+        // The pool part alone is what `dynamic_pii.execution` takes, and nothing else.
+        let pool: L3PoolOptions = serde_json::from_str(r#"{"max_sessions":3}"#).unwrap();
+        assert_eq!(pool.max_sessions, NonZeroUsize::new(3));
+        assert!(serde_json::from_str::<L3PoolOptions>(r#"{"window_tokens":3}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(pool).unwrap(),
+            serde_json::json!({"max_sessions": 3})
+        );
+    }
+    /// The one way every L3 model gets its session cap: `max_sessions` wins over the
+    /// environment, which is read only when it is unset and must hold a positive integer.
+    #[test]
+    fn configured_max_sessions_wins_over_the_environment() {
+        let two = L3PoolOptions {
+            max_sessions: NonZeroUsize::new(2),
+            ..Default::default()
+        };
+        let unset = L3PoolOptions::default();
+        assert_eq!(
+            two.session_cap_with(Some("5")).unwrap(),
+            NonZeroUsize::new(2)
+        );
+        assert_eq!(
+            two.session_cap_with(Some("many")).unwrap(),
+            NonZeroUsize::new(2)
+        );
+        assert_eq!(
+            unset.session_cap_with(Some(" 2 ")).unwrap(),
+            NonZeroUsize::new(2)
+        );
+        assert_eq!(unset.session_cap_with(None).unwrap(), None);
+        for wrong in ["0", "-1", "many", ""] {
+            assert!(matches!(
+                unset.session_cap_with(Some(wrong)),
+                Err(ScanError::Config(message)) if message.contains(MAX_SESSIONS_ENV)
+            ));
+        }
+        assert_eq!(unset.parallel(8), 1);
+        let parallel = L3PoolOptions {
+            parallel_windows: true,
+            ..Default::default()
+        };
+        assert_eq!(parallel.parallel(8), 8);
     }
     #[test]
     fn invalid_profiles_are_rejected() {

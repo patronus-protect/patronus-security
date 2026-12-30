@@ -94,9 +94,9 @@ limit together with the workers'.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`, and with `routing` on in the pipeline each job's `routing`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id` (also as `job_id`) and `source`. |
-| `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
+| `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. A request of `POST /v1/scan` can be followed while it runs and for 60 seconds after it finished; the worker keeps the events of all finished requests within 64 MiB, the oldest go first, so under heavy load a finished request may be gone sooner. A request of `POST /v1/scan/sync` can be followed only while it runs: its answer holds the results, and the worker keeps nothing of it. |
 | `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
 | `POST /v1/tool/verdict` | key | Husky's assessment of one tool call with its session; `200` with Core's assessment. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
@@ -127,7 +127,7 @@ and may change without a deprecation.
 
 | Route or header | What it does |
 | --- | --- |
-| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions`, `active_jobs` and `l3_threads` (documents the worker scans in L3 at once); `503` while the worker is not ready. |
+| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions`, `active_jobs`, `l3_threads` (documents the worker scans in L3 at once) and `finished_events` (`requests` and `bytes`: the finished async requests whose events the worker keeps for a late subscriber); `503` while the worker is not ready. |
 | `POST /internal/recover` | Starts a new admission epoch when no submission or job is active (`200`, same body as the status), else `409`; `503` while the worker is not ready. |
 | `x-ark-worker-instance`, `x-ark-worker-epoch` | Sent by the gateway on each submission; a submission for another worker process or an older epoch gets `409` (`stale_worker_admission`). Direct clients send neither. |
 
@@ -144,7 +144,7 @@ Each answer carries its [`code`](#error-codes).
 | `400` | A broken multipart body, no non-empty input, a second `config` field, or a verdict body the route cannot read (`invalid_request`). |
 | `401` | A missing or wrong key. |
 | `403` | `POST /admin/reload` with a key without `admin: true`, or a verdict route whose category the key may not use. |
-| `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
+| `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request (a finished sync request, or a finished async one past 60 seconds or the 64 MiB of kept events), or one of another key. |
 | `409` | A gateway submission for an older worker process or admission epoch (`stale_worker_admission`). |
 | `413` | A verdict command or call over `max_input_bytes` (`input_too_large`). |
 | `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, a refused policy reload (`reload_refused`), or a verdict route the pipeline does not run (`not_configured`). |
@@ -224,7 +224,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
 | `ntdb_operating_point` | A different [NTDB operating point](configuration.md#ntdb-operating-point) for this request, e.g. `best_fpr_in_f1`. |
 | `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
-| `dynamic_pii` | Labels and thresholds for the `dynamic-pii` category for this request (`labels` is required, at most 30); needs `dynamic-pii` in the request's categories. |
+| `dynamic_pii` | Labels, thresholds and mGLiNERx experts for the `dynamic-pii` category for this request (`labels` is required, at most 30; `experts` and `conditional_experts` choose among the experts the worker loads, its config's `experts` and `conditional_experts`; `assignments` names a label's expert and BIO tag); needs `dynamic-pii` in the request's categories. An unknown expert or tag, an expert the worker does not load (including one its own `models` gate `mglinerx:<id>: false` switches off, whatever gates the key or request sets) or another invalid value is refused with `422` (`invalid_config`). An expert that a `models` gate `mglinerx:<id>: false` of the key or request switches off does not run; a key's `false` cannot be turned on by a request. See [Dynamic PII](configuration.md#dynamic-pii). |
 | `deadline_ms` | Time limit of each input of this request, `1`–`300000` milliseconds, counted from when the worker has read the request. When it passes, the input stops wherever it is (queued, L1, L2 or waiting for L3) and its job finishes at once: results already sent stay, and `completion` is `degraded` (or `failed` without a usable result) with a failure of `stage` `queue` and `kind` `timeout` (`retryable: true`). Default: no limit. |
 
 `gates.rules` switches single L1 rules on or off by their stable id (for example `pii_email`,
@@ -293,13 +293,14 @@ required; everything else has the library defaults. Commonly used:
 | `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |
 | `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`); unset `intra_threads` is `2` in a worker. See [Tune performance & memory](../how-to/tune-performance.md). |
 | `l1`, `l2`, `l3` | Switch whole levels on or off. |
-| `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`. |
+| `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`; a category's L1 model as `l1_model:<category>`. |
 | `rules` | Switch single L1 rules on or off by id. |
-| `conditional` | Run or skip an L2/L3 level depending on request metadata or an earlier result (example below). |
+| `conditional` | Run or skip a category's L1 model or an L2/L3 level depending on request metadata or an earlier result (example below); an L1 gate can also set the L1 model's cuts ([Conditional gates](configuration.md#conditional-gates)). |
 | `pii_mode`, `dlp_mode`, `<category>_mode` | Output mode per category: `strict` (default), `balanced` or `recall`. |
 | `shell` | Cedar policies and allowlist for `shell_command`. See [Check shell commands](../how-to/check-shell-commands.md). |
 | `tool` | Cedar policies for `tool_call`. See [Check tool calls](../how-to/check-tool-calls.md). |
-| `dynamic_pii` | Default labels and thresholds of the `dynamic-pii` category. |
+| `dynamic_pii` | Default labels, thresholds, experts and assignments of the `dynamic-pii` category, which runs mGLiNERx (on the worker's CPU, or on Triton with `triton.mglinerx`). The worker loads only the experts this block switches on. |
+| `routing` | Orca Sonar Commander on L1 ([Routing by text kind](configuration.md#routing-by-text-kind)): `enabled`, `block_path`, `block_sha256`, `min_confidence`. On, the worker loads Orca at start (with `download: never` its block must be at `block_path` or below `cache_root`), each `/v1/scan/sync` job whose categories read Orca's labels (an L1 gate, a gate on the text kind at any level, or `sensitive_document`) carries the text's `routing` (`labels`, `p`, `text_kind` and the L1 `profiles` the gates chose), the event stream sends it on one L1 `result` event of the text, and `sensitive_document` comes from Orca's topics. Off (default), no answer has `routing`. |
 | `cascade` | The settings of the L1 → L3 cascade, which always runs, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
 
 `tiger_guard` works as in the library: Tiger Guard small answers on the L3 worker what L1 leaves
@@ -377,7 +378,8 @@ deprecated alias kept until 0.3.0), one compact result per
 category, and `decision_evidence` per category (the chunk and byte span that decided, when an L2
 or L3 model contributed). Each compact result keeps the worker's `evidence_spans` for
 redaction, its `layers`, `label_scores` and classifier `decision` envelope, and its
-`module_decision`. The job's id is `job_id` and, under the worker's name, `request_id`;
+`module_decision`. With `routing` on in the workers' pipeline the job also carries the text's
+`routing`, as the worker's `/v1/scan/sync` job does. The job's id is `job_id` and, under the worker's name, `request_id`;
 `worker_request_id` is the id the worker gave the scan. Only the key that submitted a job can read it. Finished jobs are kept for
 `gateway.retention_secs`; running jobs expire after 10 minutes.
 
@@ -468,7 +470,10 @@ two bounds each text across all its chunks. The coordinator sends each batch to 
 ### Merged results
 
 A `/v1/scan/sync` job of the coordinator has the worker's fields; its `request_id` and `job_id`
-are the coordinator's `job_…` id of the text. Its `results` hold one merged
+are the coordinator's `job_…` id of the text. With `routing` on in the cubes' workers, its
+`routing` (also on the `GET /v1/scan/{job_id}` job) is that of the text's first chunk: Orca
+labels each chunk on its own. When the first chunk has no result (its batch failed or timed out),
+the job has no `routing`. Its `results` hold one merged
 result per category over all chunks, decided as Ark Core decides the text read at once:
 
 - The chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their

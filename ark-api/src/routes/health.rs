@@ -89,6 +89,7 @@ fn status(state: &AppState, recover: bool) -> (StatusCode, Json<serde_json::Valu
         level_ready(&readiness.l1) && level_ready(&readiness.l2) && level_ready(&readiness.l3);
     let mut admission = state.admission.lock().expect("admission mutex poisoned");
     let active_jobs = state.active_jobs();
+    let (finished_requests, finished_bytes) = state.finished_events();
     let status = if !ready {
         StatusCode::SERVICE_UNAVAILABLE
     } else if recover && !admission.recover(active_jobs) {
@@ -104,6 +105,8 @@ fn status(state: &AppState, recover: bool) -> (StatusCode, Json<serde_json::Valu
             "ready": ready,
             "active_submissions": admission.active_submissions,
             "active_jobs": active_jobs,
+            // Finished async requests whose events stay for a late subscriber, and their bytes.
+            "finished_events": {"requests": finished_requests, "bytes": finished_bytes},
             // Documents this worker scans at once: the gateway's default submissions per worker.
             "l3_threads": state.gateway.l3_threads(),
         })),

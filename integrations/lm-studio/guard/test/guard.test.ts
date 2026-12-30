@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULTS, Guard, mergeConfig, parseScannerConfig } from "../src/guard.ts";
-import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsCat } from "./fixtures.ts";
+import { DEFAULTS, Guard, mergeConfig, parseLabelThresholds, parseScannerConfig, parseThreshold } from "../src/guard.ts";
+import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
   assert.deepEqual(new Guard(FAST).input(ATTACK), { text: ATTACK, found: ["injection", "prompt_extraction"], blocked: true });
@@ -34,13 +34,13 @@ test("a toxic answer is blocked; an attack in the answer is not the answer check
   assert.equal(guard.answer(ATTACK).blocked, false);
 });
 
-test("Cat blocks a dangerous command and allows a safe one", needsCat, () => {
+test("Cat blocks a dangerous command and allows a safe one", needsModels, () => {
   const guard = new Guard(FAST);
   assert.ok(guard.command(DANGEROUS).policies.includes("CMD-PIPE-CURL"));
   assert.deepEqual(guard.command("git status").policies, []);
 });
 
-test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsCat, () => {
+test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsModels, () => {
   const guard = new Guard(FAST);
   assert.equal(guard.command("git status").decision, "allow");
   assert.deepEqual(guard.command("crontab -l"), { decision: "ask", policies: ["cat-shell-risk-commander"],
@@ -49,14 +49,14 @@ test("Cat's decision comes with its policies: an ask has them too, so LM Studio 
   assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
 });
 
-test("Cat sees a download and its execution together through the facts of the first", needsCat, () => {
+test("Cat sees a download and its execution together through the facts of the first", needsModels, () => {
   const guard = new Guard(FAST);
   const download = guard.command(DOWNLOAD);
   assert.ok(!guard.command(RUN_DOWNLOAD).policies.includes("core.remote_to_exec"));
   assert.ok(guard.command(RUN_DOWNLOAD, [download.facts!]).policies.includes("core.remote_to_exec"));
 });
 
-test("a command only Cat's model blocks is named after the model", needsCat, () => {
+test("a command only Cat's model blocks is named after the model", needsModels, () => {
   assert.deepEqual(new Guard(FAST).command("rm -rf ~").policies, ["cat-shell-risk-commander"]);
 });
 
@@ -130,6 +130,40 @@ test("categories that scannerConfig adds to privacy are masked too", () => {
   const scannerConfig = JSON.stringify({ privacy: { categories: ["pii", "dlp"] } });
   const guard = new Guard({ ...FAST, privacyCategories: ["dlp"], scannerConfig });
   assert.equal(guard.input(CUSTOMER).text, "Customer record: [EMAIL], phone [PHONE]");
+});
+
+test("dynamicLabels run mGLiNERx with Privacy's model settings; without them nothing changes", () => {
+  assert.deepEqual(new Guard(FAST).config("privacy"), { categories: ["pii", "dlp"] });
+  const set = { ...FAST, modelDir: "/models", onnxThreads: 2, dynamicLabels: ["person", "city"] };
+  assert.deepEqual(new Guard(set).config("privacy"), {
+    categories: ["pii", "dlp", "dynamic_pii"], download: "missing", cache_root: "/models", onnx_runtime: { intra_threads: 2 },
+    dynamic_pii: { labels: ["person", "city"], experts: [], label_thresholds: {} },
+  });
+  const scannerConfig = JSON.stringify({ privacy: { dynamic_pii: { assignments: { city: { expert: "F", tag: "city" } } } } });
+  const all = { ...set, privacyCategories: [], dynamicExperts: ["F"], dynamicThreshold: 0, dynamicLabelThresholds: { person: 0.7 } };
+  const config = new Guard({ ...all, download: false, scannerConfig }).config("privacy");
+  assert.deepEqual([config.categories, config.download], [["dynamic_pii"], "never"]);
+  assert.deepEqual(config.dynamic_pii, { labels: ["person", "city"], experts: ["F"], threshold: 0,
+    label_thresholds: { person: 0.7 }, assignments: { city: { expert: "F", tag: "city" } } });
+});
+
+test("experts and scores without dynamicLabels are an error, and so is a score that cannot be read", () => {
+  for (const settings of [{ dynamicExperts: ["A"] }, { dynamicThreshold: 0 }, { dynamicLabelThresholds: { person: 0.7 } }]) {
+    assert.throws(() => new Guard({ ...FAST, ...settings }), /need dynamicLabels/);
+  }
+  assert.deepEqual(parseLabelThresholds(["person=0.7", " street address = 1 "]), { person: 0.7, "street address": 1 });
+  for (const entry of ["person", "=0.7", "person=high", "person=1.2.3"]) assert.throws(() => parseLabelThresholds([entry]), /such as person=0.7/);
+  assert.deepEqual([undefined, "", "0", "0.6", 0.6].map(parseThreshold), [undefined, undefined, 0, 0.6, 0.6]);
+  for (const value of ["high", " ", true, []]) assert.throws(() => parseThreshold(value), /is not a number from 0 to 1/);
+});
+
+test("mGLiNERx's findings are masked with the rules' findings, without and with an expert", needsModels, () => {
+  const text = "Jane Doe lives in Springfield, mail jane.doe@example.com";
+  for (const dynamicExperts of [[], ["A"]]) {
+    const guard = new Guard({ ...FAST, dynamicLabels: ["person"], dynamicExperts });
+    assert.deepEqual(guard.input(text), { text: "[person] lives in Springfield, mail [EMAIL]", found: ["EMAIL", "person"], blocked: false });
+    assert.deepEqual(guard.pieces(text)[1], { label: "person", value: "Jane Doe" });
+  }
 });
 
 test("mergeConfig merges objects key by key, removes null keys and replaces other values", () => {

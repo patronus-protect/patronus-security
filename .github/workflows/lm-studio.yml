@@ -44,7 +44,7 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: ${{ runner.temp }}/patronus-models
-          key: lm-studio-models-v1
+          key: lm-studio-models-v2
       - name: Test
         env:
           PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && format('{0}/patronus-models', runner.temp) || '' }}

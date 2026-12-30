@@ -22,6 +22,9 @@ agent-firewall:
         categories: [pii, dlp]
         # {label} is the kind of finding.
         replacement: "[{label}]"
+        # What else to mask, in your own words, with the model mGLiNERx (about 320 MB, downloaded at the first start);
+        # see ../../README.md. Without labels it is neither downloaded nor loaded.
+        # dynamic-labels: [person, street address]
         # Reasoning that the provider returns is often signed and cannot be changed: audit it.
         reasoning-action: audit
         # Time limit per text, in milliseconds.
