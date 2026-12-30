@@ -93,13 +93,14 @@ test("an attack in a tool result or an attached file is replaced", async () => {
 });
 
 test("a toxic answer is replaced in the conversation and on the screen; tool calls stay", async () => {
-  const { ask, row } = claudeCode();
+  const { emit, row } = claudeCode();
   const call = { type: "tool_use", id: "1", name: "Bash", input: { command: "ls" } };
   const NOTE = "Patronus Moderation removed this answer (toxic_language).";
   assert.deepEqual(await row("response", [...text("TOXIC"), call]), [call, ...text(NOTE)]);
   assert.deepEqual(await row("response", text("fine")), text("fine"));
-  assert.deepEqual(await ask("display", { text: "TOXIC" }), { hookSpecificOutput: { hookEventName: "MessageDisplay", displayContent: NOTE } });
-  assert.deepEqual(await ask("display", { text: "fine" }), {});
+  assert.deepEqual(await emit("classic.MessageDisplay", { delta: "TOXIC" }), { displayContent: NOTE });
+  assert.match((await emit("classic.MessageDisplay", { delta: "BOOM" })).displayContent, FAILED);
+  assert.deepEqual(await emit("classic.MessageDisplay", { delta: "fine" }, {}), {});
 });
 
 test("a file tool gets the originals back; an unknown placeholder stops it", async () => {
@@ -201,6 +202,7 @@ test("without the program nothing goes through", async () => {
   assert.match((await emit("prompt.submit", { text: "fine" })).drop, FAILED);
   assert.match((await row("tool-result", result("fine")))[0].content, FAILED);
   assert.match((await row("attachment", text("fine")))[0].text, FAILED);
+  assert.match((await emit("classic.MessageDisplay", { delta: "fine" })).displayContent, FAILED);
   assert.match((await emit("tool.call", { tool: "Edit" })).deny, FAILED);
   assert.equal((await emit("tool.check", { tool: "Bash", input: { command: "ls" } })).decision, "deny");
 });

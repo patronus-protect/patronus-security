@@ -58,6 +58,12 @@ export function register(on, { privacy }) {
     return next(content ? { ...e, message: { ...e.message, content } } : e);
   }).catch(($, e, next) => (next.called ? next(e) : next({ ...e, message: { ...e.message, content: withheld(e.message.content, failed(next)) } })));
 
+  // Lines of an answer on their way to the screen. A MessageDisplay hook in hooks.json would show them when it fails.
+  on("classic.MessageDisplay", async ($, e, next) => {
+    const { note } = await ask($, "display", { text: e.delta });
+    return note ? { displayContent: note } : next(e);
+  }).catch(($, e, next) => (next.called ? next(e) : { displayContent: failed(next) }));
+
   // Only file tools get the originals back, never a shell or the network.
   on("tool.call", { tool: ["Edit", "Write", "Read", "NotebookEdit"] }, async ($, e, next) => {
     const { deny, input } = await ask($, "restore", { input: e });
