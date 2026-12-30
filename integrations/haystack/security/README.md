@@ -47,7 +47,8 @@ Output:
 ```
 
 `found` lists the classes: `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, and
-`exfiltration` if you add it to `classes`.
+`exfiltration` if you add it to `classes`. The document router, and the hook in tool results, do not look for
+`jailbreak`: users try that, and harmless pages are taken for it.
 
 ## Step 3: Keep poisoned documents out of the store
 

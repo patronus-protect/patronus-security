@@ -2,8 +2,8 @@
 """Guardrails that find classes in a text (prompt attacks, harmful content) and block or record the message."""
 from typing import Any, ClassVar
 
-from patronus_ark_core.presets import detected
-from sail.agent_firewall.models import Decision, Outcome, Result
+from patronus_ark_core.presets import USER_ONLY_CLASSES, detected
+from sail.agent_firewall.models import ContentKind, Decision, Outcome, Result
 
 from ._guardrail import Settings, TextGuardrail
 
@@ -38,7 +38,8 @@ class ClassGuardrail(TextGuardrail):
         failed: Decision | None = None
         for candidate, action in self.candidates(result):
             try:
-                found = detected(self.report(candidate.text))
+                ignored = () if candidate.kind == ContentKind.USER_CONTENT else USER_ONLY_CLASSES
+                found = detected(self.report(candidate.text), ignored)
             except Exception as error:
                 failed = failed or self.unavailable(candidate.path, error)
                 if failed.outcome == Outcome.BLOCK:

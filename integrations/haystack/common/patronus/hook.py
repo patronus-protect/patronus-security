@@ -11,6 +11,7 @@ from haystack.components.agents.state import State
 from haystack.components.agents.state.state_utils import replace_values
 from haystack.core.serialization import default_from_dict, default_to_dict
 from haystack.dataclasses import ChatMessage, ChatRole
+from patronus_ark_core.presets import USER_ONLY_CLASSES
 
 from .messages import texts_of, with_meta, with_texts
 from .scanning import Configured
@@ -154,7 +155,8 @@ class DetectorHook(MessageHook):
         self._settings.warm_up()
 
     def _check(self, message: ChatMessage, texts: list[str]) -> Verdict:
-        found = Counter(c for text in texts for c in self._settings.detector.detect(text))
+        ignored = () if message.role == ChatRole.USER else USER_ONLY_CLASSES
+        found = Counter(c for text in texts for c in self._settings.detector.detect(text, ignored))
         return Verdict(self.action if found else "none", found)
 
     def to_dict(self) -> dict[str, Any]:

@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from patronus_ark_core import ScanControl, Scanner
 from patronus_ark_core.presets import SECURITY_CLASSES as CLASSES
-from patronus_ark_core.presets import detected, security_config
+from patronus_ark_core.presets import USER_ONLY_CLASSES, detected, security_config
 
 # Texts seen recently and the classes found in them. A tool loop sends the same history again
 # before every model call; the cache scans each text once.
@@ -176,7 +176,8 @@ class Filter:
         )
         injection: bool = Field(default=True, description="Instructions hidden in files, web "
                                 "pages and tool results.")
-        jailbreak: bool = Field(default=True, description="Attempts to switch off the model's rules.")
+        jailbreak: bool = Field(default=True, description="Attempts to switch off the model's rules; "
+                                "looked for only in your users' messages.")
         prompt_extraction: bool = Field(default=True, description="Attempts to read out the "
                                         "system prompt.")
         tool_poisoning: bool = Field(default=True, description="Tool descriptions and results that "
@@ -259,14 +260,15 @@ class Filter:
                 self._config = config
             return self._scanner
 
-    def _check(self, scanner, text):
-        """The classes detected in `text`; cached by text."""
-        if text in self._cache:
-            self._cache.move_to_end(text)
-            return self._cache[text]
+    def _check(self, scanner, text, ignored):
+        """The classes detected in `text`, without the `ignored` ones; cached by both."""
+        key = (text, ignored)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
         report = _scan("Patronus Security", scanner, text, self.valves.timeout_ms)
-        found = tuple(detected(report))
-        self._cache[text] = found
+        found = tuple(detected(report, ignored))
+        self._cache[key] = found
         if len(self._cache) > CACHE_SIZE:
             self._cache.popitem(last=False)
         return found
@@ -279,8 +281,9 @@ class Filter:
             return findings
         with self._lock:
             for message in messages:
+                ignored = () if message.get("role") == "user" else USER_ONLY_CLASSES
                 for text in _texts(message):
-                    found = self._check(scanner, text)
+                    found = self._check(scanner, text, ignored)
                     if found:
                         findings.setdefault(WHERE[message["role"]], set()).update(found)
         return findings

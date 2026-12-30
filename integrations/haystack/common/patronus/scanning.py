@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Detectors on the scanners of Patronus Ark Core, which are built once per configuration and process."""
+from collections.abc import Collection
 from typing import Any
 
 from haystack.core.serialization import default_from_dict, default_to_dict
@@ -26,9 +27,9 @@ class Detector:
         control = None if self.timeout_ms is None else ScanControl(self.timeout_ms)
         return self._scanner.scan(text, control=control)  # type: ignore[union-attr]
 
-    def detect(self, text: str) -> list[str]:
-        """The classes of the configuration found in `text`."""
-        return detected(self.scan(text))
+    def detect(self, text: str, ignored: Collection[str] = ()) -> list[str]:
+        """The classes of the configuration found in `text`, without the `ignored` ones."""
+        return detected(self.scan(text), ignored)
 
 
 class Configured:

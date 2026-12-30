@@ -27,7 +27,8 @@ The `patronus-security` guardrail runs Ark Core inside the HP agent firewall. It
   go to Wolf Defender Edge, a local model of about 120 MB that is downloaded when the agent first starts
   (`download: never` works offline). In front of it, Orca Sonar Commander (about 16 MB) tells the L1 model what kind of text
   it reads. The agent's own system prompt is skipped; earlier answers of the model,
-  tool schemas and reasoning are only recorded. Each has its own setting.
+  tool schemas and reasoning are only recorded. Each has its own setting. Jailbreaks are looked for
+  only in what the user writes.
 - `patronus-moderation` checks prompts and the model's answers. Unclear cases go to Tiger Guard, a local model
   that is downloaded when the agent first starts.
 - `patronus-shell` checks the tool calls in the model's answer before the agent runs them, and tool calls that

@@ -52,7 +52,7 @@ Open the filter's **Valves** (gear icon):
 |---|---|---|
 | `mode` | `block` | `block` refuses the request before the model sees it; `monitor` lets it through and shows a warning |
 | `injection` | on | instructions hidden in files, web pages and tool results |
-| `jailbreak` | on | attempts to switch off the model's rules |
+| `jailbreak` | on | attempts to switch off the model's rules; looked for only in your users' messages |
 | `prompt_extraction` | on | attempts to read out the system prompt |
 | `tool_poisoning` | on | tool descriptions and results that steer the model |
 | `exfiltration` | off | attempts to send chat data to outside addresses; off by default, see *How well it works* |

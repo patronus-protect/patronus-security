@@ -58,7 +58,7 @@ def test_tool_results_are_not_checked(run_agent, monkeypatch):
     hook = PatronusModerationHook(**FAST)
     checked = []
     detect = hook._settings.detector.detect
-    monkeypatch.setattr(hook._settings.detector, "detect", lambda text: checked.append(text) or detect(text))
+    monkeypatch.setattr(hook._settings.detector, "detect", lambda text, ignored: checked.append(text) or detect(text, ignored))
     run_agent([("lookup", {}), "done"], hooks(hook))
     assert checked == ["Who is the customer?", "done"]
 

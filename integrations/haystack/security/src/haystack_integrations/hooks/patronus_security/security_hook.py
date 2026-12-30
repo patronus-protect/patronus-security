@@ -16,7 +16,7 @@ class PatronusSecurityHook(DetectorHook):
     """
     Stops prompt attacks in an Agent's user messages and tool results before the model reads them: prompt injection,
     jailbreaks, prompt extraction and tool poisoning. Checks run locally on the CPU with Patronus Ark Core; unclear
-    injection cases go to Wolf Defender Edge.
+    injection cases go to Wolf Defender Edge. Jailbreaks are looked for only in user messages.
 
     Register the same instance at `before_llm` and at `after_tool`, so a poisoned tool result is caught before any
     other `after_tool` hook passes it on:

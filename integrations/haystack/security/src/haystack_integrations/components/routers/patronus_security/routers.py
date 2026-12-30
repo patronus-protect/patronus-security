@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
+from functools import partial
 from typing import Any
 
 from haystack import Document, component
+from patronus_ark_core.presets import USER_ONLY_CLASSES
 
 from haystack_integrations.common.patronus_security import SecuritySettings
 from haystack_integrations.common.patronus_security.shared.routing import route_documents, route_text
@@ -60,6 +62,8 @@ class PatronusSecurityDocumentRouter(SecuritySettings):
     # 1 ['injection']
     ```
 
+    Jailbreaks are not looked for: they are attempts of users, and the model takes harmless pages for them.
+
     Flagged Documents are new ones with the same id and the found classes in `meta["patronus_security"]`; Documents
     without text content count as clean.
     """
@@ -72,4 +76,4 @@ class PatronusSecurityDocumentRouter(SecuritySettings):
         :param documents: The Documents to check.
         :returns: `clean` and `flagged`, each in input order.
         """
-        return route_documents(self.detector.detect, documents, "clean", "flagged", "patronus_security")
+        return route_documents(partial(self.detector.detect, ignored=USER_ONLY_CLASSES), documents, "clean", "flagged", "patronus_security")
