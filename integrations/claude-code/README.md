@@ -105,7 +105,7 @@ PATRONUS_EVENT_LOG=/tmp/patronus.jsonl claude
 ```
 
 ```json
-{"ts":"2026-12-30T10:15:02.114Z","agent":"claude-code","check":"security","hook":"tool_call","ms":1.24,"outcome":"ask","found":[{"category":"cat-shell-risk-commander","score":1.31}],"chars":24,"sha256":"…","excerpt":"git push --force"}
+{"ts":"2026-12-30T09:35:49.908Z","agent":"claude-code","check":"security","hook":"tool_call","ms":11.89,"outcome":"ask","found":[{"category":"cat-shell-risk-commander","score":1.7995}],"chars":28,"sha256":"d20c97f7…","excerpt":"git push --force origin main"}
 ```
 
 | Field | Meaning |
