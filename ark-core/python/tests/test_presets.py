@@ -2,7 +2,7 @@
 import pytest
 from patronus_ark_core import Scanner, presets
 from patronus_ark_core.presets import (
-    DEFAULT_SECURITY_CLASSES, MODERATION_CLASSES, check_classes, detected, merge_config, model_settings,
+    DEFAULT_SECURITY_CLASSES, MODERATION_CLASSES, USER_ONLY_CLASSES, check_classes, detected, merge_config, model_settings,
     moderation_config, privacy_config, security_config, shared_scanner, shell_config,
 )
 
@@ -110,6 +110,7 @@ def test_detected_lists_the_detected_modules_once_sorted():
         {"module": "tool_poisoning", "outcome": "clean"},
     ]}
     assert detected(report) == ["injection", "jailbreak"]
+    assert detected(report, USER_ONLY_CLASSES) == ["injection"]
     assert detected({"native": []}) == []
 
 
