@@ -101,10 +101,9 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
         return { deny: (error as Error).message };
       }
     },
-    /** Lines of an answer on their way to the screen; in the form of a MessageDisplay hook's answer. */
+    /** Lines of an answer on their way to the screen: the note in their place, if they may not be shown. */
     async display({ text }: { text: string }) {
-      const note = text.trim() && await answer(text);
-      return note ? { hookSpecificOutput: { hookEventName: "MessageDisplay", displayContent: note } } : {};
+      return { note: text.trim() && await answer(text) };
     },
     /** Stops a message that hooks/register.js did not see; in the form of a UserPromptSubmit hook's answer. */
     async connected() {
