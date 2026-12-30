@@ -50,7 +50,7 @@ export const agent = new Agent({
 })
 ```
 
-The first check downloads the models (about 400 MB, Wolf Defender Edge and Tiger Guard included) into
+The first check downloads the models (about 420 MB, Wolf Defender Edge, Tiger Guard and Orca Sonar Commander included) into
 `~/.cache/patronus_ark` and loads them, which takes a few seconds. Later checks take milliseconds.
 `mastra build` needs no extra bundler settings.
 

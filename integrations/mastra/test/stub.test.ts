@@ -98,12 +98,13 @@ test('moderation blocks toxic input and answers', () => {
   assert.equal(check(moderation, 'Thanks!'), 'Thanks!');
 });
 
-test('Wolf Edge after the fast L1 cuts and Tiger Guard are on by default', () => {
+test('Wolf Edge after routing and the fast L1 cuts, and Tiger Guard, are on by default', () => {
   const config = (p: object, check = 'security') => (p as any).guard.config(check);
   assert.deepEqual(config(new PatronusSecurityProcessor()).cascade.modules.injection, {
     l1_model: { builtin: 'instruction_injection', cuts: 'fast' },
   });
   assert.deepEqual(config(new PatronusSecurityProcessor()).wolf, { model: 'edge' });
+  assert.deepEqual(config(new PatronusSecurityProcessor()).routing, { enabled: true });
   assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).wolf, undefined);
   assert.equal(config(new PatronusSecurityProcessor({ wolf: false })).cascade.modules.injection.l1_model.cuts, undefined);
   assert.equal(config(new PatronusSecurityProcessor({ cuts: 'wolf' })).cascade.modules.injection.l1_model.cuts, 'wolf');

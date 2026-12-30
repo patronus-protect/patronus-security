@@ -14,11 +14,6 @@ export interface Settings {
    * `fast` hands Wolf the fewest texts, `wolf` most of them (see Ark Core's `L1Cuts`).
    */
   injectionCuts: InjectionCuts;
-  /**
-   * In front of Wolf Edge, Orca Sonar Commander tells the kind of each text (terminal output, code, web
-   * page, ...), and the injection model reads it with its module for that kind (Ark Core's `routing`).
-   */
-  routing: boolean;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -76,7 +71,7 @@ type Check = (typeof CHECKS)[number];
 export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
-  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", routing: false, tigerGuard: true,
+  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
   modelDir: "", download: true, cwd: "",
   privacyCategories: [...PRIVACY_CATEGORIES],
   dynamicLabels: [], dynamicExperts: [], dynamicLabelThresholds: {},
@@ -226,7 +221,7 @@ export class Guard {
 
   /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
   config(name: Check): Config {
-    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, routing } = this.settings;
+    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
     // Ark Core refuses `cuts` without Wolf, so a `scannerConfig` that switches Wolf off drops them.
     const laid = mergeConfig({ max_level: "l3", wolf: {} }, this.overrides.security);
@@ -240,9 +235,10 @@ export class Guard {
         config = { categories: this.settings.privacyCategories, ...this.dynamicPii() };
         break;
       case "security":
-        // Wolf Defender checks injections only. Without it the injection model has no modules to route to.
+        // Wolf Defender checks injections only. In front of it, Orca Sonar Commander tells the kind of each text (terminal
+        // output, code, web page, ...), and the injection model reads it with its module for that kind.
         config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
-          ...(routing && inFront ? { routing: { enabled: true } } : {}),
+          ...(inFront ? { routing: { enabled: true } } : {}),
           ...(wolf
             ? { max_level: "l3", wolf: { model: "edge", ...this.windows() }, download_categories: ["injection"] } : {}) };
         break;

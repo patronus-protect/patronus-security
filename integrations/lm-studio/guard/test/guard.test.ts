@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DEFAULTS, Guard, mergeConfig, parseLabelThresholds, parseScannerConfig, parseThreshold } from "../src/guard.ts";
+import { chatConfig, globalConfig } from "../src/index.ts";
 import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, JAILBREAK, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
@@ -112,10 +113,15 @@ test("ONNX threads and parallel windows are Ark Core's defaults unless set", () 
   }
 });
 
-test("the injection model runs at injectionCuts in front of Wolf, at its own cuts without Wolf", () => {
+test("the injection model runs at injectionCuts and with routing in front of Wolf, at its own cuts without Wolf", () => {
   type Modules = { modules: { injection: { l1_model: { cuts?: string } } } };
-  const cuts = (settings: object) => (new Guard({ ...FAST, securityClasses: ["injection"], ...settings })
-    .config("security").cascade as Modules).modules.injection.l1_model.cuts;
+  const cuts = (settings: object) => {
+    const { cascade, routing } = new Guard({ ...FAST, securityClasses: ["injection"], ...settings }).config("security");
+    const { cuts } = (cascade as Modules).modules.injection.l1_model;
+    // Orca tells the kind of a text only where the injection model has a module per kind: in front of Wolf.
+    assert.deepEqual(routing, cuts && { enabled: true });
+    return cuts;
+  };
   assert.equal(cuts({ wolf: true }), "fast");
   assert.equal(cuts({ wolf: true, injectionCuts: "wolf" }), "wolf");
   assert.equal(cuts({ wolf: false, injectionCuts: "wolf" }), undefined);
@@ -176,6 +182,12 @@ test("mGLiNERx's findings are masked with the rules' findings, without and with 
     assert.deepEqual(guard.input(text), { text: "[person] lives in Springfield, mail [EMAIL]", found: ["EMAIL", "person"], blocked: false });
     assert.deepEqual(guard.pieces(text)[1], { label: "person", value: "Jane Doe" });
   }
+});
+
+test("LM Studio shows a field for every setting", () => {
+  const fields = [chatConfig, globalConfig].flatMap((schema) => [...(schema as unknown as { fields: Map<string, unknown> }).fields.keys()]);
+  const settings = [...Object.keys(DEFAULTS), "onnxThreads", "parallelWindows", "dynamicThreshold"];
+  assert.deepEqual([...new Set(fields.map((field) => field.split(".")[0]))].sort(), settings.sort());
 });
 
 test("mergeConfig merges objects key by key, removes null keys and replaces other values", () => {

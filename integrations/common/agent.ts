@@ -392,7 +392,7 @@ export class Checker<G extends { load(): unknown }> {
     const { classes, injectionCuts, wolf = true, tigerGuard = true } = choices;
     const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: listOf(classes) ?? DEFAULTS[LIST[this.check]],
       ...(this.check === "privacy" ? dynamicPii(choices) : {}), shell: this.check === "security", cwd: host.cwd,
-      wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts), routing: true,
+      wolf, tigerGuard, injectionCuts: this.cuts(host, injectionCuts),
       // Environment variables, as all packages of an agent share them.
       modelDir: process.env.PATRONUS_MODEL_DIR ?? "", scannerConfig: process.env.PATRONUS_SCANNER_CONFIG ?? "",
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };
