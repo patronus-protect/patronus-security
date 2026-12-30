@@ -248,7 +248,7 @@ function logged<G extends object>(guard: G, path: string, check: Check, host: Ho
     }
   };
   return new Proxy(guard, { get(target, name) {
-    const call = Reflect.get(target, name);
+    const call: any = Reflect.get(target, name);
     const hook = EVENTS[String(name)];
     if (!hook) return call;
     return (...args: unknown[]) => {
