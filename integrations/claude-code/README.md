@@ -62,7 +62,6 @@ claude plugin install patronus@patronus --config moderation=false
 | `privacy_classes` | `pii,dlp` | Personal data and secrets, or only one of them |
 | `security_classes` | `injection,jailbreak,prompt_extraction,tool_poisoning` | What to look for; `exfiltration` is also available |
 | `injection_cuts` | `fast` | How many texts the first check hands to Wolf Defender Edge: `fast`, `wolf`, `wolf_hard` |
-| `shell_clear` | `0` | At the fast cuts, the score up to which shell output passes without Wolf, up to 3, or `off` |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
 | `moderation_classes` | `toxic_language,harmful_content` | What to look for |
 | `tiger_guard` | `true` | `false`: likely toxic text is not checked again with Tiger Guard |
