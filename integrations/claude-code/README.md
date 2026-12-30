@@ -60,6 +60,8 @@ claude plugin install patronus@patronus --config moderation=false
 |---|---|---|
 | `privacy`, `security`, `moderation` | `true` | Turns the check on or off |
 | `privacy_classes` | `pii,dlp` | Personal data and secrets, or only one of them |
+| `dynamic_labels` | none | What else to mask, in your own words, such as `person,street address`. The model [mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) finds it on your computer (about 320 MB, downloaded once) |
+| `dynamic_experts`, `dynamic_threshold`, `dynamic_label_thresholds` | none | Fine-tuning for `dynamic_labels`: see [Patronus Privacy for OpenCode](../opencode/privacy/README.md#mask-names-addresses-and-more). As text here: `A,F`, `0.4`, `person=0.7` |
 | `security_classes` | `injection,jailbreak,prompt_extraction,tool_poisoning` | What to look for; `exfiltration` is also available |
 | `injection_cuts` | `fast` | How many texts the first check hands to Wolf Defender Edge: `fast`, `wolf`, `wolf_hard` |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |

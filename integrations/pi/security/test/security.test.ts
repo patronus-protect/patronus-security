@@ -175,3 +175,9 @@ for (const [i, [value, threshold, warned]] of ([['{"security": {"wolf": {"thresh
     }
   });
 }
+
+test("every setting of the shared list is a flag, under its published name", () => {
+  const { pi, registered } = fakePi();
+  security(pi);
+  assert.deepEqual(registered, ["patronus-security", "patronus-cuts", "patronus-no-wolf"]);
+});

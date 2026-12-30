@@ -6,7 +6,7 @@ import { NOTE, textOf } from "./shared/agent.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 export default function (pi: ExtensionAPI) {
-  const patronus = new Patronus(pi, "moderation", ["tiger"]);
+  const patronus = new Patronus(pi, "moderation");
   patronus.guardInput();
 
   // The answer has already streamed to the screen; this replaces it in the session and for the model.

@@ -116,3 +116,9 @@ test("a first compaction has no summary before it", async () => {
   await emit("session_before_compact", { preparation });
   assert.equal(preparation.previousSummary, undefined);
 });
+
+test("every setting of the shared list is a flag, under its published name", () => {
+  const { pi, registered } = fakePi();
+  privacy(pi);
+  assert.deepEqual(registered, ["patronus-privacy", "patronus-dynamic-labels", "patronus-dynamic-experts", "patronus-dynamic-threshold", "patronus-dynamic-label-thresholds"]);
+});

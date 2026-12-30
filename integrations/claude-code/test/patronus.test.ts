@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, eventLog, inline, same } from "../../common/testing.ts";
+import { ARK_CORE, configs, eventLog, inline, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
-const { patronus } = await import("../src/patronus.ts");
+const { optionName, patronus } = await import("../src/patronus.ts");
+const { OPTIONS } = await import("../src/shared/agent.ts");
 const { register } = await import("../hooks/register.js");
 
 const FAILED = /could not check this/;
@@ -150,6 +152,22 @@ test("each check can be turned off", async () => {
   assert.deepEqual(await emit("prompt.submit", { text: "ATTACK TOXIC jane@x.io" }), { text: "ATTACK TOXIC jane@x.io" });
   assert.deepEqual(await row("response", text("TOXIC")), text("TOXIC"));
   assert.deepEqual(await emit("tool.check", { tool: "Bash", input: { command: "rm -rf /" } }, { decision: "allow" }), { decision: "allow" });
+});
+
+test("plugin.json has every option of every check, and hands it to the program", () => {
+  const { userConfig, mcpServers } = JSON.parse(readFileSync(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8"));
+  const switches = Object.keys(OPTIONS).map((check) => [check, userConfig[check]]);
+  const options = Object.entries(OPTIONS).flatMap(([check, options]) => Object.entries(options).map(([name, { title, description, default: value, values }]) =>
+    [optionName(check as keyof typeof OPTIONS, name), { type: typeof value, title: `${check[0].toUpperCase()}${check.slice(1)}: ${title}`, description, default: value,
+      ...(values && { options: [...values] }) }]));
+  assert.deepEqual(userConfig, Object.fromEntries([...switches, ...options]));
+  assert.deepEqual(mcpServers.patronus.env, Object.fromEntries(Object.keys(userConfig).map((name) => [name, `\${user_config.${name}}`])));
+});
+
+test("what the user names is masked too", async () => {
+  const { emit } = claudeCode({ dynamic_labels: "person, street address", dynamic_experts: "A", dynamic_threshold: "0.4", dynamic_label_thresholds: "person=0.7" });
+  assert.deepEqual(same(await emit("prompt.submit", { text: "Ask Jane Doe" })), { text: "Ask [PERSON_x]" });
+  assert.deepEqual(configs.at(-1).dynamic_pii, { labels: ["person", "street address"], experts: ["A"], threshold: 0.4, label_thresholds: { person: 0.7 } });
 });
 
 test("an unusable option is reported and the default used", async () => {

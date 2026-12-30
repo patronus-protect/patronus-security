@@ -8,7 +8,7 @@ import type { Guard } from "./shared/guard.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 export default function (pi: ExtensionAPI) {
-  const patronus = new Patronus(pi, "security", ["wolf"]);
+  const patronus = new Patronus(pi, "security");
   let log = new CommandLog();
   pi.on("session_start", () => void (log = new CommandLog()));
   patronus.guardInput();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { ARK_CORE, configs, inline, same } from "../../../common/testing.ts";
@@ -8,6 +9,7 @@ import { openCode1, openCode2 } from "../../common/testing.ts";
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: privacy } = await import("../src/index.ts");
+const { OPTIONS } = await import("../src/shared/agent.ts");
 
 const TRANSFORM = "experimental.chat.messages.transform";
 const REQUESTS = ["session.context", "session.compaction", "session.generate", "session.title"];
@@ -147,3 +149,10 @@ for (const version of [1, 2]) {
     await assert.rejects(run("write", { content: "[EMAIL_bcdf]" }), /does not know the original of \[EMAIL_bcdf\]/);
   });
 }
+
+test("the README of each package names every option of the shared list", () => {
+  for (const [check, options] of Object.entries(OPTIONS)) {
+    const readme = readFileSync(new URL(`../../${check}/README.md`, import.meta.url), "utf8");
+    assert.deepEqual(Object.keys(options).filter((name) => !readme.includes(`\`${name}\``)), []);
+  }
+});

@@ -10,7 +10,7 @@ export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
 
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
-export const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
+const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
 export const NOTE = {
   input: (name: string, found: string[]) => `Patronus ${name} blocked this message (${found.join(", ")}). It was not sent to the model.`,
@@ -200,6 +200,36 @@ export interface Choices {
   wolf?: boolean;
   tigerGuard?: boolean;
 }
+
+/** A setting as the user sees it. A boolean can only be turned off, so it is on by default. */
+export interface Option { title: string; description: string; default: string | boolean; values?: readonly string[] }
+
+/**
+ * Every setting of each check. A plugin that declares its settings takes them from here, under names in its
+ * agent's style; its tests compare the ones that stand in a file.
+ */
+export const OPTIONS: Record<Check, { [name in keyof Choices]: Option }> = {
+  privacy: {
+    classes: { title: "what to mask", description: "pii (personal data), dlp (secrets), or both, comma-separated",
+      default: DEFAULTS.privacyCategories.join() },
+    dynamicLabels: { title: "more to mask", default: "",
+      description: "What else to mask, in your own words, comma-separated, such as person,street address; downloads the model mGLiNERx (about 320 MB)" },
+    dynamicExperts: { title: "mGLiNERx experts", description: "Specialists to load as well, comma-separated, A to I and K", default: "" },
+    dynamicThreshold: { title: "lowest mGLiNERx score", default: "",
+      description: "The lowest score that counts, 0 to 1; lower masks more, also by mistake. Empty: Ark Core's default" },
+    dynamicLabelThresholds: { title: "lowest score per label", description: "Comma-separated, such as person=0.7", default: "" },
+  },
+  security: {
+    classes: { title: "what to look for", description: "Comma-separated; exfiltration is also available", default: DEFAULTS.securityClasses.join() },
+    injectionCuts: { title: "injection cuts", description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")}`,
+      default: DEFAULTS.injectionCuts, values: INJECTION_CUTS },
+    wolf: { title: "Wolf Defender Edge", description: "Check likely injections again with this model", default: true },
+  },
+  moderation: {
+    classes: { title: "what to look for", description: "Comma-separated", default: DEFAULTS.moderationClasses.join() },
+    tigerGuard: { title: "Tiger Guard", description: "Check likely toxic text again with this model", default: true },
+  },
+};
 
 /** A setting that is a list, or a text with commas between the entries; `undefined` when it is not set. Throws for anything else. */
 function listOf(value: unknown): any[] | undefined {

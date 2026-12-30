@@ -2,7 +2,7 @@
 // The checks for Claude Code. hooks/register.js asks for them: `privacy`, `security` and `moderation` in one program.
 import { isDeepStrictEqual } from "node:util";
 
-import { Checker, CommandLog, Masker, NOTE, maskRequest, textOf, type Check, type Choices } from "./shared/agent.ts";
+import { Checker, CommandLog, Masker, NOTE, OPTIONS, maskRequest, textOf, type Check } from "./shared/agent.ts";
 import { WorkerGuard } from "./shared/worker.ts";
 
 type Text = Parameters<typeof textOf>[0];
@@ -11,20 +11,28 @@ type Block = { type: string; text?: string; content?: Text };
 /** A row of the conversation: `door` is the way it came in, `name` the kind of an attachment. */
 export type Row = { door: string; name?: string; content: Block[] };
 
+/** The name in plugin.json of a setting in agent.ts, such as `security_classes` or `tiger_guard`. */
+export const optionName = (check: Check, name: string) =>
+  name === "classes" ? `${check}_classes` : name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+
 /** The checks, with the plugin's options from `options` (plugin.json hands them over). */
 export function patronus(options: Record<string, string | undefined>, cwd: string) {
   /** What the user should see; it goes out with the next answer. */
   const warnings: string[] = [];
   const host = { agent: "claude-code", cwd, notify: (message: string) => void warnings.push(message) };
-  const start = (check: Check, choices: Choices) => {
+  const start = (check: Check) => {
     if (options[check] === "false") return undefined;
+    const choices = Object.fromEntries(Object.entries(OPTIONS[check]).map(([name, option]) => {
+      const value = options[optionName(check, name)];
+      return [name, option.default === true ? value !== "false" : value];
+    }));
     const checker = new Checker(check, () => choices, (settings) => new WorkerGuard(settings), "injection_cuts");
     checker.load(host);
     return { name: checker.name, run: <T>(work: (guard: WorkerGuard) => Promise<T>, failed: (note: string) => Awaited<T>) => checker.run(host, work, failed) };
   };
-  const privacy = start("privacy", { classes: options.privacy_classes });
-  const security = start("security", { classes: options.security_classes, injectionCuts: options.injection_cuts, wolf: options.wolf !== "false" });
-  const moderation = start("moderation", { classes: options.moderation_classes, tigerGuard: options.tiger_guard !== "false" });
+  const privacy = start("privacy");
+  const security = start("security");
+  const moderation = start("moderation");
   const masker = new Masker();
   const log = new CommandLog();
   /** Whether hooks/register.js has asked for anything: Claude Code goes on without it when it cannot load it. */
