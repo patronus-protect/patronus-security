@@ -44,7 +44,8 @@ def test_cuts_and_routing_apply_only_where_wolf_runs():
                 {"overrides": {"max_level": "l1"}}, {"overrides": {"l3": False}}):
         config = security_config(**front, **off)
         assert config == security_config(**off)
-        Scanner({**config, "download": "never"})  # Core accepts it, and needs no model file
+        if not config.get("wolf"):  # with a `wolf` block Core wants the model's files, whatever the level
+            Scanner({**config, "download": "never"})
 
 
 def test_threads_and_parallel_windows_reach_the_models():
