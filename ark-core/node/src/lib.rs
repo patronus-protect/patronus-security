@@ -6,7 +6,8 @@ use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
-    parse_each, ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory, TEXT_CATEGORIES,
+    parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
+    SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
 use std::{
@@ -51,6 +52,12 @@ pub struct ScanOptions {
     pub timeout_ms: Option<u32>,
     /// The request's JSON metadata, which `metadata` conditions of the conditional gates read.
     pub metadata: Option<Value>,
+    /// This scan's dynamic PII labels, thresholds and experts, replacing the config's
+    /// `dynamic_pii` (keys as in Python); its experts must be ones the scanner loaded.
+    #[napi(
+        ts_type = "{ labels: string[]; threshold?: number; label_thresholds?: Record<string, number>; experts?: string[]; assignments?: Record<string, { expert: string; tag: string }>; conditional_labels?: Array<{ labels: string[]; when: { pipeline: string; classes: string[] } }>; conditional_experts?: Array<{ experts: string[]; when: { pipeline: string; classes: string[] } }> }"
+    )]
+    pub dynamic_pii: Option<Value>,
 }
 
 /// Options of `Scanner.shellVerdict`: the context the command runs in.
@@ -77,7 +84,9 @@ pub struct ToolOptions {
 /// Options of `redact`.
 #[napi(object)]
 pub struct RedactOptions {
-    /// Categories whose findings are replaced; default `["pii", "dlp"]`.
+    /// Categories whose findings are replaced, spelled as in the config or the report
+    /// (`dynamic_pii` or `dynamic-pii`); default: the privacy categories `pii`, `dlp` and
+    /// `dynamic_pii`. Attack classes are masked only when named.
     pub categories: Option<Vec<String>>,
     /// The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`.
     pub replacement: Option<String>,
@@ -119,7 +128,13 @@ impl Scanner {
             categories: None,
             timeout_ms: None,
             metadata: None,
+            dynamic_pii: None,
         });
+        let dynamic_pii: Option<DynamicPiiRequestConfig> = options
+            .dynamic_pii
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(invalid)?;
         let categories: Option<Vec<SecurityCategory>> = options
             .categories
             .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
@@ -132,10 +147,11 @@ impl Scanner {
         };
         let report = self
             .lock()?
-            .scan_with_control(
+            .scan_with_dynamic_pii(
                 &text,
                 categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
                 options.metadata.as_ref(),
+                dynamic_pii,
                 &control,
             )
             .map_err(scan_error)?;
@@ -205,18 +221,14 @@ pub fn redact(text: String, report: Value, options: Option<RedactOptions>) -> Re
         categories: None,
         replacement: None,
     });
-    let categories = options
-        .categories
-        .unwrap_or_else(|| vec!["pii".into(), "dlp".into()]);
-    let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
     let native = report
         .get("native")
         .ok_or_else(|| invalid("report has no `native` list"))?;
-    patronus_ark_core::redaction::redact(
-        &text,
-        native,
-        &categories,
-        options.replacement.as_deref().unwrap_or("[{label}]"),
-    )
-    .map_err(invalid)
+    let replacement = options.replacement.as_deref().unwrap_or("[{label}]");
+    let categories: Option<Vec<&str>> = options
+        .categories
+        .as_ref()
+        .map(|categories| categories.iter().map(String::as_str).collect());
+    patronus_ark_core::redaction::redact(&text, native, categories.as_deref(), replacement)
+        .map_err(invalid)
 }

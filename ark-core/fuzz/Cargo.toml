@@ -60,3 +60,10 @@ path = "fuzz_targets/l1_model_pack.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mglinerx_decode"
+path = "fuzz_targets/mglinerx_decode.rs"
+test = false
+doc = false
+bench = false

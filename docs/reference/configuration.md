@@ -44,16 +44,16 @@ does not read back.
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
-| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
-| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
+| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf and mGLiNERx included (default `"auto"`). | yes | yes |
+| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf and mGLiNERx included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
 | `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python; in an HTTP API worker one per CPU core the process may use, at most 16. | no | yes |
-| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
+| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | yes | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
-| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted in Ark; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. The Core scanner checks the value and keeps mGLiNERx loaded. See [Config keys and variables](#config-keys-and-variables). | checked only | yes |
 | `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models and GLiNER: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
 | `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, GLiNER and a layered-exit package run one job at a time each. | no | yes |
 | `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
@@ -262,7 +262,8 @@ any other category with an error. Ark accepts every category.
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
 | `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes; with `routing` on from Orca's topics, else from the deprecated old classifier |
-| Ark-only: `dynamic-pii`, `routing`, `shell_command`, `tool_call` | no | yes |
+| `dynamic-pii` | with the `wolf` feature and L3 allowed ([Dynamic PII](#dynamic-pii)) | yes |
+| Ark-only: `routing`, `shell_command`, `tool_call` | no | yes |
 
 These are the canonical names; results and errors use them. Every name reads in any case and with
 `-` or `_` between its words (`dynamic_pii`, `shell-command`, `Prompt-Extraction`).
@@ -307,7 +308,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
 | `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set (deprecated for Wolf, logs a warning once; set `wolf.precision` instead), else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.triton` | unset | `url` and `timeout_ms` of a Triton server that runs Wolf (and the layered-exit engine's deeper exits); each unset key reads `PATRONUS_WOLF_TRITON_URL` or `PATRONUS_WOLF_TRITON_TIMEOUT_MS`, an empty `url` runs Wolf in process. Needs a build with Triton support (Ark); Ark Core's Python package refuses the key. |
-| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`, `max_sessions`, `parallel_windows`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. `max_sessions` caps the in-process sessions of the model, a positive integer (see `PATRONUS_WOLF_MAX_SESSIONS` below, which it replaces; the key wins over the variable). `parallel_windows` (default `false`) runs the windows of one long document on several sessions at once: faster on an idle CPU, but each busy session holds its own working memory; the HTTP API worker turns it on. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`, `max_sessions`, `parallel_windows`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. `max_sessions` and `parallel_windows` are the pool keys every L3 model takes, see [The L3 pool](#the-l3-pool). The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Windows and overlap
 
@@ -1123,6 +1124,29 @@ anything, and fails with `execution_backend <value> cannot run: …` when this b
 load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
 Runtime's provider libraries. `auto` falls back to the CPU instead.
 
+## The L3 pool
+
+Wolf, Tiger Guard and mGLiNERx running in process on the CPU share one budget of places per
+process: as many as the CPU cores fit runs of `onnx_runtime.intra_threads` threads (one when
+that is unset). Every model run holds a place, on a set of ONNX sessions of its own model:
+
+- A model loads one more set of sessions only when a run of it holds a place and none of its
+  sets is free, so its weights are in memory once and its sessions never outnumber the places.
+- A model running alone gets every place. Several models running at once share them; places go
+  to waiting runs oldest first, so no model waits behind another's long document.
+- A run that waits for a place stops with its scan's deadline or cancellation.
+
+Every L3 model takes the same two pool keys in its `execution` key: `wolf.execution`,
+`tiger_guard.execution` and `dynamic_pii.execution` (Rust and Python type `L3PoolOptions`; Wolf's
+and Tiger Guard's `L3WindowOptions` adds their window sizes). The defaults are the same for all:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_sessions` | unset: as many as the pool has places | Most sets of sessions of the model, a positive integer. Each busy set holds its own working memory. Unset, `PATRONUS_L3_MAX_SESSIONS` caps every L3 model alike; the key wins over the variable. |
+| `parallel_windows` | `false` (`true` in an HTTP API worker) | Run the windows of one text side by side on free places. Off, they run one after another. The answer is the same either way. |
+
+On a GPU each model keeps one place of its own; on Triton the server schedules the runs.
+
 ## ONNX batch mode
 
 `onnx_batch_mode` (`lazy_batches` or `tensor_batch`), `set_onnx_batch_mode` and the
@@ -1150,8 +1174,15 @@ dynamic_pii_config = {
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "classes": ["attack"]}},
     ],
+    "experts": ["A", "K"],
+    "conditional_experts": [
+        {"experts": ["D"],
+         "when": {"pipeline": "sensitive_document", "classes": ["legal"]}},
+    ],
+    "assignments": {"account identifier": {"expert": "K", "tag": "reference number"}},
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
+    "execution": {"parallel_windows": False},
     "max_text_bytes": 1_048_576,
     "timeout_ms": 5_000,
     "queue_timeout_ms": 5_000,
@@ -1163,14 +1194,18 @@ dynamic_pii_config = {
 | Key | Meaning |
 | --- | --- |
 | `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
-| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds from 0 to 1, e.g. `{"street address": 0.8}`. Ark Core's mGLiNERx decodes at each label's threshold, so a lower one keeps mentions scored below 0.5 too. |
+| `experts` | The mGLiNERx experts that run in Ark Core (default: none, so the shared span head scores every label alone). The scanner loads these and those of `conditional_experts`, and no other; a scan may choose among them. A label is scored by the first running expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name, or by the one `assignments` names; the shared span head scores every label as well. A `models` gate `mglinerx:<id>` set to `false` keeps expert `<id>` from running. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
+| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it. A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
+| `assignments` | The expert and BIO tag that score a label, keyed by label, e.g. `{"account identifier": {"expert": "K", "tag": "reference number"}}`. Set, it replaces the match by name: a label it does not list is scored by the shared span head alone. Each expert must be one of `experts` or `conditional_experts`, each tag one of the expert's BIO tags in `experts.json`, and no tag may serve two labels. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. In Ark Core a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `execution` | mGLiNERx's `max_sessions` and `parallel_windows`, the same keys and defaults as every L3 model's. See [The L3 pool](#the-l3-pool). |
 | `max_text_bytes` | Hard input size limit. |
-| `timeout_ms` | Minimum inference timeout for the pipeline. |
-| `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
-| `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
-| `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+| `timeout_ms` | Ark only: minimum inference timeout for the pipeline. |
+| `queue_timeout_ms` | Ark only: maximum wait after the L2 gate resolves and before inference starts. |
+| `timeout_per_chunk_ms` | Ark only: inference budget contributed by each planned chunk. |
+| `max_timeout_ms` | Ark only: upper bound for the adaptive inference timeout. |
 
 Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
 GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:
@@ -1270,7 +1305,7 @@ variables keep working and two gateways in one process can use different values.
 | `l3_ttl_secs` | `PATRONUS_L3_TTL_SECS` |
 | `l3_precision` (Ark's own L3 models and GLiNER) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
 | `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` (deprecated: logs a warning once) |
-| `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions` | `PATRONUS_WOLF_MAX_SESSIONS` |
+| `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions`, `dynamic_pii.execution.max_sessions` | `PATRONUS_L3_MAX_SESSIONS` (formerly `PATRONUS_WOLF_MAX_SESSIONS`) |
 | `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
 | `triton.gliner.url`, `triton.gliner.timeout_ms` | `PATRONUS_GLINER_TRITON_URL`, `PATRONUS_GLINER_TRITON_TIMEOUT_MS` |
 | `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
@@ -1284,7 +1319,7 @@ variables keep working and two gateways in one process can use different values.
 | `PATRONUS_L3_TTL_SECS` | `300` | Config key `l3_ttl_secs`. Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
 | `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
-| `PATRONUS_WOLF_MAX_SESSIONS` | unset | Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`), which wins when set. Most in-process sessions of one Wolf model, a positive integer. On the CPU, Wolf runs the windows of one document, and documents scanned at once, on up to the CPU cores divided by `onnx_runtime.intra_threads` sessions (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
+| `PATRONUS_L3_MAX_SESSIONS` | unset | Config key `execution.max_sessions` of every L3 model (`wolf`, `tiger_guard`, `dynamic_pii`), which wins when set. Most sets of in-process sessions of each L3 model, a positive integer. On the CPU, a model runs the windows of one text, and texts scanned at once, on up to as many sessions as the [L3 pool](#the-l3-pool) has places, the CPU cores divided by `onnx_runtime.intra_threads` (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. Its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read when it is unset, now for every L3 model too, and goes in 0.3.0 at the earliest. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
 | `PATRONUS_WOLF_TRITON_URL` | unset | Config key `wolf.triton.url`. HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of an ONNX Runtime plugin execution provider library (the Patronus Runtime Engine) that Wolf and Adaptive Inference segments run on the CPU with; needs ONNX Runtime 1.31 or newer, see [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |

@@ -13,7 +13,7 @@ from ._patronus_ark_core import Scanner
 from .types import ScanReport, ScannerConfig
 
 __all__ = [
-    "Download", "L1Cuts", "PRIVACY_CATEGORIES", "SECURITY_CLASSES", "DEFAULT_SECURITY_CLASSES", "MODERATION_CLASSES",
+    "Download", "L1Cuts", "PRIVACY_CATEGORIES", "DYNAMIC_PII", "SECURITY_CLASSES", "DEFAULT_SECURITY_CLASSES", "MODERATION_CLASSES",
     "check_classes", "model_settings", "merge_config", "privacy_config", "security_config", "moderation_config",
     "shell_config", "shared_scanner", "detected",
 ]
@@ -24,6 +24,9 @@ L1Cuts = Literal["default", "hard", "fast"]
 _L1_CUTS: dict[str, str | None] = {"default": None, "hard": "wolf_hard", "fast": "fast"}
 
 PRIVACY_CATEGORIES = ("pii", "dlp")
+# Names, places and other entities by label, found by mGLiNERx (about 320 MB with the shared graph,
+# plus about 6 MB per expert); its results carry the category `dynamic-pii`.
+DYNAMIC_PII = "dynamic_pii"
 SECURITY_CLASSES = ("injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration")
 # Exfiltration is off by default: its built-in model reports ordinary messages with an address too often.
 DEFAULT_SECURITY_CLASSES = SECURITY_CLASSES[:4]
@@ -61,13 +64,34 @@ def merge_config(config: Mapping[str, Any], overrides: Mapping[str, Any] | None)
 
 
 def privacy_config(
-    categories: Iterable[str] = PRIVACY_CATEGORIES, *, cache_root: str | None = None, download: Download = "missing",
-    overrides: Mapping[str, Any] | None = None,
+    categories: Iterable[str] = PRIVACY_CATEGORIES, *, labels: Sequence[str] | None = None,
+    experts: Sequence[str] | None = None, threshold: float | None = None,
+    label_thresholds: Mapping[str, float] | None = None, cache_root: str | None = None,
+    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
-    """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`. Like every preset it sets
+    """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`, and with `labels` mGLiNERx's
+    entities for those labels (category `dynamic_pii`, added to `categories`; it also runs without `pii` and
+    `dlp`). `experts` are the mGLiNERx experts it loads and downloads (none by default: the shared graph alone),
+    `threshold` its lowest score (0 to 1) and `label_thresholds` one per label. Like every preset it sets
     `download="missing"` by default, unlike a bare `Scanner` config (`"never"`)."""
-    categories = check_classes(list(categories), PRIVACY_CATEGORIES, name="categories")
-    config = {"categories": categories, **model_settings(cache_root, download)}
+    categories = list(categories)
+    dynamic: dict[str, Any] = {}
+    if experts is not None:
+        dynamic["experts"] = list(experts)
+    if threshold is not None:
+        dynamic["threshold"] = threshold
+    if label_thresholds is not None:
+        dynamic["label_thresholds"] = dict(label_thresholds)
+    if labels is None:
+        if DYNAMIC_PII in categories or dynamic:
+            given = ", ".join(dynamic) or DYNAMIC_PII
+            raise ValueError(f"`{given}` needs `labels`: the entity labels for mGLiNERx to find.")
+    elif DYNAMIC_PII not in categories:
+        categories.append(DYNAMIC_PII)
+    categories = check_classes(categories, (*PRIVACY_CATEGORIES, DYNAMIC_PII), name="categories")
+    config: dict[str, Any] = {"categories": categories, **model_settings(cache_root, download)}
+    if labels is not None:
+        config["dynamic_pii"] = {"labels": list(labels), **dynamic}
     return merge_config(config, overrides)  # type: ignore[return-value]
 
 

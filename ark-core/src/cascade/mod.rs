@@ -936,7 +936,6 @@ impl Cascade {
             detected_alone: escalation
                 .as_ref()
                 .is_some_and(|signal| signal.detected_alone),
-            gated: !levels.gates().conditional.is_empty(),
             // Long-text windows are ranges of the text the L1 model read;
             // chunk spans in front of Wolf ranges of the text itself.
             reads_model_text: !self.reads_chunks(module)
@@ -953,7 +952,7 @@ impl Cascade {
     /// The step after L2 answered `pending` with `output` (`None`: no L2
     /// model for the module, the escalation passes on): Done when L2
     /// answered, else L3 when it runs for the escalation (see
-    /// [`Self::start`]). L2's answer joins `results` with conditional gates.
+    /// [`Self::start`]). L2's answer joins `results`.
     pub fn after_l2(
         &self,
         levels: &LayerExecution,
@@ -974,7 +973,7 @@ impl Cascade {
 
     /// The module's decision after L3 answered `pending` with `output`
     /// (`None`: no L3 answer, or it failed to answer: the last layer that ran
-    /// decides). L3's answer joins `results` with conditional gates. A
+    /// decides). L3's answer joins `results`. A
     /// cancelled L3 ends with [`PendingModule::cancel_l3`] instead.
     pub fn after_l3(
         &self,
@@ -1089,9 +1088,6 @@ struct ModuleState {
     /// Whether the last layer that answered detects its escalation on its own
     /// cuts ([`EscalationSignal::detected_alone`]).
     detected_alone: bool,
-    /// Whether the execution has conditional gates: the answers join the
-    /// request's gate results.
-    gated: bool,
     /// See [`PendingModule::reads_model_text`].
     reads_model_text: bool,
 }
@@ -1125,8 +1121,8 @@ impl ModuleState {
         }
     }
 
-    /// Take `level`'s answer `output`, adding its gate result to `results`
-    /// with conditional gates; the escalation it passes on, if any.
+    /// Take `level`'s answer `output`, adding its gate result to `results`;
+    /// the escalation it passes on, if any.
     fn answer(
         &mut self,
         level: SecurityLevel,
@@ -1136,14 +1132,12 @@ impl ModuleState {
         self.decided_by = Stage::from(level);
         self.ran = true;
         self.score = output.result.confidence;
-        if self.gated {
-            results.push(GateResult {
-                pipeline: self.module.as_str().to_string(),
-                class_name: output.result.class_name.clone(),
-                confidence: self.score,
-                level,
-            });
-        }
+        results.push(GateResult {
+            pipeline: self.module.as_str().to_string(),
+            class_name: output.result.class_name.clone(),
+            confidence: self.score,
+            level,
+        });
         let escalation = output
             .escalation
             .filter(|signal| !output.result.matched && signal.escalates());

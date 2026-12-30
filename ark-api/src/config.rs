@@ -320,6 +320,7 @@ impl RawConfig {
                 .wolf
                 .get_or_insert_with(Default::default)
                 .execution
+                .pool
                 .parallel_windows = true;
         }
         gateway
@@ -753,11 +754,29 @@ mod tests {
     #[test]
     fn a_worker_runs_the_windows_of_one_document_in_parallel_unless_set() {
         let config = load(startup_config()).unwrap();
-        assert!(config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        assert!(
+            config
+                .gateway
+                .core
+                .wolf
+                .unwrap()
+                .execution
+                .pool
+                .parallel_windows
+        );
         let mut value = startup_config();
         value["pipeline"]["wolf"] = serde_json::json!({"execution": {"parallel_windows": false}});
         let config = load(value).unwrap();
-        assert!(!config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        assert!(
+            !config
+                .gateway
+                .core
+                .wolf
+                .unwrap()
+                .execution
+                .pool
+                .parallel_windows
+        );
     }
 
     #[test]
@@ -769,7 +788,7 @@ mod tests {
         );
         // Unset Wolf keys take the defaults, but for the worker's parallel windows.
         let wolf = config.gateway.core.wolf.unwrap();
-        assert!(wolf.execution.parallel_windows);
+        assert!(wolf.execution.pool.parallel_windows);
         assert_eq!(
             patronus_ark_core::wolf::WolfConfig {
                 execution: patronus_ark_core::L3WindowOptions::default(),

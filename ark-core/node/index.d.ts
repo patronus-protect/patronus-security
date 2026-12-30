@@ -11,6 +11,11 @@ export interface ScanOptions {
   timeoutMs?: number
   /** The request's JSON metadata, which `metadata` conditions of the conditional gates read. */
   metadata?: any
+  /**
+   * This scan's dynamic PII labels, thresholds and experts, replacing the config's
+   * `dynamic_pii` (keys as in Python); its experts must be ones the scanner loaded.
+   */
+  dynamicPii?: { labels: string[]; threshold?: number; label_thresholds?: Record<string, number>; experts?: string[]; assignments?: Record<string, { expert: string; tag: string }>; conditional_labels?: Array<{ labels: string[]; when: { pipeline: string; classes: string[] } }>; conditional_experts?: Array<{ experts: string[]; when: { pipeline: string; classes: string[] } }> }
 }
 /** Options of `Scanner.shellVerdict`: the context the command runs in. */
 export interface ShellOptions {
@@ -31,7 +36,11 @@ export interface ToolOptions {
 }
 /** Options of `redact`. */
 export interface RedactOptions {
-  /** Categories whose findings are replaced; default `["pii", "dlp"]`. */
+  /**
+   * Categories whose findings are replaced, spelled as in the config or the report
+   * (`dynamic_pii` or `dynamic-pii`); default: the privacy categories `pii`, `dlp` and
+   * `dynamic_pii`. Attack classes are masked only when named.
+   */
   categories?: Array<string>
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */
   replacement?: string

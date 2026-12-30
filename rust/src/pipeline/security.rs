@@ -879,6 +879,7 @@ mod native_adapter_tests {
                 .clone()
                 .unwrap_or_default()
                 .execution
+                .pool
                 .parallel_windows
         );
         assert_eq!(SecurityGateway::new(config).unwrap().l3_threads(), 1);
@@ -981,9 +982,7 @@ impl SecurityGateway {
             ntdb_operating_point,
             onnx_batch_mode,
             queue_workers,
-            dynamic_pii,
             cache,
-            l3_ttl_secs,
             l3_precision,
             l3_threads,
             triton,
@@ -1025,9 +1024,9 @@ impl SecurityGateway {
             warmup,
             execution: Mutex::new(execution),
             external_l1: Mutex::new(HashMap::new()),
-            dynamic_pii_config: Mutex::new(dynamic_pii.validated()?),
+            dynamic_pii_config: Mutex::new(core.dynamic_pii.clone().validated()?),
             l3_models: crate::ml::l3_settings::L3ModelSettings {
-                ttl_secs: l3_ttl_secs,
+                ttl_secs: core.l3_ttl_secs,
                 precision: l3_precision,
                 triton,
             },

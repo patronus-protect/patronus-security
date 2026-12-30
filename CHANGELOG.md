@@ -9,6 +9,58 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
+  finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
+  the experts you load are read; without any, the shared span head scores every label. Each label
+  is scored by a loaded expert trained for it, or by the expert and tag you assign it, and is
+  decoded at its own threshold. Long texts are read in windows, and each word is tokenized once.
+  The graphs run in process or through a caller's runner, such as a Triton client.
+- **Names and addresses in Ark Core:** the Ark Core scanner now runs the `dynamic_pii` category
+  with mGLiNERx. It is configured as in Ark (labels, thresholds, conditional rules) plus
+  `experts`, `conditional_experts` (experts added when another category's result matches) and
+  `assignments` (label → expert and tag), in Rust, Python and Node. Only the shared model and the
+  experts you switch on are downloaded and loaded; without any expert the shared model scores
+  every label. Each expert is also a `models` gate, `mglinerx:<id>`. Thresholds are free from 0
+  to 1: mGLiNERx decodes at each label's threshold, and the model stays loaded while the scanner
+  lives. A single scan can bring its own labels and thresholds:
+  `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
+  `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
+  `experts`, `threshold` and `label_thresholds`.
+- **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
+  Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
+  checking each output by its number of values.
+
+### Changed
+
+- **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
+  models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
+  of a session limit per model. A model running alone gets every place; several models running at
+  once share them, oldest waiting run first. Each model still keeps its weights once and loads
+  another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
+  once.
+- **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
+  `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
+  many sessions as the pool has places; windows one after another), and read them the same way.
+  mGLiNERx's are `dynamic_pii.execution`. `PATRONUS_L3_MAX_SESSIONS` caps every L3 model whose key
+  is unset; its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read, now for every L3 model, and
+  goes in 0.3.0 at the earliest, as does the Rust constant `wolf::MAX_SESSIONS_ENV`. Rust breaking:
+  `L3WindowOptions` holds `max_sessions` and `parallel_windows` in its field `pool`
+  (`L3PoolOptions`); the JSON keys stay where they were.
+- **`redact` masks dynamic PII by default (Ark Core):** without `categories`, `redact` in Python
+  and Node masks the privacy categories `pii`, `dlp` and `dynamic_pii`, so names found by
+  `dynamic_pii` are masked too; attack classes are masked only when named. `categories` takes the
+  config's and the report's spelling (`dynamic_pii` or `dynamic-pii`), and an unknown category is
+  an error. In Rust, `redaction::redact` takes the categories as an `Option` (`None`: the
+  privacy categories).
+- **Ark reads `dynamic_pii` and `l3_ttl_secs` from Ark Core's config (Ark, Rust breaking):** the
+  keys and their meaning stay the same; in Rust they moved from `GatewayConfig` to
+  `GatewayConfig::core`, and the module `patronus_security::dynamic_pii` is gone: its types come
+  from Ark Core (`DynamicPiiConfig` is still re-exported).
+- **`gliner_inference_label` is internal (Ark Core, Rust breaking):** it only turned a label's
+  underscores into spaces; `DynamicPiiConfig::inference_labels` gives a config's labels so.
+
 ## [0.2.2] - 2026-12-25
 
 This release lets Ark Core and Ark tell what kind of text they scan, and uses it to send far less

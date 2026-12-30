@@ -232,7 +232,7 @@ fn new_scanner(
         gates.set_l3_policy(policy);
         config.core.gates = gates;
     }
-    config.dynamic_pii = DynamicPiiConfig {
+    config.core.dynamic_pii = DynamicPiiConfig {
         labels: vec!["person".to_string()],
         threshold: 0.5,
         timeout_ms: 60_000,

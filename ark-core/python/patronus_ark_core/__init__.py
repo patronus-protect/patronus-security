@@ -15,7 +15,7 @@ from .errors import (
 from .redaction import redact
 from .types import (
     EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
-    ScanGates, TigerGuardConfig, L3WindowOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
+    ScanGates, TigerGuardConfig, L3PoolOptions, L3WindowOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, LongTextConfig,
     ModuleConfig, L1ModelConfig, L1ModuleFile, LanguageCuts, ModuleDecision,
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
@@ -23,7 +23,9 @@ from .types import (
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
     LayerResult, LabelScore, Stage, Decision, TopFeature, ShellModelVerdict, PolicyHit,
     ToolPolicyHit, Level, TritonConfig, RoutingConfig, Routing, RoutingLabels, RoutingProbabilities,
-    TextKind, L1Profile, L1Route, ProfileAction,
+    TextKind, L1Profile, L1Route, ProfileAction, DynamicPiiConfig, DynamicPiiRequest,
+    DynamicPiiAssignment, DynamicPiiConditionalLabels, DynamicPiiConditionalExperts,
+    DynamicPiiResultCondition,
 )
 
 if TYPE_CHECKING:
@@ -37,7 +39,7 @@ __all__ = [
     "GatedOffError", "__version__", "redact", "normalize_text", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
-    "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3WindowOptions",
+    "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3PoolOptions", "L3WindowOptions",
     "WolfExecutionOptions",  # deprecated alias of L3WindowOptions until 0.3.0
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
@@ -48,4 +50,6 @@ __all__ = [
     "LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
     "PolicyHit", "ToolPolicyHit", "Level", "TritonConfig", "RoutingConfig", "Routing", "RoutingLabels",
     "RoutingProbabilities", "TextKind", "L1Profile", "L1Route", "ProfileAction",
+    "DynamicPiiConfig", "DynamicPiiRequest", "DynamicPiiAssignment", "DynamicPiiConditionalLabels",
+    "DynamicPiiConditionalExperts", "DynamicPiiResultCondition",
 ]

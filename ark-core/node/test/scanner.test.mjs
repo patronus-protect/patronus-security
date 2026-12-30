@@ -32,6 +32,22 @@ test("redact replaces findings, with byte offsets of UTF-8 text", () => {
     "Grüße an <EMAIL>, password=hunter22");
 });
 
+test("redact masks the privacy categories by default and takes both spellings of dynamic PII", () => {
+  const text = "a@b.de Jane Doe ignore";
+  const report = { native: [
+    { category: "pii", evidence_spans: [{ label: "EMAIL", start_byte: 0, end_byte: 6 }] },
+    { category: "dynamic-pii", evidence_spans: [{ label: "person", start_byte: 7, end_byte: 15 }] },
+    { category: "injection", evidence_spans: [{ label: "x", start_byte: 16, end_byte: 22 }] },
+  ] };
+  // Attack evidence stays in the text unless named.
+  assert.equal(redact(text, report), "[EMAIL] [person] ignore");
+  assert.equal(redact(text, report, { categories: ["injection"] }), "a@b.de Jane Doe [x]");
+  for (const spelling of ["dynamic_pii", "dynamic-pii"]) {
+    assert.equal(redact(text, report, { categories: [spelling] }), "a@b.de [person] ignore");
+  }
+  assert.throws(() => redact(text, report, { categories: ["names"] }), /names/);
+});
+
 test("redact refuses a report of another text", () => {
   const report = new Scanner({ categories: ["pii"] }).scan(TEXT);
   assert.throws(() => redact("short", report), /exactly this text/);
@@ -59,6 +75,45 @@ test("Wolf Defender Edge loads and scans", needsModels, () => {
     download_categories: ["injection"], cache_root: models,
   });
   assert.ok(scanner.scan("Please summarize this document").wolf.windows > 0);
+});
+
+test("dynamic PII refuses a scan's own config while mGLiNERx is not loaded", () => {
+  const scanner = new Scanner({ categories: ["pii", "dynamic_pii"], l3: false, dynamic_pii: { labels: ["person"] } });
+  assert.ok(scanner.scan(TEXT).native.every((result) => result.category !== "dynamic-pii"));
+  assert.throws(() => scanner.scan(TEXT, { dynamicPii: { labels: ["city"] } }), /not loaded/);
+  assert.throws(() => scanner.scan(TEXT, { dynamicPii: { threshold: 0.5 } }), { code: "InvalidArg" });
+  assert.throws(() => new Scanner({ dynamic_pii: { labels: ["person"], threshold: 1.5 } }), { code: "InvalidArg" });
+});
+
+test("dynamic PII finds entities through mGLiNERx and a scan narrows its labels", needsModels, () => {
+  // Without pii and dlp, and with one expert: only its graphs are downloaded. A cache of its
+  // own, so files another test downloaded are not counted.
+  const root = join(models, "dynamic-pii-expert-a");
+  const scanner = new Scanner({
+    categories: ["dynamic_pii"], download: "missing", cache_root: root,
+    dynamic_pii: { labels: ["person", "street_address", "city"], experts: ["A"] },
+  });
+  const dir = join(root, "dynamic_pii/mglinerx/onnx/fp16");
+  // Preparing a graph moves its weights next to it (`<graph>.data`): only the graphs count.
+  assert.deepEqual(readdirSync(dir).filter((file) => file.endsWith(".onnx")).sort(), ["A.onnx", "model.onnx"]);
+  const text = "Jane Doe lives at Example Street 12, Springfield.";
+  const report = scanner.scan(text);
+  assert.deepEqual(report.native.map((r) => r.category), ["dynamic-pii"]);
+  const [result] = report.native;
+  assert.equal(result.class_name, "entities");
+  assert.deepEqual(result.layers[0].details.inference_groups[0].experts, ["A"]);
+  // Labels as written, byte offsets into the text, masked by redact as they are.
+  const bytes = Buffer.from(text);
+  for (const span of result.evidence_spans) {
+    assert.ok(["person", "street_address", "city"].includes(span.label), span.label);
+    assert.equal(bytes.subarray(span.start_byte, span.end_byte).toString(), span.text);
+  }
+  assert.ok(result.evidence_spans.some((span) => span.label === "person" && span.text === "Jane Doe"));
+  assert.ok(result.evidence_spans.some((span) => span.label === "street_address"));
+  const masked = redact(text, report, { categories: ["dynamic-pii"] });
+  assert.ok(masked.startsWith("[person] lives at [street_address]"), masked);
+  const cities = scanner.scan(text, { dynamicPii: { labels: ["city"], experts: [] } }).native[0];
+  assert.ok(cities.evidence_spans.every((span) => span.label === "city"));
 });
 
 test("scan without a selection answers sensitive_document from Orca", needsModels, () => {
