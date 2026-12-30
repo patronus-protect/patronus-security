@@ -28,8 +28,8 @@ All of them follow the CPU cores the worker's process may use (a container's CPU
 | `queue_workers` (L1 and L2 in parallel) | one per core, at most 16 | 2 |
 | `l3_threads` (documents in L3 at once) | one per core, at most 16 | 1 |
 | `onnx_runtime.intra_threads` (threads of one model run) | 2 | 1 |
-| L3 places, shared by Wolf, Tiger Guard and mGLiNERx (`wolf.execution.max_sessions` caps Wolf's sessions) | cores / `intra_threads` | cores / `intra_threads` |
-| `parallel_windows` of `wolf.execution`, `tiger_guard.execution` and `dynamic_pii` (windows of one document side by side) | on | off |
+| L3 places, shared by Wolf, Tiger Guard and mGLiNERx (`execution.max_sessions` of each model caps its sessions) | cores / `intra_threads` | cores / `intra_threads` |
+| `execution.parallel_windows` of `wolf`, `tiger_guard` and `dynamic_pii` (windows of one document side by side) | on | off |
 | Gateway `max_inflight_per_worker` | the worker's `l3_threads` | – |
 
 So on 8 vCPU one worker runs 8 L1/L2 workers, 8 L3 threads, and 4 L3 places of 2 threads each.
@@ -88,8 +88,8 @@ an mGLiNERx window) holds one place, on a set of ONNX sessions of its own model:
 
 - **Sessions per model, places shared.** A model loads one more set of sessions only when a run
   of it holds a place and none of its sets is free. Its weights are in memory once, prepacked, and
-  its sets never outnumber the places. `wolf.execution.max_sessions` and
-  `tiger_guard.execution.max_sessions` cap one model further.
+  its sets never outnumber the places. `execution.max_sessions` of `wolf`, `tiger_guard` or
+  `dynamic_pii` caps one model further.
 - **One model alone gets every place; several share them.** When only Wolf runs, its windows use
   all 4 places; when Wolf and mGLiNERx run at once, each gets places as they free up. Places go to
   waiting runs oldest first, among models still under their cap, so one model's long document
@@ -116,8 +116,11 @@ L3 is the limit.
 
 ## Changing the balance
 
-- Lower memory: cap Wolf's sessions with `wolf.execution.max_sessions` (or
-  `PATRONUS_WOLF_MAX_SESSIONS`). Each busy session holds about 0.8 GiB of working memory.
+- Lower memory: cap the sessions of an L3 model with its `execution.max_sessions` (`wolf`,
+  `tiger_guard` or `dynamic_pii`), or of every L3 model with `PATRONUS_L3_MAX_SESSIONS`; the old
+  name `PATRONUS_WOLF_MAX_SESSIONS` is still read until 0.3.0. See
+  [The L3 pool](../../docs/reference/configuration.md#the-l3-pool). Each busy Wolf session holds
+  about 0.8 GiB of working memory.
 - Faster single texts at low load: raise `onnx_runtime.intra_threads` (4 on 8 vCPU), at the cost of
   throughput under load.
 - The old behaviour: `queue_workers: 1`, `onnx_runtime.intra_threads: 1`, `l3_threads: 1`, and
