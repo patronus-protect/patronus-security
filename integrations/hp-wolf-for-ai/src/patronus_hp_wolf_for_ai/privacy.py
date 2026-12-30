@@ -14,7 +14,8 @@ from ._guardrail import CONTEXT_ACTIONS, Settings, TextGuardrail
 
 class PatronusPrivacy(TextGuardrail):
     """Finds personal data (`pii`: names of people with a context, e-mail addresses, phone numbers, IBANs, card
-    numbers, ...) and secrets (`dlp`: API keys, tokens, private keys, ...) in every text of a message.
+    numbers, ...) and secrets (`dlp`: API keys, tokens, private keys, ...) in every text of a message, and with
+    `dynamic-labels` what they name, with the model mGLiNERx.
 
     `action: sanitize` replaces each finding with `[LABEL]` before the message goes on; `block` stops the message;
     `audit` only records it. Reasoning the provider returns follows `reasoning-action` (default `audit`), because a
@@ -22,7 +23,8 @@ class PatronusPrivacy(TextGuardrail):
 
     name = "patronus_privacy"
     actions = (Outcome.SANITIZE, Outcome.BLOCK, Outcome.AUDIT)
-    own_settings = frozenset({"categories", "replacement"})
+    own_settings = frozenset({"categories", "replacement", "dynamic-labels", "dynamic-experts", "dynamic-threshold",
+                              "dynamic-label-thresholds"})
     context_settings = {ContentKind.PROVIDER_REASONING: ("reasoning-action", Outcome.AUDIT)}
     context_choices = (*CONTEXT_ACTIONS, Outcome.SANITIZE)
 
@@ -30,9 +32,16 @@ class PatronusPrivacy(TextGuardrail):
         super().configure(settings)
         self.categories = settings.names("categories", PRIVACY_CATEGORIES, PRIVACY_CATEGORIES)
         self.replacement = settings.text("replacement", "[{label}]")
+        # What else to mask, found by mGLiNERx. `privacy_config` and Core check the values.
+        self.dynamic = {
+            "labels": settings.optional_strings("dynamic-labels"),
+            "experts": settings.optional_strings("dynamic-experts"),
+            "threshold": settings.spec.settings.get("dynamic-threshold"),
+            "label_thresholds": settings.spec.settings.get("dynamic-label-thresholds"),
+        }
 
     def scanner_config(self) -> dict[str, Any]:
-        return privacy_config(self.categories, cache_root=self.cache_root, download=self.download,
+        return privacy_config(self.categories, **self.dynamic, cache_root=self.cache_root, download=self.download,
                               overrides=self.overrides)
 
     def evaluate(self, result: Result) -> Decision:
@@ -58,7 +67,7 @@ class PatronusPrivacy(TextGuardrail):
                 if not candidate.mutable:
                     # Provider artifacts such as signed reasoning cannot be changed safely.
                     return Decision(Outcome.BLOCK, self.code("not_mutable"), {"payload_path": candidate.path})
-                # Mask every finding the scanner reports, also from categories `scanner-config` added.
+                # Personal data, secrets and mGLiNERx's findings, also when `scanner-config` added their category.
                 masked = redact(candidate.text, report, replacement=self.replacement)
                 payload, changed = project_text(payload, candidate.path, masked), True
         if not found:

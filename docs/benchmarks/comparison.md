@@ -146,11 +146,12 @@ and similar numbers without a field name next to them):
   Presidio tuned leads unless the bare-format rules are on.
 
 **Names, places, organisations** are not part of L1; Ark finds them with the optional L3 model
-(`dynamic-pii`, GLiNER, `max_level="L3"`), compared with Presidio's spaCy NER (`en_core_web_lg`;
+(`dynamic-pii`, `max_level="L3"`), compared with Presidio's spaCy NER (`en_core_web_lg`;
 tuned adds `de_core_news_lg`). F1 in % over PERSON, LOCATION and ORGANIZATION, measured on
-2026-11-05:
+2026-11-05 with GLiNER small v2.5 (edge), the `dynamic-pii` model before mGLiNERx; these numbers
+are not yet measured again with mGLiNERx:
 
-| Test data | Language | Ark L1 + GLiNER | Presidio default | Presidio tuned |
+| Test data | Language | Ark L1 + GLiNER (previous model) | Presidio default | Presidio tuned |
 | --- | --- | ---: | ---: | ---: |
 | Public PII corpora | English | **54.7** | 30.2 | 30.2 |
 | Public PII corpora | German | **44.0** | 7.4 | 27.5 |

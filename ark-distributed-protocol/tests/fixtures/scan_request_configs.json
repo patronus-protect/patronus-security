@@ -2,6 +2,7 @@
   "_comment": "Request `config` objects of POST /v1/scan. ark-api and ark-coordinator must both accept every `accepted` entry and refuse every `refused` entry (the protocol crate and the worker test both read this file).",
   "accepted": [
     {},
+    {"gates": {"models": {"l1_model:injection": false}, "conditional": [{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]}, "action": {"profile": {"detect_threshold": 6.0}}}]}},
     {"categories": ["injection", "dlp"], "max_level": "l2"},
     {"max_level": "L1", "gates": {"l1": true, "l2": false, "l3": false}},
     {"max_level": "3", "ntdb_operating_point": "best-promote", "metadata": {"tenant": "a"}},
@@ -90,7 +91,7 @@
     {"gates": {"l3_policy": {"pipelines": {"": {}}}}},
     {"gates": {"l3_policy": {"pipelines": {"injection": {"execution": "representative"}}}}},
     {"gates": {"l3_policy": {"pipelines": {"injection": {"max_cluster_size": 0}}}}},
-    {"gates": {"conditional": [{"level": "l1", "when": {"metadata": {"path": "a", "exists": true}}}]}},
+    {"gates": {"conditional": [{"level": "l1", "when": {"metadata": {"path": "a", "exists": true}}, "action": "cancel_l3"}]}},
     {"gates": {"conditional": [{"level": "l3", "pipeline": "injection", "when": {"metadata": {"path": "a", "exists": true}}, "l3_policy": {"min_cluster_similarity": 1.5}}]}},
     {"categories": ["pii"], "dynamic_pii": {"labels": ["person"]}}
   ]

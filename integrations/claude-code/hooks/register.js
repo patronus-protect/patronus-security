@@ -54,7 +54,7 @@ export function register(on, { privacy }) {
   on("session.append", async ($, e, next) => {
     // Notices never reach the model, and a queued prompt has been through prompt.submit.
     if (e.door === "notice" || e.door === "queue") return next(e);
-    const { content } = await ask($, "row", { door: e.door, name: e.message.name, tool: e.origin.tool, content: e.message.content });
+    const { content } = await ask($, "row", { door: e.door, name: e.message.name, content: e.message.content });
     return next(content ? { ...e, message: { ...e.message, content } } : e);
   }).catch(($, e, next) => (next.called ? next(e) : next({ ...e, message: { ...e.message, content: withheld(e.message.content, failed(next)) } })));
 

@@ -407,15 +407,15 @@ def test_minimal_map_is_valid():
     assert entity_map.dynamic_pii_labels() == {"person": "entity.person_name"}
 
 
-def test_checked_in_map_maps_the_gliner_labels_of_the_ner_benchmark():
+def test_checked_in_map_maps_the_dynamic_pii_labels_of_the_ner_benchmark():
     entity_map = MODULE.load()
     sys.path.insert(0, str(ROOT / "python"))
-    from patronus_ark.gliner_category_map import GLINER_LABELS
+    from patronus_ark.dynamic_pii_labels import DYNAMIC_PII_LABELS
 
     labels = entity_map.dynamic_pii_labels()
     assert {labels[label] for label in ("person", "organization", "location")} == {
         "entity.person_name", "entity.organization", "entity.location"}
-    assert set(labels) <= set(GLINER_LABELS)  # canonical runtime label names, no typos
+    assert set(labels) <= set(DYNAMIC_PII_LABELS)  # canonical runtime label names, no typos
     assert all(entity_map.scope(entity_id) == "semantic" for entity_id in labels.values())
 
 

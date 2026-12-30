@@ -32,7 +32,6 @@
         "privacy_classes": "${user_config.privacy_classes}",
         "security_classes": "${user_config.security_classes}",
         "injection_cuts": "${user_config.injection_cuts}",
-        "shell_clear": "${user_config.shell_clear}",
         "wolf": "${user_config.wolf}",
         "moderation_classes": "${user_config.moderation_classes}",
         "tiger_guard": "${user_config.tiger_guard}"
@@ -80,12 +79,6 @@
         "wolf",
         "wolf_hard"
       ]
-    },
-    "shell_clear": {
-      "type": "string",
-      "title": "Security: shell output",
-      "description": "At the fast cuts, the score up to which shell output passes without Wolf, up to 3, or off",
-      "default": "0"
     },
     "wolf": {
       "type": "boolean",

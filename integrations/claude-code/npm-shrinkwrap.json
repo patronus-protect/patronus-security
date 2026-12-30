@@ -9,7 +9,7 @@
       "version": "0.1.0",
       "license": "MIT",
       "dependencies": {
-        "@patronus-protect/ark-core": "^0.2.1"
+        "@patronus-protect/ark-core": "^0.2.2"
       },
       "devDependencies": {
         "@types/node": "^24.0.0",
@@ -20,24 +20,24 @@
       }
     },
     "node_modules/@patronus-protect/ark-core": {
-      "version": "0.2.1",
-      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core/-/ark-core-0.2.1.tgz",
-      "integrity": "sha512-3PDP+ka1ntw+TtnDK5j8ATK7fBwKho82poiSRTyNqmiNf4ylfqpqphpvR8x0Y+LPZESnwtIJTQNiwtBrxX4qjA==",
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core/-/ark-core-0.2.2.tgz",
+      "integrity": "sha512-5mY1q0IPF8ixdvpb08BxABEHVeBwzS6ks4zP+08ajeLg67c85Xm257JBUA622EpDxJSEdZSnGBnyWAtEcsvgKg==",
       "license": "MIT OR Apache-2.0",
       "engines": {
         "node": ">=20"
       },
       "optionalDependencies": {
-        "@patronus-protect/ark-core-darwin-arm64": "0.2.1",
-        "@patronus-protect/ark-core-linux-arm64-gnu": "0.2.1",
-        "@patronus-protect/ark-core-linux-x64-gnu": "0.2.1",
-        "@patronus-protect/ark-core-win32-x64-msvc": "0.2.1"
+        "@patronus-protect/ark-core-darwin-arm64": "0.2.2",
+        "@patronus-protect/ark-core-linux-arm64-gnu": "0.2.2",
+        "@patronus-protect/ark-core-linux-x64-gnu": "0.2.2",
+        "@patronus-protect/ark-core-win32-x64-msvc": "0.2.2"
       }
     },
     "node_modules/@patronus-protect/ark-core-darwin-arm64": {
-      "version": "0.2.1",
-      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-darwin-arm64/-/ark-core-darwin-arm64-0.2.1.tgz",
-      "integrity": "sha512-uo32ZqJ179USpnxoiTct5dP3VdCwaV3hZDYaYkstEP9pMFAb5hsUSdDZ52qkcjOyL01gLp+ngZVY8fWkta6rYw==",
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-darwin-arm64/-/ark-core-darwin-arm64-0.2.2.tgz",
+      "integrity": "sha512-ht/k+gWj3+lSbboZPFpVD7epwM8mucFPkLjgkdNR/rh95ZnaF+jY44Plj7wv3a6q9olcsfaIVrMWkMO4a5OfuA==",
       "cpu": [
         "arm64"
       ],
@@ -51,9 +51,9 @@
       }
     },
     "node_modules/@patronus-protect/ark-core-linux-arm64-gnu": {
-      "version": "0.2.1",
-      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-linux-arm64-gnu/-/ark-core-linux-arm64-gnu-0.2.1.tgz",
-      "integrity": "sha512-A3/K+9GFMxOTz9/lvPMx/HsSAUEIb5xGUi07ejn/wxwAgTzUkf24FpTEBhajZ8v4KPVbDWn/MBQr6UShRHPppA==",
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-linux-arm64-gnu/-/ark-core-linux-arm64-gnu-0.2.2.tgz",
+      "integrity": "sha512-Uzo48YIyEzB01NmAbCZV5wrFJ9elRZR28aLrxqhEzrt+nc+b4b0o07eMeX5Hsq0il4k95MmxGVZvKSPMXsCOdQ==",
       "cpu": [
         "arm64"
       ],
@@ -70,9 +70,9 @@
       }
     },
     "node_modules/@patronus-protect/ark-core-linux-x64-gnu": {
-      "version": "0.2.1",
-      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-linux-x64-gnu/-/ark-core-linux-x64-gnu-0.2.1.tgz",
-      "integrity": "sha512-X01vO0ERBblkbUpTpzXs7ZO8vybjNdxKazaJDm4WPNrMEjsQag1aW/wTD06j3R9tHAlTlaMQhtcg2ZfbA6OA6A==",
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-linux-x64-gnu/-/ark-core-linux-x64-gnu-0.2.2.tgz",
+      "integrity": "sha512-gXz1BiGXmWEndi6GT4T/RGxmLozwBY77fE1PHCOIOiH7pDO4zBffME7011rmoAU+Hv39A6YfAm4YhFp31TJzow==",
       "cpu": [
         "x64"
       ],
@@ -89,9 +89,9 @@
       }
     },
     "node_modules/@patronus-protect/ark-core-win32-x64-msvc": {
-      "version": "0.2.1",
-      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-win32-x64-msvc/-/ark-core-win32-x64-msvc-0.2.1.tgz",
-      "integrity": "sha512-6TJcRfHi64Zet45H/zjfy9PIz6pEKXv3IlE6ifX7B1sMgKfeii+PdFGEkXVyx5rQrHNfO4lMRwT3cqcTDyvm8w==",
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/@patronus-protect/ark-core-win32-x64-msvc/-/ark-core-win32-x64-msvc-0.2.2.tgz",
+      "integrity": "sha512-w/ZOARivvGEC/J3Wzb8k1SKwcbQJ9gczLin7ddgNiHVqnwpXTdJ80dCtP6T81anacgyF2rIfoFg/hbFpRVUnLQ==",
       "cpu": [
         "x64"
       ],

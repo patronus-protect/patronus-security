@@ -91,6 +91,66 @@ def test_categories_and_replacement_follow_the_valves():
     assert "<" in body["messages"][3]["content"]
 
 
+def test_what_dynamic_labels_find_is_masked_too(monkeypatch):
+    """Without the model: the rules' findings, reported as mGLiNERx reports its own."""
+    rules = PRIVACY.Scanner(PRIVACY.privacy_config())
+
+    class Dynamic:
+        def __init__(self, config):
+            assert "dynamic_pii" in config["categories"]
+
+        def scan(self, text, **kwargs):
+            report = rules.scan(text, **kwargs)
+            return {**report, "native": [{**r, "category": "dynamic-pii"} for r in report["native"]]}
+
+    monkeypatch.setattr(PRIVACY, "Scanner", Dynamic)
+    flt = PRIVACY.Filter()
+    flt.valves.dynamic_labels = "person"
+    body = run(flt.request(chat()))
+    assert body["messages"][1]["content"][0]["text"] == "Mail me at [EMAIL]"
+
+
+def test_dynamic_valves_reach_the_scanner_configuration():
+    flt = PRIVACY.Filter()
+    assert "dynamic_pii" not in flt._scanner_config()
+    flt.valves = flt.Valves(pii=False, dlp=False, dynamic_labels="person, street address",
+                            dynamic_experts="A,F", dynamic_threshold=0,
+                            dynamic_label_thresholds='{"street address": 0.7}')
+    config = flt._scanner_config()
+    assert config["categories"] == ["dynamic_pii"]
+    assert config["dynamic_pii"] == {
+        "labels": ["person", "street address"], "experts": ["A", "F"], "threshold": 0,
+        "label_thresholds": {"street address": 0.7}}
+
+
+@pytest.mark.parametrize("valves, reason", [
+    ({"dynamic_experts": "A"}, "needs `labels`"),
+    ({"dynamic_threshold": 0, "pii": False, "dlp": False}, "needs `labels`"),
+    ({"dynamic_label_thresholds": '{"person": 0.7}'}, "needs `labels`"),
+    ({"dynamic_labels": "person", "dynamic_label_thresholds": "person=0.7"}, "Expecting value"),
+    ({"dynamic_labels": "person", "dynamic_label_thresholds": "[0.7]"}, "dynamic valves"),
+])
+def test_dynamic_valves_that_cannot_be_used_stop_the_request_with_the_reason(valves, reason):
+    flt = PRIVACY.Filter()
+    flt.valves = flt.Valves(**valves)
+    with pytest.raises(Exception, match=f"Patronus Privacy could not use .*{reason}"):
+        run(flt.request(chat()))
+
+
+def test_after_a_model_that_did_not_load_the_old_valves_mask_again(monkeypatch):
+    """The filter kept the old configuration but no scanner, and then let every text pass."""
+    flt = PRIVACY.Filter()
+    run(flt.request(chat()))
+    with monkeypatch.context() as patch:
+        patch.setattr(PRIVACY, "Scanner", lambda config: (_ for _ in ()).throw(OSError("no network")))
+        flt.valves.replacement, flt.valves.scanner_config = "<{label}>", '{"pii_mode": "strict"}'
+        with pytest.raises(OSError):
+            run(flt.request(chat()))
+    flt.valves.scanner_config = ""
+    body = run(flt.request(chat()))
+    assert body["messages"][1]["content"][0]["text"] == "Mail me at <EMAIL>"
+
+
 def test_a_tool_loop_scans_each_text_once():
     flt = PRIVACY.Filter()
     run(flt.request(chat()))

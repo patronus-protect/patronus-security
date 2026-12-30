@@ -78,10 +78,16 @@ def test_bundles_count_only_the_default_precision_graph():
     graphs = {
         asset.category: asset.source_path
         for asset in assets
-        if asset.level == "L3" and asset.source_path.endswith(".onnx") and asset.category != "Injection"
+        if asset.level == "L3"
+        and asset.source_path.endswith(".onnx")
+        and asset.category not in {"Injection", "DynamicPii"}
     }
+    # mGLiNERx has only FP16 graphs: the shared one and both graphs of each of its ten experts.
+    mglinerx = [asset.source_path for asset in assets
+                if asset.category == "DynamicPii" and asset.source_path.endswith(".onnx")]
+    assert mglinerx[0] == "onnx/fp16/model.onnx"
+    assert len(mglinerx) == 21
     assert graphs == {
-        "DynamicPii": "model_int4_embeddings_int8.onnx",
         "SensitiveDocument": "onnx/int8_int4_embeddings/model.onnx",
         "Routing": "onnx/int8_int4_embeddings/model.onnx",
         "UnsafeAction": "onnx/int8_int4_embeddings/model.onnx",

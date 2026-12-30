@@ -1,17 +1,11 @@
 use patronus_ark::GatewayConfig;
 use patronus_ark::{ScanRequest, ScanRequestOptions};
 use std::collections::HashMap;
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-#[cfg(unix)]
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
-#[cfg(unix)]
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use patronus_ark::{
-    assets::DYNAMIC_PII_ASSET, DynamicPiiConfig, QueuedSecurityEvent, SecurityGateway,
-    SecurityLevelReadiness, SecurityRequestCompletion, SecurityRequestState,
+    DynamicPiiConfig, QueuedSecurityEvent, SecurityGateway, SecurityLevelReadiness,
+    SecurityRequestCompletion, SecurityRequestState,
 };
 
 use patronus_ark_core::{
@@ -130,12 +124,15 @@ fn the_removed_execution_gate_is_refused_with_its_migration() {
     }
 }
 
-/// A gateway whose conditional gates add `gate` on `dynamic-pii`.
+/// A gateway whose conditional gates add `gate` on `dynamic-pii`, over an empty model cache, so a
+/// started dynamic PII job finds no model.
 fn gated_gateway(gate: serde_json::Value) -> SecurityGateway {
     let mut config = GatewayConfig::new(
         vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
         SecurityLevel::L3,
     );
+    config.core.cache_root =
+        Some(std::env::temp_dir().join(format!("ark-dynamic-pii-no-model-{}", std::process::id())));
     let gate: ConditionalPipelineGate = serde_json::from_value(serde_json::json!({
         "level": "l3", "pipeline": "dynamic-pii", "when": gate
     }))
@@ -171,7 +168,7 @@ fn completion_for(gateway: &SecurityGateway, request_id: &str) -> SecurityReques
 }
 
 /// The conditional gates that replace `execution_gate` (`if_result_in`,
-/// `if_no_result`) skip or start GLiNER as it did. Without the GLiNER model a
+/// `if_no_result`) skip or start mGLiNERx as it did. Without the mGLiNERx model a
 /// started job degrades the request; a gated-off one leaves it complete.
 #[test]
 fn conditional_gates_skip_or_enqueue_dynamic_pii_deterministically() {
@@ -274,49 +271,20 @@ fn l2_gateway_does_not_run_l3_only_pipeline() {
         .is_empty());
 }
 
-/// A temporary model directory linking the GLiNER Edge bundle of
-/// `PATRONUS_TEST_GLINER_DIR`; removed on drop. The model tests are ignored by
-/// default and run where the bundle is at hand (`cargo test -- --ignored`).
-#[cfg(unix)]
-struct GlinerModelDir {
-    path: PathBuf,
-}
-
-#[cfg(unix)]
-impl GlinerModelDir {
-    fn new(name: &str) -> Self {
-        let bundle_source = std::env::var("PATRONUS_TEST_GLINER_DIR")
-            .expect("PATRONUS_TEST_GLINER_DIR must point to the Edge bundle");
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("{name}_{}_{}", std::process::id(), suffix));
-        let bundle_dir = DYNAMIC_PII_ASSET.spec.cache_dir(&path);
-        std::fs::create_dir_all(bundle_dir.parent().unwrap()).unwrap();
-        symlink(bundle_source, &bundle_dir).unwrap();
-        Self { path }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for GlinerModelDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
+/// A dynamic PII gateway over `categories` that downloads the public mGLiNERx bundle into the
+/// managed model cache when it is missing. The model tests are ignored by default; the nightly
+/// model job runs them (`cargo test -p patronus-ark --test dynamic_pii -- --ignored`).
+fn mglinerx_gateway(categories: Vec<SecurityCategory>) -> SecurityGateway {
+    let mut config = GatewayConfig::new(categories, SecurityLevel::L3);
+    config.core.download = patronus_ark_core::warmup::DownloadPolicy::Missing;
+    config.core.download_categories = Some(vec![SecurityCategory::DynamicPii]);
+    SecurityGateway::new(config).unwrap()
 }
 
 #[test]
-#[cfg(unix)]
-#[ignore = "requires PATRONUS_TEST_GLINER_DIR"]
-fn gliner_finds_person_organization_and_location_in_english_and_german() {
-    let model_dir = GlinerModelDir::new("patronus_dynamic_pii_entities_test");
-    let mut gateway = SecurityGateway::new({
-        let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
-        config.core.cache_root = Some(model_dir.path.clone());
-        config
-    })
-    .unwrap();
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn mglinerx_finds_person_organization_and_location_in_english_and_german() {
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::DynamicPii]);
     gateway
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: ["person", "organization", "location"]
@@ -374,26 +342,16 @@ fn gliner_finds_person_organization_and_location_in_english_and_german() {
         for entity in expected {
             assert!(
                 found.contains(entity),
-                "{text:?}: GLiNER missed {entity:?}, found {found:?}"
+                "{text:?}: mGLiNERx missed {entity:?}, found {found:?}"
             );
         }
     }
 }
 
 #[test]
-#[cfg(unix)]
-#[ignore = "requires PATRONUS_TEST_GLINER_DIR"]
-fn local_edge_bundle_runs_through_gateway_and_l3_worker() {
-    let model_dir = GlinerModelDir::new("patronus_dynamic_pii_test");
-    let mut gateway = SecurityGateway::new({
-        let mut config = GatewayConfig::new(
-            vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
-            SecurityLevel::L3,
-        );
-        config.core.cache_root = Some(model_dir.path.clone());
-        config
-    })
-    .unwrap();
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn the_bundle_runs_through_gateway_and_l3_worker() {
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii]);
     gateway
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: ["person", "organization", "location"]
@@ -504,19 +462,9 @@ fn local_edge_bundle_runs_through_gateway_and_l3_worker() {
 }
 
 #[test]
-#[cfg(unix)]
-#[ignore = "requires PATRONUS_TEST_GLINER_DIR"]
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
 fn hey_person_score_uses_the_stable_base_only_label_group() {
-    let model_dir = GlinerModelDir::new("patronus_dynamic_pii_hey_test");
-    let mut gateway = SecurityGateway::new({
-        let mut config = GatewayConfig::new(
-            vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
-            SecurityLevel::L3,
-        );
-        config.core.cache_root = Some(model_dir.path.clone());
-        config
-    })
-    .unwrap();
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii]);
     gateway
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: vec!["person".to_string()],
@@ -558,17 +506,9 @@ fn hey_person_score_uses_the_stable_base_only_label_group() {
 }
 
 #[test]
-#[cfg(unix)]
-#[ignore = "requires PATRONUS_TEST_GLINER_DIR"]
-fn warmed_gliner_single_scan_excludes_warmup_from_latency() {
-    let model_dir = GlinerModelDir::new("patronus_dynamic_pii_latency_test");
-
-    let mut gateway = SecurityGateway::new({
-        let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
-        config.core.cache_root = Some(model_dir.path.clone());
-        config
-    })
-    .unwrap();
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn warmed_mglinerx_single_scan_excludes_warmup_from_latency() {
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::DynamicPii]);
     gateway
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: ["person", "organization", "location"]
@@ -593,16 +533,59 @@ fn warmed_gliner_single_scan_excludes_warmup_from_latency() {
     let result = results
         .iter()
         .find(|result| result.category == "dynamic-pii")
-        .expect("warmed GLiNER scan must return a Dynamic PII result");
+        .expect("warmed mGLiNERx scan must return a Dynamic PII result");
 
     eprintln!(
-        "GLiNER single scan: warmup_ms={warmup_ms:.2} (excluded), inference_ms={:.2}, wall_ms={scan_wall_ms:.2}",
+        "mGLiNERx single scan: warmup_ms={warmup_ms:.2} (excluded), inference_ms={:.2}, wall_ms={scan_wall_ms:.2}",
         result.duration_ms
     );
     assert_eq!(result.class_name, "entities");
     assert!(
         scan_wall_ms < 1_000.0,
-        "warmed GLiNER single scan took {scan_wall_ms:.2} ms; warmup took {warmup_ms:.2} ms and was excluded"
+        "warmed mGLiNERx single scan took {scan_wall_ms:.2} ms; warmup took {warmup_ms:.2} ms and was excluded"
+    );
+}
+
+/// mGLiNERx opens on the worker's `execution_backend` with its `onnx_runtime` options, as Core's
+/// scanner opens it: a GPU backend this build has no provider for fails the warmup instead of
+/// running on the CPU with ONNX Runtime's defaults.
+#[test]
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn mglinerx_opens_on_the_workers_backend() {
+    let mut config = GatewayConfig::new(vec![SecurityCategory::DynamicPii], SecurityLevel::L3);
+    config.core.download = patronus_ark_core::warmup::DownloadPolicy::Missing;
+    config.core.download_categories = Some(vec![SecurityCategory::DynamicPii]);
+    config.core.execution_backend = patronus_ark_core::ExecutionBackend::Gpu;
+    let mut gateway = SecurityGateway::new(config).unwrap();
+    let error = gateway.warmup().unwrap_err().to_string();
+    assert!(error.contains("GPU"), "{error}");
+}
+
+/// A dynamic PII job stops at its inference budget (`timeout_ms`): a text of many windows ends
+/// with the deadline instead of running to its end.
+#[test]
+#[ignore = "downloads the public mGLiNERx model; the nightly model job runs it"]
+fn a_dynamic_pii_job_stops_at_its_inference_budget() {
+    let mut gateway = mglinerx_gateway(vec![SecurityCategory::DynamicPii]);
+    gateway
+        .set_dynamic_pii_config(DynamicPiiConfig {
+            labels: vec!["person".to_string()],
+            chunk_size_words: 4,
+            chunk_overlap_words: 1,
+            timeout_ms: 1,
+            timeout_per_chunk_ms: 1,
+            max_timeout_ms: 1,
+            ..DynamicPiiConfig::default()
+        })
+        .unwrap();
+    gateway.warmup().unwrap();
+    let text = "Jane Doe met John Smith in Berlin. ".repeat(60);
+    let request = gateway.enqueue(ScanRequest::new(text)).unwrap();
+    // Without the budget the job runs every window and completes.
+    let completion = completion_for(&gateway, &request);
+    assert!(
+        format!("{completion:?}").contains("scan deadline exceeded"),
+        "{completion:?}"
     );
 }
 
@@ -612,13 +595,15 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
         labels: vec!["person".to_string()],
         threshold: 0.6,
         label_thresholds: HashMap::from([("person".to_string(), 0.7)]),
+        experts: vec!["A".to_string(), "K".to_string(), "I".to_string()],
         timeout_ms: 7_000,
         max_timeout_ms: 30_000,
         ..DynamicPiiConfig::default()
     };
     let request: DynamicPiiRequestConfig = serde_json::from_value(serde_json::json!({
         "labels": ["street_address", "person", "street_address"],
-        "label_thresholds": {"street_address": 0.4}
+        "label_thresholds": {"street_address": 0.4},
+        "experts": ["K", "A", "K"]
     }))
     .unwrap();
 
@@ -633,6 +618,7 @@ fn request_config_replaces_entity_fields_and_keeps_gateway_limits() {
         config.label_thresholds,
         HashMap::from([("street_address".to_string(), 0.4)])
     );
+    assert_eq!(config.experts, ["K", "A"]);
     assert_eq!(config.timeout_ms, 7_000);
     assert_eq!(config.max_timeout_ms, 30_000);
     assert_eq!(config.max_text_bytes, base.max_text_bytes);
@@ -650,6 +636,14 @@ fn request_config_rejects_invalid_blocks() {
     assert!(resolve(serde_json::json!({"labels": ["person"], "timeout_ms": 1})).is_err());
     assert!(resolve(serde_json::json!({"labels": []})).is_err());
     assert!(resolve(serde_json::json!({"labels": ["person"], "threshold": 1.5})).is_err());
+    assert!(resolve(serde_json::json!({"labels": ["person"], "experts": ["Z"]})).is_err());
+    // The gateway loads no expert by default, so a request may name none.
+    assert!(resolve(serde_json::json!({"labels": ["person"], "experts": ["K"]})).is_err());
+    assert!(resolve(serde_json::json!({
+        "labels": ["person"],
+        "conditional_experts": [{"experts": ["K"], "when": {"pipeline": "dlp", "results": ["safe"]}}]
+    }))
+    .is_err());
     assert!(resolve(serde_json::json!({
         "labels": ["person"],
         "label_thresholds": {"city": 0.4}
@@ -703,11 +697,14 @@ fn request_config_applies_to_its_own_request_only() {
             threshold: None,
             label_thresholds: HashMap::new(),
             conditional_labels: Vec::new(),
+            experts: None,
+            conditional_experts: Vec::new(),
+            assignments: None,
             execution_gate: Default::default(),
         })
         .unwrap();
 
-    // Without the GLiNER model an enqueued dynamic-pii job degrades; a gated-off
+    // Without the mGLiNERx model an enqueued dynamic-pii job degrades; a gated-off
     // one leaves the request complete.
     let with_request_config = enqueue(Some(request));
     assert!(matches!(

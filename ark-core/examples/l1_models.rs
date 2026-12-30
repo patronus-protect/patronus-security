@@ -12,7 +12,7 @@
 use std::io::{self, BufRead, BufWriter, Write};
 
 use patronus_ark_core::{
-    cascade::{LongTextConfig, StageOutcome},
+    cascade::{L1Profile, LongTextConfig, StageOutcome},
     detectors::text::{l1_model::BUILTIN_L1_MODELS, L1ModelConfig, L1TextModel, SharedFacts},
 };
 use serde_json::{json, Map, Value};
@@ -44,7 +44,13 @@ fn main() -> io::Result<()> {
         let answers: Vec<_> = models
             .iter()
             .map(|(name, model)| {
-                let answer = model.evaluate_shared(&prepared, &shared, Vec::new(), &long_text);
+                let answer = model.evaluate_shared(
+                    &prepared,
+                    &shared,
+                    Vec::new(),
+                    &long_text,
+                    &L1Profile::NONE,
+                );
                 (*name, answer)
             })
             .collect();

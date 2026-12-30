@@ -21,6 +21,15 @@ pub const TOOL_REVISION: &str = "d8385890ce470da9f33cc1d17a4a4340f3b204b7";
 pub const TOOL_BLOCK_SHA256: &str =
     "0131ed5930a7f1113cbf3be23e7180a347856a4d7f048455ee27676d909f1c46";
 
+/// Orca Sonar Commander, the routing L1 model: one `orca-sonar` block file.
+pub const ORCA_MODEL: &str = "orca-sonar-commander";
+pub const ORCA_REPOSITORY: &str = "patronus-studio/orca-sonar-commander";
+pub const ORCA_REVISION: &str = "b2b711437a70ef9fef41954a5d81d4b227e0f6b3";
+/// sha256 of [`ORCA_REVISION`]'s `block.safetensors`, the one file Orca
+/// loads: any changed byte is a refused block.
+pub const ORCA_BLOCK_SHA256: &str =
+    "e85285403bd6bcfc45441059a3ea8dd1c6a66981e331e2857247ae633f5f0b4a";
+
 /// The file name of a block in its release repository.
 pub const BLOCK_FILE: &str = "block.safetensors";
 /// The release's `config.json` next to the block: it names the block and
@@ -40,8 +49,9 @@ pub struct BlockRelease {
     pub revision: &'static str,
     /// sha256 of the release's `block.safetensors`.
     pub sha256: &'static str,
-    /// The category whose `download_categories` entry gates the download.
-    pub category: SecurityCategory,
+    /// The category whose `download_categories` entry gates the download;
+    /// `None` for a model of no category (Orca), which `download` alone gates.
+    pub category: Option<SecurityCategory>,
 }
 
 /// Cat's pinned block.
@@ -51,7 +61,7 @@ pub const SHELL_BLOCK: BlockRelease = BlockRelease {
     repository: SHELL_REPOSITORY,
     revision: SHELL_REVISION,
     sha256: SHELL_BLOCK_SHA256,
-    category: SecurityCategory::ShellCommand,
+    category: Some(SecurityCategory::ShellCommand),
 };
 
 /// Husky's pinned block.
@@ -61,7 +71,17 @@ pub const TOOL_BLOCK: BlockRelease = BlockRelease {
     repository: TOOL_REPOSITORY,
     revision: TOOL_REVISION,
     sha256: TOOL_BLOCK_SHA256,
-    category: SecurityCategory::ToolCall,
+    category: Some(SecurityCategory::ToolCall),
+};
+
+/// Orca's pinned block.
+pub const ORCA_BLOCK: BlockRelease = BlockRelease {
+    label: "Orca",
+    kind: "orca-sonar",
+    repository: ORCA_REPOSITORY,
+    revision: ORCA_REVISION,
+    sha256: ORCA_BLOCK_SHA256,
+    category: None,
 };
 
 /// An explicit bundle directory or block file, else `layout` below the model
@@ -131,6 +151,11 @@ pub fn tool_block_path(root: &Path) -> PathBuf {
     join_relative(root, "tool_call/husky_tool_call_commander").join(BLOCK_FILE)
 }
 
+/// Orca's block file below a model cache root.
+pub fn orca_block_path(root: &Path) -> PathBuf {
+    join_relative(root, "routing/orca_sonar_commander").join(BLOCK_FILE)
+}
+
 /// `relative`, a `/`-separated cache layout path, below `root`. Joined one segment at
 /// a time, so the result uses the platform's separator (`\` on Windows) throughout.
 pub(crate) fn join_relative(root: &Path, relative: &str) -> PathBuf {
@@ -185,6 +210,14 @@ impl WarmupOptions {
         }
     }
 
+    /// The download policy for `release`'s block: its category's, or
+    /// `download` alone for a block of no category.
+    pub fn download_for_release(&self, release: &BlockRelease) -> DownloadPolicy {
+        release
+            .category
+            .map_or(self.download, |category| self.download_for(category))
+    }
+
     /// Refuse a zero download time budget.
     pub fn validate(&self) -> Result<(), ScanError> {
         if self.download_timeout_ms == 0 {
@@ -217,6 +250,14 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     if let Some(tiger) = config.active_tiger_guard() {
         prepare_tiger_guard_assets(tiger, options)?;
     }
+    #[cfg(feature = "wolf")]
+    if let Some(dynamic_pii) = config.active_dynamic_pii() {
+        prepare_mglinerx_assets(
+            config.cache_root.as_deref(),
+            &dynamic_pii.loaded_experts(),
+            options,
+        )?;
+    }
     // Cat and Husky only while the gates let them run, as the scanner loads them.
     let execution =
         crate::cascade::LayerExecution::with_gates(config.max_level, config.gates.clone());
@@ -226,6 +267,10 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     }
     if let Some(tool) = config.tool.as_ref().filter(|_| runs(TOOL_MODEL)) {
         prepare_tool_assets(tool, options)?;
+    }
+    // Orca only while routing is on and the gates let it run.
+    if config.routing.enabled && runs(ORCA_MODEL) {
+        prepare_orca_assets(&config.routing, options)?;
     }
     Ok(())
 }
@@ -331,6 +376,17 @@ pub fn prepare_tool_assets_with_progress(
     prepare_block(&path, &config.block_sha256, &TOOL_BLOCK, options, progress)
 }
 
+/// Fetch Orca's pinned block to `config`'s block path unless it already
+/// holds the block its pin names; an outdated block is replaced. `download`
+/// alone gates it: Orca belongs to no category.
+pub fn prepare_orca_assets(
+    config: &crate::detectors::orca::RoutingConfig,
+    options: &WarmupOptions,
+) -> Result<(), ScanError> {
+    let path = config.path(None).map_err(ScanError::Config)?;
+    prepare_block(&path, &config.block_sha256, &ORCA_BLOCK, options, None)
+}
+
 /// Make `path` the block `sha256` pins: kept when it already is, else
 /// `release`'s `config.json` and `block.safetensors` are fetched (the
 /// config next to the block) and the block is checked against `sha256`.
@@ -350,7 +406,7 @@ fn prepare_block(
         }
         return Ok(());
     };
-    if options.download_for(release.category) == DownloadPolicy::Never {
+    if options.download_for_release(release) == DownloadPolicy::Never {
         return Err(ScanError::Asset(format!(
             "{problem}; prepare it or enable download=missing"
         )));
@@ -478,8 +534,62 @@ pub fn prepare_tiger_guard_assets(
     )
 }
 
+/// Prepare mGLiNERx (dynamic PII) with `experts` below the model cache root `root`: its
+/// configs, tokenizer and shared graph and the graphs of `experts`, no other expert's
+/// ([`crate::mglinerx::files_for`]), downloaded under the policy of `dynamic_pii`.
+#[cfg(feature = "wolf")]
+pub fn prepare_mglinerx_assets(
+    root: Option<&Path>,
+    experts: &[String],
+    options: &WarmupOptions,
+) -> Result<PathBuf, ScanError> {
+    crate::mglinerx::MGLINERX.prepare(
+        &model_cache_root(root)?,
+        &crate::mglinerx::files_for(experts),
+        &crate::model_assets::PrepareOptions {
+            download: options.download_for(SecurityCategory::DynamicPii),
+            generate: true,
+            progress: None,
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    /// mGLiNERx's prepared files are its shared part and the configured experts' graphs: a
+    /// cache that holds those is complete, and one more expert needs its own graphs.
+    #[cfg(feature = "download")]
+    #[test]
+    fn mglinerx_needs_only_the_files_of_the_configured_experts() {
+        use crate::mglinerx::{files_for, MGLINERX};
+        let root =
+            std::env::temp_dir().join(format!("ark-core-mglinerx-files-{}", std::process::id()));
+        let dir = MGLINERX.cache_dir(&root);
+        for file in files_for(&["A".to_string()]) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        MGLINERX.mark_current(&dir).unwrap();
+        let config = |experts: serde_json::Value| -> super::ScannerConfig {
+            serde_json::from_value(serde_json::json!({
+                "categories": ["dynamic_pii"],
+                "cache_root": root,
+                "dynamic_pii": {"labels": ["person"], "experts": experts},
+            }))
+            .unwrap()
+        };
+        super::prepare_assets(&config(serde_json::json!(["A"]))).unwrap();
+        // A gated-off expert needs no files either.
+        let mut gated = config(serde_json::json!(["A", "K"]));
+        gated.gates = gated
+            .gates
+            .with_model(crate::mglinerx::expert_gate("K"), false);
+        super::prepare_assets(&gated).unwrap();
+        let error = super::prepare_assets(&config(serde_json::json!(["A", "K"]))).unwrap_err();
+        assert!(matches!(error, crate::ScanError::Asset(_)), "{error}");
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[cfg(all(feature = "download", unix, not(target_os = "macos")))]
     #[test]
@@ -528,6 +638,13 @@ mod tests {
                 .as_os_str()
         );
         assert_eq!(
+            orca_block_path(root).as_os_str(),
+            root.join("routing")
+                .join("orca_sonar_commander")
+                .join(BLOCK_FILE)
+                .as_os_str()
+        );
+        assert_eq!(
             join_relative(root, "a//b/").as_os_str(),
             root.join("a").join("b").as_os_str()
         );
@@ -563,6 +680,49 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("is not the pinned block"), "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn orca_block_downloads_by_download_alone() {
+        let root = std::env::temp_dir().join(format!("core-orca-pin-{}", std::process::id()));
+        let config = crate::detectors::orca::RoutingConfig {
+            enabled: true,
+            block_path: Some(orca_block_path(&root)),
+            ..Default::default()
+        };
+        let error = prepare_orca_assets(&config, &WarmupOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("holds no Orca block"), "{error}");
+        // `download_categories` names categories; Orca has none, so `download` alone gates it.
+        let only_shell = WarmupOptions {
+            download: DownloadPolicy::Missing,
+            download_categories: Some(vec![SecurityCategory::ShellCommand]),
+            ..WarmupOptions::default()
+        };
+        assert_eq!(
+            only_shell.download_for_release(&ORCA_BLOCK),
+            DownloadPolicy::Missing
+        );
+        assert_eq!(
+            only_shell.download_for_release(&SHELL_BLOCK),
+            DownloadPolicy::Missing
+        );
+        assert_eq!(
+            only_shell.download_for_release(&TOOL_BLOCK),
+            DownloadPolicy::Never
+        );
+        assert_eq!(
+            WarmupOptions::default().download_for_release(&ORCA_BLOCK),
+            DownloadPolicy::Never
+        );
+        // Routing off: warmup neither needs nor fetches the block.
+        prepare_assets(&ScannerConfig {
+            cache_root: Some(root.clone()),
+            ..ScannerConfig::default()
+        })
+        .unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -604,6 +764,7 @@ mod tests {
         };
         assert!(hex(SHELL_REVISION, 40) && hex(SHELL_BLOCK_SHA256, 64));
         assert!(hex(TOOL_REVISION, 40) && hex(TOOL_BLOCK_SHA256, 64));
+        assert!(hex(ORCA_REVISION, 40) && hex(ORCA_BLOCK_SHA256, 64));
     }
 
     #[cfg(feature = "wolf")]

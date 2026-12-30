@@ -48,6 +48,30 @@ In OpenCode 2:
 { "plugins": [{ "package": "@patronus-protect/opencode-privacy-pii-redaction", "options": { "classes": ["dlp"] } }] }
 ```
 
+## Mask names, addresses and more
+
+The rules find data with a fixed shape, such as email addresses. For names, addresses and other things
+without one, say what to look for in your own words:
+
+```json
+{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction", { "dynamicLabels": ["person", "street address"] }]] }
+```
+
+[mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your CPU, and `Jane Doe` reaches the model
+as `[PERSON_kfqt]`.
+
+| Option | |
+|---|---|
+| `dynamicLabels` | What to mask, up to 30 labels. Default none: mGLiNERx is neither downloaded nor loaded |
+| `dynamicExperts` | Specialists to load as well, `A` to `I` and `K`. Default none: the general model looks for every label. An expert helps with labels in its [list](https://huggingface.co/patronus-studio/mGLiNERx): `A` knows `person`, `F` knows `street address` |
+| `dynamicThreshold` | The lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by mistake |
+| `dynamicLabelThresholds` | The same per label, for example `{ "person": 0.7 }` |
+
+Choose narrow labels: broad ones, such as `organization` or `location`, also mask names in your code and file
+paths. The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while
+it is used. It reads every new text, in a thread of its own, so the model's answer starts later but OpenCode
+goes on.
+
 ## Limits
 
 - Images and other attached files are not read.

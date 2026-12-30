@@ -38,6 +38,23 @@ def serve(handler):
     return server, thread
 
 
+#: The experts the e2e worker loads (its `dynamic_pii` `experts` and `conditional_experts`) and a
+#: few of their BIO tags.
+LOADED_TAGS = {"A": {"person", "organization", "location"}, "K": {"occupation"}}
+
+
+def dynamic_pii_valid(block):
+    """The worker's check of a request's `dynamic_pii` block, as far as the smoke test asks it."""
+    if block is None:
+        return True
+    experts = set(block.get("experts", [])) | {
+        expert for rule in block.get("conditional_experts", []) for expert in rule["experts"]}
+    assignments = block.get("assignments", {})
+    return experts <= set(LOADED_TAGS) and all(
+        label in block["labels"] and assignment["tag"] in LOADED_TAGS.get(assignment["expert"], ())
+        for label, assignment in assignments.items())
+
+
 @pytest.fixture
 def start_peer():
     """Start a fake entrypoint: `workers` workers, answering from `level`; `fault` breaks one
@@ -79,8 +96,11 @@ def start_peer():
                     # As axum's body limit answers: plain text, not JSON.
                     return self.reply(413, b"Failed to buffer the request body: length limit exceeded")
                 categories = smoke.CATEGORIES if '"jailbreak"' in body else {"injection"}
-                parts = [(name, smoke.INJECTION in text) for name, text in
-                         multipart_parts(body, self.headers.get("Content-Type", "")) if name != "config"]
+                fields = multipart_parts(body, self.headers.get("Content-Type", ""))
+                config = json.loads(dict(fields).get("config", "{}"))
+                if not dynamic_pii_valid(config.get("dynamic_pii")) and fault != "dynamic_pii_unchecked":
+                    return self.reply(422, {"error": {"code": "invalid_config"}})
+                parts = [(name, smoke.INJECTION in text) for name, text in fields if name != "config"]
                 if fault == "one_job":
                     parts = parts[:1]
                 if self.path == "/v1/scan/sync":
@@ -173,6 +193,7 @@ def test_l1_only_smoke_passes_against_two_l1_workers(start_peer, tmp_path):
     ({"fault": "sync_outcome"}, "sync-injection: unexpected L1 decision"),
     ({"fault": "foreign_job_readable"}, "Another key could read"),
     ({"fault": "no_upload_limit"}, "above the upload limit was accepted"),
+    ({"fault": "dynamic_pii_unchecked"}, "dynamic_pii unknown expert"),
 ])
 def test_each_l1_only_check_fails_on_a_wrong_answer(start_peer, tmp_path, peer, message):
     result = run_l1_smoke(start_peer(**{"workers": 2, "level": "L1", **peer}), tmp_path)
@@ -239,7 +260,7 @@ def test_compose_isolates_internal_services_and_uses_registry_images():
         assert "/readyz" in str(services[name]["healthcheck"])
         assert services[name]["networks"] == ["workers", "l3_egress"]
         assert services[name]["environment"]["PATRONUS_WOLF_TRITON_URL"].endswith("private L4 Triton URL}")
-        assert services[name]["environment"]["PATRONUS_GLINER_TRITON_URL"].endswith("private L4 Triton URL}")
+        assert services[name]["environment"]["PATRONUS_MGLINERX_TRITON_URL"].endswith("private L4 Triton URL}")
     assert config["networks"]["l3_egress"] == {"external": True, "name": "ark-l3-egress"}
     assert all("0.0.0.0" not in port for port in services["entrypoint"]["ports"])
 

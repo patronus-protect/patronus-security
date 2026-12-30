@@ -15,10 +15,10 @@ export interface Settings {
    */
   injectionCuts: InjectionCuts;
   /**
-   * At the `fast` cuts, the score up to which the injection model clears shell output without Wolf
-   * Edge; unset: as for any other text. Above `SHELL_CLEAR_MAX` Ark Core refuses it.
+   * In front of Wolf Edge, Orca Sonar Commander tells the kind of each text (terminal output, code, web
+   * page, ...), and the injection model reads it with its module for that kind (Ark Core's `routing`).
    */
-  shellClear?: number;
+  routing: boolean;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -36,6 +36,17 @@ export interface Settings {
   cwd: string;
   /** What Privacy masks: `pii` (personal data) and `dlp` (secrets). */
   privacyCategories: PrivacyCategory[];
+  /**
+   * What Privacy also masks, in the user's words, such as `person` or `street address`: mGLiNERx finds it
+   * (Ark Core's `dynamic_pii`). Empty: mGLiNERx is neither downloaded nor loaded.
+   */
+  dynamicLabels: string[];
+  /** The mGLiNERx experts to load, `A` to `I` and `K`; empty: its general model alone. */
+  dynamicExperts: string[];
+  /** The lowest score that counts, 0 to 1; unset: Ark Core's default. */
+  dynamicThreshold?: number;
+  /** The lowest score per label, in place of `dynamicThreshold`. */
+  dynamicLabelThresholds: Record<string, number>;
   /** The attack classes Security blocks. */
   securityClasses: SecurityClass[];
   /** The classes Moderation blocks. */
@@ -53,8 +64,6 @@ export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
 export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard"] as const;
-/** Just below the lowest detect cut of the injection model (German, 3.42). */
-export const SHELL_CLEAR_MAX = 3;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
@@ -65,9 +74,10 @@ type Check = (typeof CHECKS)[number];
 export type ShellDecision = "allow" | "ask" | "block";
 
 export const DEFAULTS: Settings = {
-  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
+  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", routing: false, tigerGuard: true,
   modelDir: "", download: true, cwd: "",
   privacyCategories: [...PRIVACY_CATEGORIES],
+  dynamicLabels: [], dynamicExperts: [], dynamicLabelThresholds: {},
   // Exfiltration is off by default, as in Ark Core's presets: its model reports ordinary messages with an address too often.
   securityClasses: SECURITY_CLASSES.filter((c) => c !== "exfiltration"),
   moderationClasses: [...MODERATION_CLASSES],
@@ -114,6 +124,23 @@ export function parseScannerConfig(text: string): { overrides: Partial<Record<Ch
   return { overrides: parsed as Partial<Record<Check, Config>> };
 }
 
+/** `dynamicThreshold` from a number or a text; `undefined` when it is not set. */
+export function parseThreshold(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const score = typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
+  if (Number.isNaN(score)) throw new Error(`the lowest score "${String(value)}" is not a number from 0 to 1`);
+  return score;
+}
+
+/** `person=0.7` entries as `dynamicLabelThresholds`, for settings that take text only. */
+export function parseLabelThresholds(entries: readonly string[]): Record<string, number> {
+  return Object.fromEntries(entries.map((entry) => {
+    const [, label, score] = /^\s*(.*\S)\s*=\s*([\d.]+)\s*$/.exec(entry) ?? [];
+    if (!label || Number.isNaN(Number(score))) throw new Error(`"${entry}" is not a label with its lowest score, such as person=0.7`);
+    return [label, Number(score)];
+  }));
+}
+
 /** A text after a check: `text` is what may pass on, `found` what made it change. */
 export interface Checked {
   text: string;
@@ -146,6 +173,11 @@ export class Guard {
     if (threads !== undefined && !(Number.isInteger(threads) && threads > 0)) {
       throw new Error(`onnxThreads must be a positive whole number, not ${threads}`);
     }
+    const { dynamicLabels, dynamicExperts, dynamicThreshold, dynamicLabelThresholds } = this.settings;
+    // Ark Core would look for labels of its own then.
+    if (!dynamicLabels.length && (dynamicExperts.length || dynamicThreshold !== undefined || Object.keys(dynamicLabelThresholds).length)) {
+      throw new Error("dynamicExperts, dynamicThreshold and dynamicLabelThresholds need dynamicLabels: what to look for");
+    }
     const { overrides, error } = parseScannerConfig(this.settings.scannerConfig);
     this.overrides = overrides;
     this.configError = error;
@@ -164,8 +196,8 @@ export class Guard {
   }
 
   /** The scanner of one check; built on first use (loading its models), then shared. */
-  private scanner(name: Check, shellOutput = false): Scanner {
-    const config = this.config(name, shellOutput);
+  private scanner(name: Check): Scanner {
+    const config = this.config(name);
     const key = JSON.stringify(config);
     let scanner = scanners.get(key);
     if (!scanner) {
@@ -178,39 +210,35 @@ export class Guard {
   /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
   load(): void {
     for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
-    if (this.on("security") && this.settings.shellClear !== undefined) this.scanner("security", true);
     if (this.settings.shell) this.scanner("shell");
   }
 
   /** Whether a text check is on and has something to look for. */
   private on(name: "privacy" | "security" | "moderation"): boolean {
-    const classes = { privacy: this.settings.privacyCategories, security: this.settings.securityClasses,
+    const classes = { privacy: [...this.settings.privacyCategories, ...this.settings.dynamicLabels], security: this.settings.securityClasses,
       moderation: this.settings.moderationClasses }[name];
     return this.settings[name] && classes.length > 0;
   }
 
-  /**
-   * The Core configuration of one check: its classes and models, with `scannerConfig` laid over it.
-   * `shellOutput`: security for the output of a shell command, with `shellClear`.
-   */
-  config(name: Check, shellOutput = false): Config {
-    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, shellClear } = this.settings;
+  /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
+  config(name: Check): Config {
+    const { securityClasses: security, moderationClasses: moderation, injectionCuts: cuts, routing } = this.settings;
     const wolf = this.settings.wolf && security.includes("injection");
     // Ark Core refuses `cuts` without Wolf, so a `scannerConfig` that switches Wolf off drops them.
     const laid = mergeConfig({ max_level: "l3", wolf: {} }, this.overrides.security);
     const inFront = wolf && (laid.max_level ?? "l3") === "l3" && "wolf" in laid && laid.l3 !== false;
     // In front of Wolf Edge, the injection model uses `injectionCuts`; without Wolf, its own cuts.
-    const injection = { cuts, ...(shellOutput && cuts === "fast" && shellClear !== undefined ? { clear_threshold: shellClear } : {}) };
     const modules = (classes: readonly string[]) => Object.fromEntries(classes.map((c) =>
-      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && inFront ? injection : {}) } }]));
+      [c, { l1_model: { builtin: L1_MODEL[c] ?? c, ...(c === "injection" && inFront ? { cuts } : {}) } }]));
     let config: Config;
     switch (name) {
       case "privacy":
-        config = { categories: this.settings.privacyCategories };
+        config = { categories: this.settings.privacyCategories, ...this.dynamicPii() };
         break;
       case "security":
-        // Wolf Defender checks injections only.
+        // Wolf Defender checks injections only. Without it the injection model has no modules to route to.
         config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
+          ...(routing && inFront ? { routing: { enabled: true } } : {}),
           ...(wolf
             ? { max_level: "l3", wolf: { model: "edge", ...this.windows() }, download_categories: ["injection"] } : {}) };
         break;
@@ -226,25 +254,34 @@ export class Guard {
     return mergeConfig(config, this.overrides[name]);
   }
 
-  private detected(name: "security" | "moderation", text: string, shellOutput: boolean): string[] {
+  /** The part of Privacy's configuration that runs mGLiNERx; nothing without labels. */
+  private dynamicPii(): Config {
+    const { privacyCategories, dynamicLabels: labels, dynamicExperts: experts, dynamicThreshold: threshold,
+      dynamicLabelThresholds: label_thresholds } = this.settings;
+    if (!labels.length) return {};
+    return { categories: [...privacyCategories, "dynamic_pii"], ...this.models(),
+      dynamic_pii: { labels, experts, label_thresholds, ...(threshold !== undefined ? { threshold } : {}) } };
+  }
+
+  private detected(name: "security" | "moderation", text: string): string[] {
     // A line break at the end alone can turn a short harmless text into a finding.
-    const report: Report = this.scanner(name, shellOutput).scan(text.trim());
+    const report: Report = this.scanner(name).scan(text.trim());
     return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
   }
 
   private masked(text: string): Checked {
     const report: Report = this.scanner("privacy").scan(text);
     const found = [...new Set(report.native.flatMap((r) => r.evidence_spans.map((s) => s.label)))].sort();
-    // Every finding of the report, also from categories that scannerConfig added.
+    // Personal data, secrets and mGLiNERx's findings, also when scannerConfig added their category.
     const options = { replacement: this.settings.replacement };
     return { text: found.length ? redact(text, report, options) : text, found, blocked: false };
   }
 
   /** Withhold the text if a check finds something, else mask its personal data and secrets. */
-  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean, shellOutput = false): Checked {
+  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const found = this.detected(name, text, shellOutput);
+      const found = this.detected(name, text);
       if (found.length) return { text, found, blocked: true };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
@@ -276,8 +313,8 @@ export class Guard {
   }
 
   /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
-  toolResult(text: string, shellOutput = false): Checked {
-    return this.check(text, ["security"], true, shellOutput);
+  toolResult(text: string): Checked {
+    return this.check(text, ["security"], true);
   }
 
   /** The model's answer, before the user reads it. */

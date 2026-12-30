@@ -3,13 +3,15 @@
 # in front) and run smoke.py --l1-only, the coordinator's smoke.py, the checks that need Docker,
 # and a Redis and a worker outage against it.
 # Usage: run.sh IMAGE COORDINATOR_IMAGE   (images in the local Docker daemon, e.g. built with load: true)
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEPLOY=$(dirname "$HERE")
 E2E_DIR=$(mktemp -d)
-export E2E_DIR ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
+ORCA_BLOCK=$(cd "$DEPLOY/../.." && pwd)/ark-core/tests/fixtures/orca_synthetic.safetensors
+export E2E_DIR ORCA_BLOCK ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
 # compose.yaml requires these; the overlay publishes only loopback and runs no L3.
-export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid PATRONUS_GLINER_TRITON_URL=http://l3.invalid
+export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid PATRONUS_MGLINERX_TRITON_URL=http://l3.invalid
 compose=(docker compose -p ark-e2e -f "$DEPLOY/compose.yaml" -f "$HERE/compose.yaml" --profile local-redis)
 cleanup() {
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -18,8 +20,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "e2e: $*" >&2; "${compose[@]}" ps >&2 || true; exit 1; }
 
-secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
-digest() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+# shellcheck source=../lib.sh
+source "$DEPLOY/lib.sh"
 key_a=$(secret) key_b=$(secret) key_c=$(secret) cube_token=$(secret) worker_token=$(secret)
 printf '%s\n' "$key_a" > "$E2E_DIR/a.key"
 printf '%s\n' "$key_b" > "$E2E_DIR/b.key"
@@ -34,11 +36,23 @@ auth:
     # Key A without admin: true, for the /admin/reload check.
     - {name: e2e-non-admin, key_hash: "sha256:$(digest "$key_a")"}
 pipeline:
-  categories: [pii, dlp, injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration]
+  # dynamic-pii is L3-only: at max_level l1 its request blocks are checked, and mGLiNERx not loaded.
+  categories: [pii, dlp, injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration, dynamic-pii]
   max_level: l1
+  # The experts a request may choose: A, and K on an injection attack. B is configured but its
+  # gate switches it off, so it is not loaded.
+  models: {"mglinerx:B": false}
+  dynamic_pii:
+    labels: [person]
+    experts: [A, B]
+    conditional_experts: [{experts: [K], when: {pipeline: injection, classes: [attack]}}]
   # An empty model directory: a model the L1-only pipeline wanted would fail the start.
   cache_root: /tmp/no-models
   download: never
+  # Orca Sonar Commander with Core's synthetic block: every text routes as \`general\`. Orca runs
+  # only for a category whose L1 gates read the text kind: here injection's.
+  routing: {enabled: true, block_path: /etc/ark-api/orca.safetensors, block_sha256: "$(sha256sum < "$ORCA_BLOCK" | cut -d' ' -f1)"}
+  conditional: [{level: l1, pipeline: injection, when: {text_kind: [general]}}]
 YAML
 cat > "$E2E_DIR/entrypoint.yaml" <<YAML
 server: {bind: "0.0.0.0:8080", max_upload_mb: 1}
@@ -79,10 +93,10 @@ started=$(date +%s)
 echo "e2e: stack healthy after $(($(date +%s) - started)) s"
 
 smoke=(python3 "$DEPLOY/smoke.py" --url http://127.0.0.1:8080 --key-file "$E2E_DIR/a.key"
-       --other-key-file "$E2E_DIR/b.key")
+       --other-key-file "$E2E_DIR/b.key" --routing general)
 "${smoke[@]}" --l1-only --max-upload-mb 1 || fail "smoke.py --l1-only failed"
 python3 "$DEPLOY/../../ark-coordinator/deploy/smoke.py" --url http://127.0.0.1:8090 \
-  --key-file "$E2E_DIR/c.key" --refused-category dlp || fail "the coordinator's smoke.py failed"
+  --key-file "$E2E_DIR/c.key" --refused-category dlp --routing general || fail "the coordinator's smoke.py failed"
 
 # Workers publish no port, and a client on the entrypoint's public network reaches neither
 # their names nor their addresses.
@@ -103,6 +117,28 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
   --post-data "" http://127.0.0.1:8080/admin/reload 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1' \
   < "$E2E_DIR/a.key" || true)
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
+
+# Events of finished requests: a worker keeps the async ones the entrypoint follows, within
+# 64 MiB, and nothing of a sync scan once it answered. Asked from inside worker-1 with the
+# worker token on stdin. The stack is idle here, so only the sync scans below could add any.
+worker_status() {
+  # shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+  "${compose[@]}" exec -T worker-1 sh -c 'wget -q -O - --header "Authorization: Bearer $(cat)" \
+    http://127.0.0.1:8080/internal/status' <<< "$worker_token"
+}
+finished() { python3 -c 'import json, sys; f = json.load(sys.stdin)["finished_events"]
+assert 0 <= f["bytes"] <= 64 * 1024 * 1024, f
+print(f["requests"])'; }
+before_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+# shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
+"${compose[@]}" exec -T worker-1 sh -c 'token=$(cat); for i in 1 2 3 4 5; do
+  printf -- "--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nsync scan %s\r\n--b--\r\n" "$i" > /tmp/sync.body
+  wget -q -O /dev/null --header "Authorization: Bearer $token" \
+    --header "Content-Type: multipart/form-data; boundary=b" --post-file /tmp/sync.body \
+    http://127.0.0.1:8080/v1/scan/sync || exit 1
+done' <<< "$worker_token" || fail "sync scans on worker-1 failed"
+after_sync=$(worker_status | finished) || fail "worker-1 reports no bounded finished_events"
+[ "$after_sync" -le "$before_sync" ] || fail "worker-1 kept events of answered sync scans ($before_sync -> $after_sync)"
 
 # Outages. A worker killed under a queue of jobs: its running job fails as review, the rest
 # finish on the other. First, while both workers are in the pool. worker-1 runs on a tenth of a

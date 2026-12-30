@@ -624,6 +624,7 @@ fn run_with_model(
         Some(model),
         &crate::threat::NativeText::new(TEXT),
         &Default::default(),
+        &L1Profile::NONE,
         Vec::new,
     );
     cascade
@@ -875,6 +876,7 @@ fn every_escalation_signal_escalates() {
             Some(&model),
             &crate::threat::NativeText::new(crate::detectors::text::l1_model::test_model::TEXT),
             &Default::default(),
+            &L1Profile::NONE,
             Vec::new,
         );
         let signal = stage.escalation.expect("escalates");
@@ -1552,6 +1554,8 @@ fn run_modules(
                 host_ran: &[],
                 tokenizer,
                 token_offsets: offsets,
+                text_kind: None,
+                reads_results: false,
             },
             l2: &mut [],
             l3: Some(l3),
@@ -1562,6 +1566,154 @@ fn run_modules(
         &control,
     )
     .unwrap()
+    .0
+}
+
+#[test]
+fn without_configured_gates_the_default_gate_scores_a_text_with_the_module_of_its_kind() {
+    use crate::detectors::orca::TextKind;
+    use crate::detectors::text::{l1_model::tests::with_builtin_line_module, L1Cuts};
+    let module = SecurityCategory::Injection;
+    // No configured gate: the built-in module's default gate is the only one.
+    let mut gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({})).unwrap();
+    gates.cascade.set_l1_model(
+        module,
+        std::sync::Arc::new(with_builtin_line_module(L1Cuts::Fast)),
+    );
+    assert!(gates.conditional.is_empty());
+    assert_eq!(
+        serde_json::to_value(gates.cascade.default_l1_gates()).unwrap(),
+        serde_json::json!([{"level": "L1", "pipeline": "injection",
+                            "when": {"text_kind": ["terminal"]},
+                            "action": {"profile": {"module": "terminal"}},
+                            "l3_policy": null}])
+    );
+    let levels = LayerExecution::with_gates(SecurityLevel::L3, gates);
+    let engine = crate::native::NativeEngine::new(&[module]);
+    let text = "total 8\ndrwxr-xr-x 2 dev dev 4096 Dec 24 10:00 src\n";
+    let prepared = crate::threat::NativeText::new(text);
+    let control = ScanControl::default();
+    let native = engine
+        .scan_module(module, &prepared, levels.gates(), &control)
+        .unwrap();
+    let scored_with = |text_kind: Option<(TextKind, f64)>| {
+        let mut l3 = Modules {
+            attacks: Vec::new(),
+            passes: Vec::new(),
+        };
+        let (decisions, _) = run_cascade(
+            &levels,
+            &serde_json::Value::Null,
+            CascadeHost {
+                l1: L1Host {
+                    engine: &engine,
+                    host_ran: &[],
+                    tokenizer: None,
+                    token_offsets: &mut Vec::new(),
+                    text_kind,
+                    reads_results: false,
+                },
+                l2: &mut [],
+                l3: Some(&mut l3),
+            },
+            &prepared,
+            &[module],
+            &native,
+            &control,
+        )
+        .unwrap();
+        decisions[0].layers[0].details.get("module").cloned()
+    };
+    assert_eq!(
+        scored_with(Some((TextKind::Terminal, 0.9))),
+        Some(serde_json::json!("terminal"))
+    );
+    // Routing off, or a kind without a module: the model's own table.
+    assert_eq!(scored_with(None), None);
+    assert_eq!(scored_with(Some((TextKind::Code, 0.9))), None);
+}
+
+/// A host that reads the gate results (dynamic PII's conditional rules) gets the ones the gates
+/// read, without any gate: each module's answers at their level, and the module's own class only
+/// for a rule detection (`L1Stage::gate_results`), not for one by L3.
+#[test]
+fn a_host_reads_the_gate_results_the_gates_read_without_any_gate() {
+    let modules = [SecurityCategory::Injection, SecurityCategory::Jailbreak];
+    let levels = LayerExecution::with_gates(
+        SecurityLevel::L3,
+        serde_json::from_value(serde_json::json!({})).unwrap(),
+    );
+    let engine = crate::native::NativeEngine::new(&modules);
+    // Every module escalates: no rule finding and no clear cut.
+    let prepared = crate::threat::NativeText::new("Please summarize the meeting notes.");
+    let control = ScanControl::default();
+    let native = modules
+        .iter()
+        .flat_map(|&module| {
+            engine
+                .scan_module(module, &prepared, levels.gates(), &control)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let run = |reads_results: bool| {
+        let mut l3 = Modules {
+            attacks: vec![SecurityCategory::Injection],
+            passes: Vec::new(),
+        };
+        run_cascade(
+            &levels,
+            &serde_json::Value::Null,
+            CascadeHost {
+                l1: L1Host {
+                    engine: &engine,
+                    host_ran: &[],
+                    tokenizer: None,
+                    token_offsets: &mut Vec::new(),
+                    text_kind: None,
+                    reads_results,
+                },
+                l2: &mut [],
+                l3: Some(&mut l3),
+            },
+            &prepared,
+            &modules,
+            &native,
+            &control,
+        )
+        .unwrap()
+    };
+    let (decisions, results) = run(true);
+    assert_eq!(
+        (decisions[0].outcome, decisions[0].decided_by),
+        (StageOutcome::Detected, Stage::L3)
+    );
+    let at = |pipeline: &str, class: &str| {
+        results
+            .iter()
+            .filter(|result| result.pipeline == pipeline && result.class_name == class)
+            .map(|result| result.level)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at("injection", "attack"), [SecurityLevel::L3]);
+    assert_eq!(at("jailbreak", "benign"), [SecurityLevel::L3]);
+    assert!(at("injection", "injection").is_empty(), "{results:?}");
+    let classes = crate::dynamic_pii::classes_by_pipeline(&results);
+    assert!(classes["injection"].contains(&"attack".to_string()));
+    assert_eq!(
+        classes["injection"]
+            .iter()
+            .filter(|class| *class == "attack")
+            .count(),
+        1
+    );
+    // Without gates and a host that reads them, L1 builds none; the later answers still come.
+    let (_, unread) = run(false);
+    assert!(
+        unread
+            .iter()
+            .all(|result| result.level == SecurityLevel::L3),
+        "{unread:?}"
+    );
 }
 
 #[test]
@@ -1780,6 +1932,8 @@ fn l1s_rule_detection_joins_the_gate_results_under_its_module() {
                 host_ran: &[],
                 tokenizer: None,
                 token_offsets: &mut Vec::new(),
+                text_kind: None,
+                reads_results: false,
             },
             &prepared,
             &modules,
@@ -1830,7 +1984,7 @@ fn rules_a_host_producer_detected_need_no_chunks() {
         .unwrap();
     let engine = crate::native::NativeEngine::new(&[]);
     let mut offsets = Vec::new();
-    let decisions = run_cascade(
+    let (decisions, _) = run_cascade(
         &levels,
         &serde_json::Value::Null,
         CascadeHost {
@@ -1839,6 +1993,8 @@ fn rules_a_host_producer_detected_need_no_chunks() {
                 host_ran: &modules,
                 tokenizer: Some(&Words),
                 token_offsets: &mut offsets,
+                text_kind: None,
+                reads_results: false,
             },
             l2: &mut [],
             l3: None,

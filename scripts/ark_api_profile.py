@@ -36,7 +36,7 @@ MODEL_GATES = {
     "native:mcp_runtime_risk": False,
     "native:mcp_policy": False,
     "native:pii": True,
-    "gliner_small-v2.5-edge": True,
+    "mglinerx": True,
     "sensitive_document": True,
     "orca-sonar-document-classifier": True,
     "unified-v3-threat": True,

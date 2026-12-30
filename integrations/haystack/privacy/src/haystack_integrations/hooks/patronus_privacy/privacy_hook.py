@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: MIT
 from collections import Counter
 from collections.abc import Sequence
-from typing import Any, ClassVar, Literal, get_args
+from typing import Any, ClassVar, Literal, Unpack, get_args
 
 from haystack.core.serialization import default_to_dict
 from haystack.dataclasses import ChatMessage, ChatRole
 
-from haystack_integrations.common.patronus_privacy import DEFAULT_CATEGORIES, DEFAULT_REPLACEMENT, Finder
+from haystack_integrations.common.patronus_privacy import (
+    DEFAULT_CATEGORIES,
+    DEFAULT_REPLACEMENT,
+    DynamicSettings,
+    Finder,
+)
 from haystack_integrations.common.patronus_privacy.shared.hook import ErrorAction, MessageHook, Verdict, check_choice
 
 PrivacyAction = Literal["redact", "block", "stop"]
@@ -71,6 +76,7 @@ class PatronusPrivacyHook(MessageHook):
         block_message: str = _DEFAULT_BLOCK_MESSAGE,
         scanner_config: dict[str, Any] | None = None,
         timeout_ms: int | None = None,
+        **dynamic: Unpack[DynamicSettings],
     ) -> None:
         """
         :param categories: What to find: `"pii"` (personal data) and `"dlp"` (secrets). Both by default.
@@ -86,12 +92,15 @@ class PatronusPrivacyHook(MessageHook):
             other value replaces it. `None`: the defaults.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
             (`on_error`). `None`: no limit.
-        :raises ValueError: If `categories` is empty or unknown, or an action or `on_error` value is unknown.
+        :param dynamic: `dynamic_labels` and the other settings of `DynamicSettings`: what else to find, with the model
+            mGLiNERx. None by default.
+        :raises ValueError: If `categories` is empty or unknown, an action or `on_error` value is unknown, or an expert
+            or a threshold is given without `dynamic_labels`.
         """
         for action in (label_actions or {}).values():
             check_choice("action", action, get_args(PrivacyAction))
         super().__init__(on_error=on_error, block_message=block_message)
-        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms)
+        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms, **dynamic)
         self.label_actions = dict(label_actions or {})
 
     def warm_up(self) -> None:

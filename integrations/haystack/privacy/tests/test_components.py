@@ -8,9 +8,12 @@ from haystack_integrations.components.preprocessors.patronus_privacy import (
     PatronusDocumentCleaner,
     PatronusTextCleaner,
 )
+from haystack_integrations.hooks.patronus_privacy import PatronusPrivacyHook
 
 TEXT = "Mail jane.doe@example.com, password=hunter22"
 STRICT_PII = {"pii_mode": "strict"}
+DYNAMIC = {"dynamic_labels": ["person"], "dynamic_experts": ["A"], "dynamic_threshold": 0.0,
+           "dynamic_label_thresholds": {"person": 0.7}}
 
 
 def test_text_cleaner_masks_personal_data_and_secrets():
@@ -26,6 +29,43 @@ def test_text_cleaner_masks_only_the_chosen_category_with_the_chosen_replacement
 def test_categories_added_by_scanner_config_are_masked_too():
     cleaner = PatronusTextCleaner(categories=["pii"], scanner_config={"categories": ["pii", "dlp"]})
     assert cleaner.run(texts=[TEXT])["texts"] == ["Mail [EMAIL], password=[CREDENTIAL]"]
+
+
+def test_what_dynamic_labels_find_is_masked_too(monkeypatch):
+    # Without the model: the rules' findings, reported as mGLiNERx reports its own.
+    cleaner = PatronusTextCleaner()
+    scan = cleaner._finder._detector.scan
+
+    def dynamic(text):
+        report = scan(text)
+        return {**report, "native": [{**result, "category": "dynamic-pii"} for result in report["native"]]}
+
+    monkeypatch.setattr(cleaner._finder._detector, "scan", dynamic)
+    assert cleaner.run(texts=[TEXT])["texts"] == ["Mail [EMAIL], password=[CREDENTIAL]"]
+
+
+@pytest.mark.parametrize("make", [
+    PatronusTextCleaner, PatronusDocumentCleaner, PatronusEntityExtractor, PatronusPrivacyHook])
+def test_dynamic_settings_reach_privacy_config_and_need_labels(make):
+    assert make(**DYNAMIC)._finder._detector.config == privacy_config(
+        labels=["person"], experts=["A"], threshold=0.0, label_thresholds={"person": 0.7})
+    only_labels = make(categories=[], dynamic_labels=["person"])
+    assert only_labels._finder._detector.config == privacy_config([], labels=["person"])
+    for name in ("dynamic_experts", "dynamic_threshold", "dynamic_label_thresholds"):
+        with pytest.raises(ValueError, match="labels"):
+            make(**{name: DYNAMIC[name]})
+    with pytest.raises(TypeError, match="dynamic_label"):  # a misspelt setting is not ignored
+        make(dynamic_label=["person"])
+
+
+@pytest.mark.parametrize("experts", [[], ["A"]])
+def test_mglinerx_masks_what_the_labels_name(model_dir, experts):
+    settings = {"dynamic_labels": ["person"], "dynamic_experts": experts, "scanner_config": {"cache_root": model_dir}}
+    text = "Jane Doe lives in Springfield, mail jane.doe@example.com"
+    assert PatronusTextCleaner(**settings).run(texts=[text])["texts"] == ["[person] lives in Springfield, mail [EMAIL]"]
+    (document,) = PatronusEntityExtractor(**settings).run(documents=[Document(content=text)])["documents"]
+    assert ("dynamic-pii", "person", "Jane Doe") in [
+        (e["category"], e["label"], text[e["start"]:e["end"]]) for e in document.meta["entities"]]
 
 
 @pytest.mark.parametrize("categories", [[], ["pii", "phi"]])
@@ -56,6 +96,7 @@ def test_entity_extractor_lists_findings_without_their_text():
 
 @pytest.mark.parametrize("component", [
     PatronusTextCleaner(categories=["dlp"], replacement="***"),
+    PatronusTextCleaner(**DYNAMIC),
     PatronusDocumentCleaner(categories=["pii"], scanner_config=STRICT_PII, timeout_ms=500),
     PatronusEntityExtractor(categories=["dlp"], scanner_config={"dlp_mode": "strict"}, timeout_ms=500),
 ])

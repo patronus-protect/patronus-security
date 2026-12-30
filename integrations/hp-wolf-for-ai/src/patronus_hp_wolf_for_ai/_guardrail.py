@@ -68,6 +68,9 @@ class Settings:
             raise self.error(key, "must be a non-empty list of names")
         return list(value)
 
+    def optional_strings(self, key: str) -> list[str] | None:
+        return self.strings(key, ()) if key in self.spec.settings else None
+
     def mapping(self, key: str) -> dict[str, Any] | None:
         value = self.spec.settings.get(key)
         if value is not None and not isinstance(value, Mapping):

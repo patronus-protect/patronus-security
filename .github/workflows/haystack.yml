@@ -77,7 +77,7 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: /home/runner/patronus-models
-          key: haystack-models-v1
+          key: haystack-models-v2
       - name: Tests
         env:
           PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && '/home/runner/patronus-models' || '' }}

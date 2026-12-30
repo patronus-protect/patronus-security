@@ -45,7 +45,7 @@ export class WorkerGuard {
   load = (): Promise<void> => this.call("load");
   pieces = (text: string): Promise<Piece[]> => this.call("pieces", text);
   input = (text: string): Promise<Checked> => this.call("input", text);
-  toolResult = (text: string, shellOutput: boolean): Promise<Checked> => this.call("toolResult", text, shellOutput);
+  toolResult = (text: string): Promise<Checked> => this.call("toolResult", text);
   answer = (text: string): Promise<Checked> => this.call("answer", text);
   command = (command: string, prior: object[]): Promise<ReturnType<Guard["command"]>> => this.call("command", command, prior);
 

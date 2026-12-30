@@ -12,7 +12,8 @@ use std::cell::OnceCell;
 use std::ops::Range;
 
 use super::{
-    heuristic_score, Cascade, HeuristicScore, L1Stage, LayerExecution, SecurityLevel, StageOutcome,
+    heuristic_score, Cascade, HeuristicScore, L1Profile, L1Stage, LayerExecution, SecurityLevel,
+    StageOutcome,
 };
 use crate::detectors::evidence::ranges_overlap;
 use crate::detectors::text::{Finding, SharedFacts};
@@ -214,7 +215,8 @@ impl Cascade {
     /// answer is [`chunk_answer`]'s; an escalation carries the byte ranges of
     /// `text` Wolf reads as its spans. Without `offsets` (Wolf's tokenizer
     /// does not read the text: a piece over 128 KiB without a space) the text
-    /// is one unsure chunk: Wolf reads all of it, as it would alone.
+    /// is one unsure chunk: Wolf reads all of it, as it would alone. The
+    /// model runs at the cuts `profile` sets over its own.
     #[allow(clippy::too_many_arguments)]
     pub fn l1_chunk_answer(
         &self,
@@ -224,6 +226,7 @@ impl Cascade {
         text: &str,
         offsets: Option<&[Range<usize>]>,
         results: &[NativeResult],
+        profile: &L1Profile,
         control: &ScanControl,
     ) -> Result<L1Stage, ScanError> {
         if !levels.allows_level(SecurityLevel::L1) {
@@ -253,8 +256,13 @@ impl Cascade {
             } else {
                 self.l1_off(module)
             };
-            Ok(
-                self.l1_model_stage(stage, model, &prepared, &SharedFacts::default(), || {
+            Ok(self.l1_model_stage(
+                stage,
+                model,
+                &prepared,
+                &SharedFacts::default(),
+                profile,
+                || {
                     findings
                         .get_or_init(|| {
                             own()
@@ -267,8 +275,8 @@ impl Cascade {
                         .iter()
                         .filter_map(|finding| finding_within(finding, &bytes))
                         .collect()
-                }),
-            )
+                },
+            ))
         })?;
         if let Some(signal) = answer.escalation.as_mut() {
             signal.spans = spans
@@ -336,6 +344,7 @@ mod tests {
                     &text,
                     Some(&offsets),
                     &[],
+                    &L1Profile::NONE,
                     &crate::ScanControl::default(),
                 )
                 .unwrap()
@@ -365,6 +374,7 @@ mod tests {
                     &text,
                     Some(&offsets),
                     &[],
+                    &L1Profile::NONE,
                     &crate::ScanControl::default(),
                 )
                 .unwrap()
@@ -404,6 +414,7 @@ mod tests {
                 &text,
                 Some(&offsets),
                 &[],
+                &L1Profile::NONE,
                 &control,
             )
         });
@@ -581,6 +592,7 @@ mod tests {
                 &text,
                 None,
                 &[],
+                &L1Profile::NONE,
                 &crate::ScanControl::default(),
             )
             .unwrap();
@@ -652,6 +664,7 @@ mod tests {
                     text,
                     Some(&offsets),
                     results,
+                    &L1Profile::NONE,
                     &crate::ScanControl::default(),
                 )
                 .unwrap();
@@ -709,25 +722,26 @@ mod tests {
                     text,
                     Some(&offsets),
                     &injection_results(text),
+                    &L1Profile::NONE,
                     &crate::ScanControl::default(),
                 )
                 .unwrap();
             // The rules run again on each chunk, as in the measurement.
-            let (mut rescanned, spans) =
-                chunk_answer(offsets.len(), |chunk| {
-                    let prepared = NativeText::new(&text[token_bytes(text, &offsets, chunk)]);
-                    let results = injection_results(prepared.text());
-                    let facts = SharedFacts::default();
-                    Ok(cascade.l1_scan_answer(
-                        &levels,
-                        module,
-                        true,
-                        results.iter(),
-                        &prepared,
-                        &facts,
-                    ))
-                })
-                .unwrap();
+            let (mut rescanned, spans) = chunk_answer(offsets.len(), |chunk| {
+                let prepared = NativeText::new(&text[token_bytes(text, &offsets, chunk)]);
+                let results = injection_results(prepared.text());
+                let facts = SharedFacts::default();
+                Ok(cascade.l1_scan_answer(
+                    &levels,
+                    module,
+                    true,
+                    results.iter(),
+                    &prepared,
+                    &facts,
+                    &crate::cascade::L1Route::DEFAULT,
+                ))
+            })
+            .unwrap();
             if let Some(signal) = rescanned.escalation.as_mut() {
                 signal.spans = spans
                     .into_iter()
@@ -776,6 +790,7 @@ mod tests {
                     text,
                     Some(&offsets),
                     &[],
+                    &L1Profile::NONE,
                     &crate::ScanControl::default(),
                 )
                 .unwrap();

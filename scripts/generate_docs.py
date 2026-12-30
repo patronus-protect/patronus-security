@@ -100,7 +100,7 @@ def parse_assets() -> list[Asset]:
     """The assets known from the source alone; the files of the NTDB L2 packages come
     from their manifests ([`ntdb_package_assets`])."""
     full_source = (ROOT / "rust/src/assets/specs.rs").read_text()
-    assets = _pipeline_bundle_assets(full_source, "DYNAMIC_PII_ASSET", "L3")
+    assets = _mglinerx_assets()
     assets.extend(_dedicated_l3_bundle_assets(full_source))
     assets.extend(_wolf_default_assets())
     assets.extend(_core_block_assets("ShellCommand", "SHELL", "shell_block_path"))
@@ -232,8 +232,41 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
     ]
 
 
-# The fp16 graphs of a bundle; one is loaded only with `PATRONUS_L3_PRECISION=fp16`.
-BUNDLE_FP16_GRAPHS = ("onnx/onnx_fp16/model_fp16.onnx", "onnx/fp16/model_fp16.onnx")
+MGLINERX_ENGINE = ROOT / "ark-core/src/mglinerx/engine.rs"
+
+
+MGLINERX_EXPERTS = ROOT / "ark-core/src/mglinerx/experts.json"
+
+
+def _mglinerx_assets() -> list[Asset]:
+    """Core's `mglinerx::FILES`: the support files, which dynamic PII always downloads, then the
+    BIO and fusion graph of each expert of `experts.json`, in its order, which it downloads only
+    for the experts its config switches on (none by default)."""
+    source = MGLINERX_ENGINE.read_text()
+    support = source.split("const SUPPORT_FILES: [&str; ", 1)[1].split("= [", 1)[1].split("];", 1)[0]
+    for constant, literal in re.findall(r'^const (\w+): &str = ("[^"\n]+");', source, re.M):
+        support = re.sub(rf"\b{constant}\b", literal, support)
+    experts = json.loads(MGLINERX_EXPERTS.read_text())["labels"]
+    graphs = [f"onnx/{kind}/{expert}.onnx" for expert in experts for kind in ("fp16", "fusion")]
+    _, repo, revision, destination = _model_spec("mglinerx::MGLINERX")
+    return [
+        Asset(
+            category="DynamicPii",
+            level="L3",
+            repo=repo,
+            revision=revision,
+            source_path=filename,
+            destination_path=f"{destination}/{filename}",
+            required=required,
+            bundle=True,
+        )
+        for files, required in ((re.findall(r'"([^"]+)"', support), True), (graphs, False))
+        for filename in files
+    ]
+
+
+# The fp16 graph of a bundle; it is loaded only with `PATRONUS_L3_PRECISION=fp16`.
+BUNDLE_FP16_GRAPHS = ("onnx/onnx_fp16/model_fp16.onnx",)
 
 
 def default_bundle_files(files: list[str]) -> list[str]:
@@ -398,7 +431,9 @@ def _spec_arguments(block: str) -> list[str]:
     """The resolved arguments of a block's `ModelSpec::new(...)`, or of the Core
     `model_assets::<NAME>` spec it names (`ModelSpec::new` or `ntdb_package`)."""
     core = re.search(r"model_assets::([A-Z0-9_]+)", block)
-    if core and "ModelSpec::new(" not in block:
+    if "mglinerx::MGLINERX" in block:
+        block = MGLINERX_ENGINE.read_text().split("pub const MGLINERX: ModelSpec =", 1)[1].split(";", 1)[0]
+    elif core and "ModelSpec::new(" not in block:
         registry = CORE_MODEL_ASSETS.read_text()
         block = registry.split(f"pub const {core.group(1)}: ModelSpec =", 1)[1].split(";", 1)[0]
     call = re.search(r"(?:ModelSpec::new|ntdb_package)\(", block)
@@ -1144,23 +1179,23 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "- `download: never` disables network downloads even when `download_categories` is set.",
         "- Existing cached assets are still used in offline mode.",
         "- `prepare_assets()` downloads and verifies configured model assets without initializing model runtimes.",
-        "- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, GLiNER) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.",
+        "- Asset preparation moves the weights of each downloaded ONNX graph (Wolf Defender, L3, mGLiNERx) into a data file next to it (`model.onnx.data`), once, so ONNX Runtime memory-maps them instead of copying them onto the heap. The weights are copied byte for byte; the rewrite is kept only when the downloaded file can be rebuilt from it exactly. The cache needs about as much disk space as before, since the graph file shrinks by what moves into the data file. Local Wolf bundles that Ark did not download are left as they are.",
         "- `asset_readiness()` verifies the local cache without downloading or warming models.",
         "- `warmup_from_local_assets()` initializes configured runtimes strictly from the local cache and has no download path.",
         "- `warmup()` remains the combined compatibility operation: asset preparation followed by offline runtime warmup.",
         "- If required assets are missing and downloads are disabled for that category, asset preparation fails; native scanners still run where available.",
         "- Failed downloads for required assets return an error from `prepare_assets()` and therefore from compatibility `warmup()`.",
-        "- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode, including Dynamic PII/GLiNER. Other values change only Wolf (see below); the other L3 models and GLiNER keep their quantized graph and Ark logs a warning once.",
+        "- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode. Other values change only Wolf (see below); the other L3 models keep their quantized graph and Ark logs a warning once. Dynamic PII's mGLiNERx has only FP16 graphs and always loads them.",
         "- PII is native L1-only and has no model assets.",
-        "- `dynamic-pii` is L3-only and requires the revision-pinned `gliner_small-v2.5-edge` bundle below the regular `cache_root` asset root.",
+        "- `dynamic-pii` is L3-only and requires the revision-pinned `mGLiNERx` bundle (its configs, tokenizer and shared FP16 graph, plus the two graphs of each expert the `dynamic_pii` config switches on; with `triton.mglinerx` set, no graph) below the regular `cache_root` asset root.",
         "- L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident. Any other value that is not whole seconds is a config error.",
         "- Set `HF_TOKEN` when a model repository requires authenticated or rate-limited Hugging Face access.",
         "",
         "## L3 Strategy",
         "",
-        "`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; GLiNER remains separate in both strategies.",
+        "`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; mGLiNERx (dynamic PII) remains separate in both strategies.",
         "",
-        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
+        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII loads the FP16 graphs of its separate mGLiNERx bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps Wolf Small's fp32 graph (the one Wolf on Triton needs, which the shipped server configs set) and its fp16 graph (`wolf.precision: fp16`, for Wolf on the worker's CPU). See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
         "",
         "The unified, routing and threat L3 bundles ship the same mmBERT `tokenizer.json` byte for byte. Patronus Ark downloads it once into `shared/tokenizer/` below the model cache, checks it against its pinned BLAKE3 digest and links it into each bundle directory, so the cache paths below stay valid. The sensitive document bundle keeps its own copy because its file sets a different maximum length.",
         "",
@@ -1180,7 +1215,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(
         [
             "",
-            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above).",
+            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above), and `dynamic-pii` counts mGLiNERx without experts: each expert its config switches on adds its two graphs.",
             "",
             "| Category | L1 required | L2 required | L3 required | Repositories |",
             "| --- | ---: | ---: | ---: | --- |",
@@ -1355,7 +1390,7 @@ def generate_rust_api_doc() -> str:
         ("ScannerConfig", f"{core}/struct.ScannerConfig.html", "patronus-ark-core", "pick categories, rules and Wolf options for a `Scanner`"),
         ("ScanReport", f"{core}/struct.ScanReport.html", "patronus-ark-core", "read the decision and the per-category results"),
         ("NativeResult", f"{core}/struct.NativeResult.html", "patronus-ark-core", "read the L1 findings and spans of a scan"),
-        ("redaction::redact", f"{core}/redaction/fn.redact.html", "patronus-ark-core", "mask the PII and DLP spans of a scan"),
+        ("redaction::redact", f"{core}/redaction/fn.redact.html", "patronus-ark-core", "mask the PII, DLP and dynamic PII spans of a scan"),
         ("cascade::ScanGateMatrix", f"{core}/cascade/struct.ScanGateMatrix.html", "patronus-ark-core", "set which layers run for which category"),
         ("cascade::ExternalL1Detector", f"{core}/cascade/trait.ExternalL1Detector.html", "patronus-ark-core", "plug your own L1 signal into the cascade"),
         ("detectors::tool::ToolAssessor", f"{core}/detectors/tool/struct.ToolAssessor.html", "patronus-ark-core", "check agent tool calls"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a gateway's config sets for Ark's own L3 models and GLiNER: the idle TTL of their
-//! sessions (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton servers of
-//! GLiNER and Lion Warden (`triton`). Each unset key reads its process-wide variable, so the
+//! What a gateway's config sets for Ark's own L3 models: the idle TTL of their sessions
+//! (`l3_ttl_secs`), the graph they load (`l3_precision`) and the Triton servers of mGLiNERx and
+//! Lion Warden (`triton`). Each unset key reads its process-wide variable, so the
 //! variables keep working and two gateways in one process can differ.
 use std::time::Duration;
 
@@ -9,11 +9,12 @@ use patronus_ark_core::wolf::TritonVars;
 
 use crate::{L3Precision, L3TritonConfig};
 
-/// GLiNER's Triton server (`triton.gliner`).
-pub(crate) const GLINER_TRITON: TritonVars = TritonVars {
-    key: "triton.gliner",
-    url: "PATRONUS_GLINER_TRITON_URL",
-    timeout_ms: "PATRONUS_GLINER_TRITON_TIMEOUT_MS",
+/// mGLiNERx's Triton server (`triton.mglinerx`), which serves its shared graph and the two
+/// graphs of each expert.
+pub(crate) const MGLINERX_TRITON: TritonVars = TritonVars {
+    key: "triton.mglinerx",
+    url: "PATRONUS_MGLINERX_TRITON_URL",
+    timeout_ms: "PATRONUS_MGLINERX_TRITON_TIMEOUT_MS",
     default_timeout_ms: 3_000,
 };
 
@@ -37,8 +38,7 @@ pub(crate) struct L3ModelSettings {
 impl L3ModelSettings {
     /// The idle TTL of a session: `l3_ttl_secs`, else `PATRONUS_L3_TTL_SECS`, else 300 s.
     pub(crate) fn ttl(&self) -> Result<Duration, String> {
-        self.ttl_secs
-            .map_or_else(super::onnx::l3_ttl, super::onnx::l3_ttl_from_key)
+        patronus_ark_core::l3_ttl(self.ttl_secs)
     }
 
     /// Whether the models load their fp16 graph: `l3_precision`, else
@@ -86,8 +86,8 @@ mod tests {
                 .env("PATRONUS_TEST_L3_SETTINGS", "1")
                 .env("PATRONUS_L3_TTL_SECS", "45")
                 .env("PATRONUS_L3_PRECISION", "fp16")
-                .env("PATRONUS_GLINER_TRITON_URL", "http://gliner.test")
-                .env_remove("PATRONUS_UNIFIED_TRITON_URL")
+                .env("PATRONUS_UNIFIED_TRITON_URL", "http://unified.test")
+                .env("PATRONUS_MGLINERX_TRITON_URL", "http://mglinerx.test")
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -96,19 +96,19 @@ mod tests {
         let unset = L3ModelSettings::default();
         assert_eq!(unset.ttl(), Ok(Duration::from_secs(45)));
         assert!(unset.fp16());
-        assert!(unset.triton.gliner.enabled(&GLINER_TRITON));
-        assert!(!unset.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(unset.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(unset.triton.mglinerx.enabled(&MGLINERX_TRITON));
 
         let mut set = L3ModelSettings {
             ttl_secs: Some(10),
             precision: Some(L3Precision::Quantized),
             ..Default::default()
         };
-        set.triton.gliner.url = Some(String::new());
-        set.triton.unified.url = Some("http://unified.test".into());
+        set.triton.unified.url = Some(String::new());
+        set.triton.mglinerx.url = Some(String::new());
         assert_eq!(set.ttl(), Ok(Duration::from_secs(10)));
         assert!(!set.fp16());
-        assert!(!set.triton.gliner.enabled(&GLINER_TRITON));
-        assert!(set.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(!set.triton.unified.enabled(&UNIFIED_TRITON));
+        assert!(!set.triton.mglinerx.enabled(&MGLINERX_TRITON));
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/pi-security",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Prompt injection and jailbreak protection for Pi: checks your messages and tool results, and blocks or asks about dangerous bash commands (rm -rf ~, curl | sh, force push, credential exfiltration) before they run. Local and offline, no API key.",
   "license": "MIT",
   "keywords": ["pi-package", "pi-extension", "pi", "pi-coding-agent", "prompt-injection", "jailbreak", "tool-poisoning", "bash", "dangerous-commands", "destructive-commands", "permission", "safety", "security", "agent-security", "ai-security", "llm-security", "guardrails", "offline", "patronus"],
@@ -14,6 +14,6 @@
     "prepack": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts"
   },
-  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.2" },
   "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
 }

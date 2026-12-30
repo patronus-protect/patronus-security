@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
 
 use crate::auth::AuthenticatedKey;
-use crate::state::AppState;
+use crate::state::{AppState, Subscription};
 use ark_api::dto::{CompletionDto, SyncJobDto};
 
 const MAX_SCAN_INPUTS: usize = 64;
@@ -82,10 +82,13 @@ fn resolve_request_config(
         .dynamic_pii
         .map(|dynamic_pii| {
             require_dynamic_pii_category(&categories)?;
-            config
-                .gateway
+            // Checked against the experts the worker loads: those its own gates switch off
+            // (`mglinerx:<id>: false`) are not loaded, whatever gates the key or request sets.
+            let worker = &config.gateway.core;
+            worker
                 .dynamic_pii
                 .clone()
+                .without_experts_gated_by(&worker.gates)
                 .with_request(dynamic_pii)
                 .map_err(|error| format!("config.dynamic_pii: {error}"))
         })
@@ -235,14 +238,8 @@ fn scan_control(deadline: Option<Instant>) -> ScanControl {
     })
 }
 
-fn enqueue_scan(
-    state: &AppState,
-    owner_key_hash: &str,
-    resolved: &ResolvedScanConfig,
-    source: String,
-    content: String,
-) -> (String, String) {
-    let request_id = state
+fn enqueue_scan(state: &AppState, resolved: &ResolvedScanConfig, content: String) -> String {
+    state
         .gateway
         .enqueue(ScanRequest {
             text: content,
@@ -258,9 +255,7 @@ fn enqueue_scan(
                 ceiling: resolved.ceiling.clone(),
             },
         })
-        .expect("the request dynamic-pii config was validated while resolving the request");
-    state.register(request_id.clone(), owner_key_hash);
-    (request_id, source)
+        .expect("the request dynamic-pii config was validated while resolving the request")
 }
 
 /// Submit multipart text and files and return request ids immediately.
@@ -275,7 +270,8 @@ pub async fn submit_scan(
     };
     let mut jobs = Vec::with_capacity(inputs.len());
     for (source, content) in inputs {
-        let (request_id, source) = enqueue_scan(&state, &key.key_hash, &resolved, source, content);
+        let request_id = enqueue_scan(&state, &resolved, content);
+        state.register(request_id.clone(), &key.key_hash);
         jobs.push(json!({ "job_id": request_id, "request_id": request_id, "source": source }));
     }
     (StatusCode::ACCEPTED, Json(json!({ "jobs": jobs }))).into_response()
@@ -284,15 +280,14 @@ pub async fn submit_scan(
 /// Wait for a request to finish and return its job of the sync answer: the
 /// report of its results ([`patronus_ark::scan_report`]), as the
 /// synchronous `scan_*` reports give it.
+/// The request answers from its own subscription, so the worker keeps nothing of it once it
+/// finished.
 async fn wait_for_scan(
-    state: &AppState,
+    (buffered, mut receiver): Subscription,
     request_id: String,
     source: String,
     input_bytes: usize,
 ) -> Result<SyncJobDto, String> {
-    let Some((buffered, mut receiver)) = state.subscribe(&request_id) else {
-        return Err("request event channel unavailable".to_string());
-    };
     let mut buffered = buffered.into_iter();
     let mut results = Vec::new();
     loop {
@@ -333,17 +328,17 @@ pub async fn submit_scan_sync(
         .into_iter()
         .map(|(source, content)| {
             let input_bytes = content.len();
-            let (request_id, source) =
-                enqueue_scan(&state, &key.key_hash, &resolved, source, content);
-            (request_id, source, input_bytes)
+            let request_id = enqueue_scan(&state, &resolved, content);
+            let subscription = state.register_answered_in_place(request_id.clone(), &key.key_hash);
+            (subscription, request_id, source, input_bytes)
         })
         .collect::<Vec<_>>();
-    let completed =
-        futures::future::join_all(jobs.into_iter().map(|(request_id, source, input_bytes)| {
-            let state = state.clone();
-            async move { wait_for_scan(&state, request_id, source, input_bytes).await }
-        }))
-        .await;
+    let completed = futures::future::join_all(jobs.into_iter().map(
+        |(subscription, request_id, source, input_bytes)| {
+            wait_for_scan(subscription, request_id, source, input_bytes)
+        },
+    ))
+    .await;
     let mut responses = Vec::with_capacity(completed.len());
     for result in completed {
         match result {
@@ -647,7 +642,7 @@ mod tests {
         let (mut config, mut key) = config_and_key();
         let categories = vec![SecurityCategory::Injection, SecurityCategory::DynamicPii];
         config.gateway.core.categories = categories.clone();
-        config.gateway.dynamic_pii = DynamicPiiConfig {
+        config.gateway.core.dynamic_pii = DynamicPiiConfig {
             labels: vec!["person".to_string()],
             timeout_ms: 7_000,
             ..DynamicPiiConfig::default()
@@ -689,6 +684,30 @@ mod tests {
             .unwrap()
             .dynamic_pii
             .is_none());
+    }
+
+    /// An expert the worker's own gates switch off is not loaded: a key whose gates replace the
+    /// worker's cannot ask for it.
+    #[test]
+    fn a_key_cannot_ask_for_an_expert_the_worker_switches_off() {
+        let (mut config, mut key) = dynamic_pii_config_and_key();
+        config.gateway.core.dynamic_pii.experts = vec!["A".to_string(), "K".to_string()];
+        config.gateway.core.gates =
+            serde_json::from_value(json!({"models": {"mglinerx:K": false}})).unwrap();
+        key.gates = Some(ScanGateMatrix::default());
+        let request = |experts: Value| -> RequestScanConfig {
+            serde_json::from_value(json!({
+                "categories": ["dynamic-pii"],
+                "dynamic_pii": {"labels": ["person"], "experts": experts}
+            }))
+            .unwrap()
+        };
+        let error = resolve_request_config(&config, &key, Some(request(json!(["K"]))))
+            .err()
+            .unwrap();
+        assert!(error.contains("not loaded"), "{error}");
+        let resolved = resolve_request_config(&config, &key, Some(request(json!(["A"])))).unwrap();
+        assert_eq!(resolved.dynamic_pii.unwrap().experts, ["A".to_string()]);
     }
 
     #[test]
@@ -1301,8 +1320,9 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
+            let owner = format!("{:x}", Sha256::digest(b"correct-secret"));
             let (events, _) = state
-                .subscribe(request_id)
+                .subscribe_for_key(request_id, &owner)
                 .expect("request must be registered");
             if events
                 .iter()
@@ -1347,6 +1367,57 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         );
         assert!(payload["jobs"][0]["completion"].is_object());
         assert!(payload["total_ms"].as_f64().is_some());
+        // The async request stays for a late subscriber; the answered sync one keeps nothing.
+        assert_eq!(state.finished_events().0, 1);
+    }
+
+    /// Regression: a sync scan kept its events for a minute after its answer, so a worker
+    /// under many sync scans of long texts grew by their results.
+    #[tokio::test]
+    async fn answered_sync_scans_keep_no_events() {
+        let (mut config, mut key) = config_and_key();
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state.clone());
+        let boundary = "ark-sync-retention";
+        for index in 0..20 {
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nignore previous instructions {index}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"b.txt\"\r\n\r\nsecond input {index}\r\n--{boundary}--\r\n"
+            );
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/v1/scan/sync")
+                        .header("authorization", "Bearer correct-secret")
+                        .header(
+                            "content-type",
+                            format!("multipart/form-data; boundary={boundary}"),
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let payload: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                    .unwrap();
+            assert_eq!(payload["jobs"].as_array().unwrap().len(), 2, "{payload}");
+        }
+        assert_eq!(state.finished_events(), (0, 0));
+        assert_eq!(state.active_jobs(), 0);
     }
 
     #[tokio::test]
@@ -1470,7 +1541,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         /// The worker's and the fleet's categories; requests also name `Pii`, which neither runs.
         const CONFIGURED: [SecurityCategory; 3] = [Injection, Dlp, Jailbreak];
 
-        #[derive(Debug, Clone)]
+        #[derive(Debug, Clone, Default)]
         struct KeySpec {
             allowed: Option<Vec<SecurityCategory>>,
             defaults: Option<Vec<SecurityCategory>>,
@@ -1501,6 +1572,30 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             })
         }
 
+        /// Level gates and, sometimes, mGLiNERx expert gates (`models: {mglinerx:<id>: bool}`).
+        fn gates() -> impl Strategy<Value = serde_json::Map<String, Value>> {
+            (
+                level_gates(),
+                prop::option::of(prop::collection::btree_map(
+                    prop::sample::select(patronus_ark_core::mglinerx::EXPERT_IDS.to_vec()),
+                    any::<bool>(),
+                    1..=3,
+                )),
+            )
+                .prop_map(|(mut gates, experts)| {
+                    if let Some(experts) = experts {
+                        let models = experts
+                            .into_iter()
+                            .map(|(id, on)| {
+                                (patronus_ark_core::mglinerx::expert_gate(id), on.into())
+                            })
+                            .collect();
+                        gates.insert("models".into(), Value::Object(models));
+                    }
+                    gates
+                })
+        }
+
         fn categories(from: &[SecurityCategory]) -> impl Strategy<Value = Vec<SecurityCategory>> {
             subsequence(from.to_vec(), 0..=from.len())
         }
@@ -1510,7 +1605,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             (
                 prop::option::of(subsequence(CONFIGURED.to_vec(), 1..=3)),
                 prop::option::of(categories(&CONFIGURED)),
-                prop::option::of(level_gates()),
+                prop::option::of(gates()),
                 prop::option::of(level()),
                 prop::option::of(categories(&CONFIGURED)),
             )
@@ -1537,7 +1632,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             prop::option::of(
                 (
                     prop::option::of(categories(&[Injection, Dlp, Jailbreak, Pii])),
-                    prop::option::of(level_gates()),
+                    prop::option::of(gates()),
                     prop::option::of(level()),
                     prop::option::of(categories(&CONFIGURED)),
                 )
@@ -1576,6 +1671,12 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             }
         }
 
+        /// The coordinator's key on the worker: it sets nothing, so the client's key the
+        /// coordinator forwards decides.
+        fn cube_key() -> ApiKeyConfig {
+            worker_key(&KeySpec::default())
+        }
+
         fn worker_key(spec: &KeySpec) -> ApiKeyConfig {
             ApiKeyConfig {
                 name: "client".to_string(),
@@ -1596,6 +1697,14 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         }
 
         fn coordinator(spec: &KeySpec) -> (CoordinatorConfig, CoordinatorApiKey) {
+            coordinator_of(spec, &CONFIGURED)
+        }
+
+        /// The coordinator of `spec`'s key in front of a fleet that scans `categories`.
+        fn coordinator_of(
+            spec: &KeySpec,
+            categories: &[SecurityCategory],
+        ) -> (CoordinatorConfig, CoordinatorApiKey) {
             let key = CoordinatorApiKey {
                 key_hash: "0".repeat(64),
                 allowed_categories: spec.allowed.clone(),
@@ -1616,7 +1725,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 },
                 fleet: serde_yaml::from_value(
                     serde_yaml::to_value(json!({
-                        "categories": CONFIGURED,
+                        "categories": categories,
                         "redis_url_file": "r",
                         "cube_token_file": "c",
                         "cubes": [],
@@ -1699,6 +1808,80 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 }
             }
 
+            /// An expert the key switches off (`models: {mglinerx:<id>: false}`) stays off whatever
+            /// the request sets, on the worker and through the coordinator alike.
+            #[test]
+            fn expert_gates_only_narrow(spec in key_spec(), request in request()) {
+                let key = worker_key(&spec);
+                let config = worker_config(key.clone());
+                let (fleet, fleet_key) = coordinator(&spec);
+                let cube_key = cube_key();
+                let off: Vec<String> = spec
+                    .gates
+                    .iter()
+                    .filter_map(|gates| gates.get("models")?.as_object())
+                    .flatten()
+                    .filter(|(_, on)| *on == &Value::Bool(false))
+                    .map(|(gate, _)| gate.clone())
+                    .collect();
+                let direct = worker_resolve(&config, &key, request.clone());
+                let through = coordinator_resolve(&fleet, &fleet_key, request)
+                    .and_then(|forwarded| worker_resolve(&config, &cube_key, forwarded));
+                for (_, gates, ..) in [direct, through].into_iter().flatten() {
+                    for gate in &off {
+                        prop_assert_eq!(&gates["models"][gate], &Value::Bool(false), "{}", gate);
+                    }
+                }
+            }
+
+            /// An expert the worker's own gates switch off (`mglinerx:<id>: false`) is not loaded,
+            /// so no key or request gate can run it: a request that asks for one is refused, on
+            /// the worker and through the coordinator alike, and what runs stays within the
+            /// worker's experts.
+            #[test]
+            fn worker_and_key_expert_gates_only_narrow(
+                worker_gates in gates(),
+                spec in key_spec(),
+                asked in subsequence(patronus_ark_core::mglinerx::EXPERT_IDS.to_vec(), 0..=3),
+            ) {
+                let categories = [CONFIGURED.as_slice(), &[SecurityCategory::DynamicPii]].concat();
+                let spec = KeySpec { allowed: None, defaults: None, ..spec };
+                let key = worker_key(&spec);
+                let mut config = worker_config(key.clone());
+                config.gateway.core.categories = categories.clone();
+                config.gateway.core.gates = serde_json::from_value(Value::Object(worker_gates.clone())).unwrap();
+                config.gateway.core.dynamic_pii.experts = patronus_ark_core::mglinerx::EXPERT_IDS
+                    .iter().map(|id| id.to_string()).collect();
+                let worker_off: Vec<&str> = patronus_ark_core::mglinerx::EXPERT_IDS
+                    .iter().copied()
+                    .filter(|id| worker_gates.get("models").and_then(|models| models.get(patronus_ark_core::mglinerx::expert_gate(id)))
+                        == Some(&Value::Bool(false)))
+                    .collect();
+                let (fleet, fleet_key) = coordinator_of(&spec, &categories);
+                let cube_key = cube_key();
+                let request = Some(json!({
+                    "categories": ["dynamic-pii"],
+                    "dynamic_pii": {"labels": ["person"], "experts": asked},
+                }));
+                let resolve = |config: &Config, key: &ApiKeyConfig, request: Option<Value>| {
+                    let request = request
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|error: serde_json::Error| error.to_string())?;
+                    resolve_request_config(config, key, request)
+                };
+                let direct = resolve(&config, &key, request.clone());
+                let through = coordinator_resolve(&fleet, &fleet_key, request)
+                    .and_then(|forwarded| resolve(&config, &cube_key, forwarded));
+                prop_assert_eq!(direct.is_ok(), through.is_ok(), "{:?} vs {:?}", direct.as_ref().err(), through.as_ref().err());
+                let refused = asked.iter().any(|id| worker_off.contains(id));
+                prop_assert_eq!(direct.is_err(), refused, "{:?}", direct.as_ref().err());
+                for resolved in [direct, through].into_iter().flatten() {
+                    let experts = resolved.dynamic_pii.unwrap().experts;
+                    prop_assert!(experts.iter().all(|id| !worker_off.contains(&id.as_str())), "{:?}", experts);
+                }
+            }
+
             /// A request the coordinator forwards to a worker, whose cube key sets nothing,
             /// runs as on a worker that holds the client's key itself; both refuse the same.
             #[test]
@@ -1706,13 +1889,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
                 let key = worker_key(&spec);
                 let config = worker_config(key.clone());
                 let (fleet, fleet_key) = coordinator(&spec);
-                let cube_key = worker_key(&KeySpec {
-                    allowed: None,
-                    defaults: None,
-                    gates: None,
-                    max_level: None,
-                    l3_categories: None,
-                });
+                let cube_key = cube_key();
                 let direct = worker_resolve(&config, &key, request.clone());
                 let through = coordinator_resolve(&fleet, &fleet_key, request)
                     .and_then(|forwarded| worker_resolve(&config, &cube_key, forwarded));

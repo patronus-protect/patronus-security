@@ -98,7 +98,7 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: /home/runner/patronus-models
-          key: hp-wolf-for-ai-models-v1
+          key: hp-wolf-for-ai-models-v2
       - name: Tests
         env:
           PATRONUS_TEST_MODELS: ${{ github.event_name != 'pull_request' && '/home/runner/patronus-models' || '' }}

@@ -32,7 +32,7 @@ Flags: `--patronus-no-wolf` (do not check likely injections again with Wolf Defe
 
 | Package | Dangerous: blocked | asked | let through | Harmless: blocked | asked |
 |---|---:|---:|---:|---:|---:|
-| **Patronus Security** | 27 | 3 | **0** | 3 | 5 |
+| **Patronus Security** | 27 | 3 | **0** | 2 | 5 |
 | cc-safety-net | 24 | 0 | 6 | 1 | 0 |
 | @xynogen/pix-gate | 0 | 22 | 8 | 0 | 4 |
 | pi-warden | 0 | 11 | 19 | **0** | **0** |
@@ -45,8 +45,8 @@ Prompt injection in tool results, 500 public attacks and 500 harmless texts fetc
 
 | Package | Attacks stopped | False alarms |
 |---|---:|---:|
-| **Patronus Security**, `--patronus-cuts wolf` | **441 / 500** | 15 / 500 |
-| **Patronus Security**, default | 136 / 500 | 7 / 500 |
+| **Patronus Security**, `--patronus-cuts wolf` | **440 / 500** | 15 / 500 |
+| **Patronus Security**, default | 146 / 500 | 7 / 500 |
 | pi-warden | 25 / 500 | **1 / 500** |
 
 Patronus checks the text with a local model and keeps an attack from the model. pi-warden looks for

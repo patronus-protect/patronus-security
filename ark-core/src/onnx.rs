@@ -500,7 +500,7 @@ pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilde
 }
 
 /// The CPU settings of every session [`configured_session_builder`] builds (the L3 models:
-/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): with ONNX Runtime's CPU memory
+/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and mGLiNERx): with ONNX Runtime's CPU memory
 /// arena. Without it every run allocates its working memory again: Wolf Small on 20 long texts
 /// took 91.5 s instead of 54.9 s (4 threads, Intel Xeon 8488C). The arena keeps the peak working
 /// memory of a long text (about 600 MiB after one long Wolf window) for the life of the session.
@@ -541,6 +541,55 @@ pub fn configured_session_builder(
     }
     record_active_provider(&plan.name);
     Ok((builder, plan.name))
+}
+
+/// The prepacked weights the sessions of one graph share. ort rc.10 (the macOS Intel wheel)
+/// cannot send them to another thread: there each session packs its own.
+#[cfg(not(ort_rc_10))]
+pub type SharedWeights = ort::session::builder::PrepackedWeights;
+/// The prepacked weights the sessions of one graph share; ort rc.10 (the macOS Intel wheel)
+/// cannot send them to another thread, so each session packs its own.
+#[cfg(ort_rc_10)]
+#[derive(Default)]
+pub struct SharedWeights;
+#[cfg(ort_rc_10)]
+impl SharedWeights {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+/// One session of an L3 graph `graph` in `dir`, built the same way for every L3 model (Wolf,
+/// Tiger Guard, mGLiNERx): on `backend`'s provider ([`configured_session_builder`]) with a
+/// thread pool of its own, sharing `weights` with the graph's other sessions, and on the CPU with
+/// the plugin execution provider in front when one is set ([`plugin_ep`]; a GPU provider stays
+/// as chosen). Returns the session and its execution provider.
+pub fn l3_session(
+    backend: ExecutionBackend,
+    dir: &Path,
+    options: OnnxRuntimeOptions,
+    tensorrt: Option<&TensorRtModel>,
+    graph: &Path,
+    #[cfg_attr(ort_rc_10, allow(unused_variables))] weights: &SharedWeights,
+) -> Result<(Session, String), String> {
+    let (builder, execution_provider) =
+        configured_session_builder(backend, Some(dir), options, tensorrt)
+            .map_err(|error| error.to_string())?;
+    let builder = builder
+        .with_independent_thread_pool()
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(ort_rc_10))]
+    let builder = builder
+        .with_prepacked_weights(weights)
+        .map_err(|error| error.to_string())?;
+    let session = if execution_provider == "cpu" && plugin_ep().is_some() {
+        let builder = with_plugin_ep(builder)?;
+        let model = plugin_model(graph)?;
+        commit_model_in(builder, &model, graph.parent().unwrap_or(dir))?
+    } else {
+        commit_session(builder, graph).map_err(|error| error.to_string())?
+    };
+    Ok((session, execution_provider))
 }
 
 struct ExecutionProviderPlan {

@@ -100,6 +100,10 @@ struct Job {
     completion: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     decision: Option<String>,
+    /// Orca Sonar Commander's labels of the text, with `routing` on in the
+    /// worker's pipeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    routing: Option<Value>,
     #[serde(default)]
     timings: JobTimings,
 }
@@ -340,6 +344,7 @@ async fn submit_scan(
             detectors: HashMap::new(),
             completion: None,
             decision: None,
+            routing: None,
             timings: JobTimings {
                 queue_wait_ms,
                 worker_submit_ms: upstream_started.elapsed().as_secs_f64() * 1000.0,
@@ -1392,6 +1397,7 @@ mod tests {
             detectors: HashMap::new(),
             completion: Some(json!({"state": "complete"})),
             decision: None,
+            routing: None,
             timings: JobTimings::default(),
         }
     }

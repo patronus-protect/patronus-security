@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use super::decision_cache::DecisionCache;
 use crate::{
-    assets::DYNAMIC_PII_ASSET,
     detectors::{
         shell::{
             Facts, ShellConfig, ShellContext, ShellPolicyConfig, ShellRiskPipeline, ShellVerdict,
@@ -653,7 +652,7 @@ pub struct SecurityGatewayCore {
     /// Request-independent configuration for the L3-only dynamic entity pipeline.
     dynamic_pii_config: Mutex<DynamicPiiConfig>,
     /// `l3_ttl_secs`, `l3_precision` and `triton`: what warmup loads Ark's own L3 models
-    /// and GLiNER with.
+    /// and mGLiNERx with.
     l3_models: crate::ml::l3_settings::L3ModelSettings,
     /// Core's `shell`: Cat's block (its path, unset: below the cache root,
     /// and the sha256 warmup accepts), user policies and allowlist;
@@ -692,6 +691,9 @@ pub struct SecurityGatewayCore {
     shell_command_pipeline: Option<ShellRiskPipeline>,
     /// Tool-call assessor (Husky), loaded from local assets during warmup.
     tool_call_assessor: Option<ToolAssessor>,
+    /// Orca Sonar Commander, the routing L1 model, loaded during warmup
+    /// while `routing` is on ([`Self::routing_configured`]).
+    orca: Option<Arc<patronus_ark_core::detectors::orca::OrcaBlock>>,
 
     request_counter: AtomicU64,
     requests: Arc<RequestRegistry>,
@@ -735,6 +737,7 @@ fn scan_result(
         },
         internal_l2_chunk_outputs: Vec::new(),
         module_decision: None,
+        routing: None,
     }
 }
 
@@ -746,7 +749,7 @@ pub(super) fn dynamic_pii_pending_result(execution: &ScanExecution) -> SecurityS
     };
     scan_result(
         SecurityCategory::DynamicPii,
-        DYNAMIC_PII_ASSET.spec.id,
+        patronus_ark_core::mglinerx::MGLINERX.id,
         result.clone(),
         vec![crate::pipeline::l3_pending_layer(&result, execution)],
     )
@@ -875,6 +878,7 @@ mod native_adapter_tests {
                 .clone()
                 .unwrap_or_default()
                 .execution
+                .pool
                 .parallel_windows
         );
         assert_eq!(SecurityGateway::new(config).unwrap().l3_threads(), 1);
@@ -977,9 +981,7 @@ impl SecurityGateway {
             ntdb_operating_point,
             onnx_batch_mode,
             queue_workers,
-            dynamic_pii,
             cache,
-            l3_ttl_secs,
             l3_precision,
             l3_threads,
             triton,
@@ -1021,9 +1023,9 @@ impl SecurityGateway {
             warmup,
             execution: Mutex::new(execution),
             external_l1: Mutex::new(HashMap::new()),
-            dynamic_pii_config: Mutex::new(dynamic_pii.validated()?),
+            dynamic_pii_config: Mutex::new(core.dynamic_pii.clone().validated()?),
             l3_models: crate::ml::l3_settings::L3ModelSettings {
-                ttl_secs: l3_ttl_secs,
+                ttl_secs: core.l3_ttl_secs,
                 precision: l3_precision,
                 triton,
             },
@@ -1042,6 +1044,7 @@ impl SecurityGateway {
             gates_at_own_cuts: OnceLock::new(),
             shell_command_pipeline: None,
             tool_call_assessor: None,
+            orca: None,
             request_counter: AtomicU64::new(1),
             requests,
             l3_worker,
@@ -1118,6 +1121,10 @@ impl SecurityGateway {
                 tool_call_configured && self.tool_call_assessor.is_none(),
                 patronus_ark_core::warmup::TOOL_MODEL,
             ),
+            (
+                self.routing_configured(&execution) && self.orca.is_none(),
+                patronus_ark_core::warmup::ORCA_MODEL,
+            ),
         ]
         .into_iter()
         .filter(|(unloaded, _)| *unloaded)
@@ -1131,7 +1138,10 @@ impl SecurityGateway {
         })
         .collect::<Vec<_>>();
         let l1 = if !execution.allows_level(SecurityLevel::L1)
-            || !(has_l1_category || shell_command_configured || tool_call_configured)
+            || !(has_l1_category
+                || shell_command_configured
+                || tool_call_configured
+                || self.routing_configured(&execution))
         {
             SecurityLevelReadiness::NotConfigured
         } else if !unloaded.is_empty() {
@@ -1201,7 +1211,7 @@ impl SecurityGateway {
         if self.categories.contains(&SecurityCategory::DynamicPii)
             && request_queue::dynamic_pii_runs(&execution)
         {
-            l3_models.push(DYNAMIC_PII_ASSET.spec.id);
+            l3_models.push(patronus_ark_core::mglinerx::MGLINERX.id);
         }
         let l3_failures = l3_models
             .iter()
@@ -1498,6 +1508,17 @@ impl SecurityGateway {
             .clone()
     }
 
+    /// The `dynamic-pii` settings of one request: `request` over the gateway's, choosing among
+    /// the experts the gateway loads. An expert its own gates switch off (`mglinerx:<id>`) is
+    /// not loaded and is refused, whatever gates the request sets.
+    pub fn dynamic_pii_request_config(
+        &self,
+        request: patronus_ark_core::DynamicPiiRequestConfig,
+    ) -> Result<DynamicPiiConfig, String> {
+        self.loaded_dynamic_pii(&self.scan_execution())
+            .with_request(request)
+    }
+
     /// Return the execution state that should be consumed by this scan,
     /// within the gateway's `max_level` and `l3_categories` (set on the
     /// stored execution once, at start).
@@ -1543,6 +1564,39 @@ impl SecurityGateway {
             && execution
                 .gates()
                 .allows_model(patronus_ark_core::warmup::SHELL_MODEL)
+    }
+
+    /// Whether Orca runs under `execution`, as in Core's scanner: `routing`
+    /// on, L1 and Orca's `models` gate on.
+    fn routing_configured(&self, execution: &ScanExecution) -> bool {
+        execution.routing().enabled
+            && execution.allows_level(SecurityLevel::L1)
+            && execution
+                .gates()
+                .allows_model(patronus_ark_core::warmup::ORCA_MODEL)
+    }
+
+    /// Orca for a request under `execution`: loaded, and its gates let it run.
+    pub(super) fn orca_for(
+        &self,
+        execution: &ScanExecution,
+    ) -> Option<&patronus_ark_core::detectors::orca::OrcaBlock> {
+        self.orca
+            .as_deref()
+            .filter(|_| self.routing_configured(execution))
+    }
+
+    /// Orca's block in Core's layout below `base_dir`, pinned to the config's sha256.
+    fn routing_config(
+        &self,
+        execution: &ScanExecution,
+        base_dir: &std::path::Path,
+    ) -> Result<patronus_ark_core::detectors::orca::RoutingConfig, String> {
+        let routing = execution.routing();
+        Ok(patronus_ark_core::detectors::orca::RoutingConfig {
+            block_path: Some(routing.path(Some(base_dir))?),
+            ..routing.clone()
+        })
     }
 
     fn level_enabled(&self, execution: &ScanExecution, level: SecurityLevel) -> bool {

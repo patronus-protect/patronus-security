@@ -39,25 +39,219 @@ does not read back.
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
+| `routing` | dict | Orca Sonar Commander, the routing L1 model: `enabled` (default `false`), optional `block_path` (the `orca-sonar` block file; unset: below `cache_root`), `block_sha256` (its pin; unset: the pin compiled in) and `min_confidence` (0.0 to 1.0, default `0.0`: below it a text's kind is `general`). On, it labels a text after the L1 rules and before the L1 models when a scanned category reads its labels (an L1 gate, a gate on the text kind at any level, or `sensitive_document`), L1 gates can pick the L1 models' cuts by the text's kind, and the report carries its labels as `routing` (see [Routing by text kind](#routing-by-text-kind)); its topics are the `sensitive_document` result ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)). Off, its block is neither downloaded nor loaded. In Ark it loads at warmup, and the old `sensitive_document` classifier no longer runs. | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
-| `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. | yes | yes |
+| `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
-| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
-| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
+| `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf and mGLiNERx included (default `"auto"`). | yes | yes |
+| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf and mGLiNERx included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
 | `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python; in an HTTP API worker one per CPU core the process may use, at most 16. | no | yes |
-| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
+| `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | yes | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
-| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
-| `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models and GLiNER: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
-| `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, GLiNER and a layered-exit package run one job at a time each. | no | yes |
-| `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, mGLiNERx) is evicted in Ark; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. The Core scanner checks the value and keeps mGLiNERx loaded. See [Config keys and variables](#config-keys-and-variables). | checked only | yes |
+| `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`; mGLiNERx (`dynamic-pii`) has only FP16 graphs and always loads them. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
+| `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, mGLiNERx and a layered-exit package run one job at a time each. | no | yes |
+| `triton` | dict | The Triton servers of mGLiNERx (`mglinerx`, for `dynamic-pii`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. The renamed key `gliner` is refused with its migration to `mglinerx`. | no | yes |
 | `extensions` | list of dicts | [Extensions](#extensions) that warmup fetches from a pinned Hugging Face repository, verifies and loads: each `repo` (`owner/name`), `revision` (commit, tag or branch) and `options` (passed to the extension unread). Default: none. | no | yes |
 | `licence_file` | path | The signed licence that must cover each of `extensions` ([Extensions](#extensions)). Required with extensions. Default: none. | no | yes |
+
+### Routing by text kind
+
+`routing: {"enabled": true}` runs Orca Sonar Commander on a scanned text whose categories read
+its labels: a category with an L1 gate (the default gates of the built-in L1
+modules count), a gate at any level whose `when` reads the text kind, or `sensitive_document`. A scan of other categories only (`pii`, say) does not run
+it and its report has no `routing`. Orca is a small
+n-gram model with linear heads and tree ensembles, without a transformer, and reads at most the
+first 7,000 characters. It runs on L1 after the rules (DLP, PII, secrets and the other heuristics)
+and before the L1 models, and it changes no rule result. The report then carries `routing`:
+
+```python
+{
+    "labels": {
+        "topics": ["finance"],          # the most likely topic and every other one over its threshold
+        "form": "message",              # the document type
+        "contains_document": False,     # whether a request carries a pasted document
+        "format": "email",              # the layout
+        "surface": "other",             # code, terminal, html or other
+        "markers": [],                  # diff, skill_file, tool_description, json, xml, csv
+    },
+    "p": {"topics": {...}, "form": 0.9887, "contains_document": 0.0253, "format": {...}, "surface": {...}},
+}
+```
+
+The default is off: then the block is neither downloaded nor loaded, and reports look as before.
+Its block (`patronus-studio/orca-sonar-commander`) downloads at warmup with `download: missing`,
+or place it with `routing.block_path`.
+
+**Text kinds.** The labels give every text one of five kinds:
+
+| Kind | From |
+| --- | --- |
+| `terminal` | `surface` `terminal` |
+| `code` | `surface` `code` |
+| `web` | `surface` `html` |
+| `documents` | `form` one of `contract_policy`, `financial_record`, `cv_resume`, `form`, `report_notes`, `publication`, `message` |
+| `general` | every other text |
+
+The surface counts first. The report shows the kind as `routing.text_kind` and the probability of
+the label it comes from as `routing.p.text_kind`. A kind whose label is less likely than
+`routing.min_confidence` is `general`.
+
+**Profiles per text kind.** [L1 conditional gates](#conditional-gates) read the kind with
+`{"text_kind": [...]}` and decide, per category, whether its L1 model runs and at which cuts. The
+rules always run. For example, run the injection L1 model at other cuts on terminal output and not
+at all on web pages:
+
+```python
+scanner = Scanner({
+    "routing": {"enabled": True, "min_confidence": 0.6},
+    "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+    "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"detect_threshold": 6.0, "clear_threshold": -3.0}}},
+        {"level": "L1", "pipeline": "injection", "when": {"not": {"text_kind": ["web"]}}},
+    ],
+})
+report = scanner.scan(text)
+```
+
+For a text Orca reads as terminal output, `report["routing"]` then holds `"text_kind": "terminal"`
+and `"profiles": {"injection": {"l1_model": true, "profile": {"detect_threshold": 6.0,
+"clear_threshold": -3.0}}}`; for a web page, `"profiles": {"injection": {"l1_model": false}}`.
+
+`routing.profiles` lists the categories whose L1 model the gates switched off (`l1_model: false`)
+or gave a profile; categories the gates left as they are do not appear. Ark Core ships no profiles
+yet: until they are measured, the defaults are the L1 models' own cuts for every kind. With
+routing off no text has a kind: an L1 gate that reads the text kind then does nothing (it neither
+stops a model nor sets a profile), so every L1 model runs as before.
+
+### Modules per text kind
+
+A profile can also switch a category's L1 model to a **module**: a second value table of the same
+model, trained for one text kind, that scores the same features (the text is read and hashed
+once, whatever table scores it) at its own cuts. Name the module under the model's `modules` and
+pick it with `"module"` in the profile of a gate whose `when` needs that kind:
+
+```python
+scanner = Scanner({
+    "routing": {"enabled": True},
+    "cascade": {"modules": {"injection": {"l1_model": {
+        "builtin": "instruction_injection",
+        "modules": {"terminal": {"path": "/models/injection-terminal.ftpack",
+                                 "sha256": "<sha256 of the file>"}},
+    }}}},
+    "conditional": [
+        {"level": "L1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+         "action": {"profile": {"module": "terminal"}}},
+    ],
+})
+```
+
+For terminal output the injection model then scores with the `terminal` table at its cuts; cuts the
+same profile sets apply over the module's. The layer of the L1 model shows the module in
+`details.module`, and `routing.profiles` shows `"profile": {"module": "terminal"}`. Every other
+text, and every text with routing off, scores with the model's own table as before.
+
+The config is refused when the category's L1 model has no module of that name, or when the gate's
+`when` can hold for another kind than the module's (it must be `{"text_kind": [<the module's
+kind>]}`, alone or in an `all`). A request whose `cascade` replaces the model keeps its gates; a
+module the new model lacks then scores with the model's own table. The `models` gate
+`l1_module:<category>` (for example `{"l1_module:injection": false}`) keeps a category's model on
+its own table; an API key that turns it off keeps it off for its requests.
+
+A module file is a packed model file (`ARKFT1\0\0`, a little-endian `u32` header length, a JSON
+header, then one little-endian `f64` per bucket) whose header has `"kind": "fasttext_module"`,
+`"format_version": 1`, the model's `name` in `base` and the module's `text_kind`, next to the
+model's own fields (`analyzer_func`, `hash`, `buckets`, `char_ngram_range`, `decision_rule`) and the
+module's `bias`, `thresholds` (`0_1pct_fpr`, `1pct_fpr`) and optional `language_thresholds`.
+A module may also carry `cut_sets`: cuts for the three ways the model runs in front of Wolf, by
+name (`wolf`, `wolf_hard`, `fast`), each with its own `thresholds` and optional
+`language_thresholds`. The module runs at the set named like the model's `cuts`, and at its own
+`thresholds` where it has no such set. Any other name is refused at load. The built-in modules
+carry no `language_thresholds`: each has one pair of cuts per set for every language of its kind.
+
+**In front of Wolf, a module reads the chunk line by line.** When the model reads Wolf's 512-token
+chunks (`cuts` `wolf`, `wolf_hard` or `fast`), a module decides each chunk in two parts:
+
+1. Detected: the score of the whole chunk is above the detect cut, as without a module.
+2. Clear: the **line bag** of the chunk is at or below the clear cut. The line bag is the highest
+   score of the chunk's lines, each line scored alone (lines without a word do not count). A chunk
+   of more than 64 lines is read in 64 blocks of the same number of consecutive lines (the last
+   block may be shorter).
+3. Everything else goes to Wolf.
+
+So one injected line in long benign output is not cleared, however much benign text is around
+it. The layer of the L1 model shows the line bag in `details.line_bag`. The model's own table
+(no module, routing off) reads whole chunks as before.
+
+**Built-in modules.** In front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), the built-in
+`instruction_injection` model also loads the modules that ship with Core, and each module comes
+with a default L1 profile gate for its text kind. For the terminal module it is:
+
+```json
+{"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
+ "action": {"profile": {"module": "terminal"}}}
+```
+
+With `routing.enabled`, these gates make each module score the texts of its kind at its own cuts.
+The default gates apply before the `conditional` gates you configure, so your profile gates apply
+over them (a gate's cuts over the module's; a gate's `"module"` replaces it). A module you
+configure under the same name replaces the shipped file. The `models` gate `l1_module:injection`
+off keeps the model on its own table. With routing off, or without Wolf behind the model, nothing
+changes.
+
+Terminal output, code and web pages each have their own module (`terminal`, `code`, `web`), and
+each module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`. Documents and general
+text keep the model's own table.
+
+Each module is the model trained again with benign text of its kind added. The modules take
+about 256 KiB of memory each.
+
+### Sensitive documents from Orca's topics
+
+With routing on, Ark Core also scans the category `sensitive_document`: which kind of document a
+text is. Its class comes from Orca's topics (`medical`, `hr`, `legal`, `finance`, `source_code`,
+`tech_ops`, `business_internal`, `personal`, `public_sector`, `education`, `marketing`, `other`),
+so it costs nothing beyond Orca's one pass. Without `routing.enabled` the config is refused.
+
+```python
+scanner = Scanner({
+    "categories": ["dlp", "pii", "sensitive_document"],
+    "routing": {"enabled": True},
+    "download": "missing",
+})
+scanner.warmup()
+report = scanner.scan("Mutual non-disclosure agreement between Example Corp and Sample Ltd. ...")
+document = next(r for r in report["native"] if r["category"] == "sensitive_document")
+print(document["class_name"], document["level"], document["model"])
+```
+
+The result has the shape of every classifier result ([result schema](result-schema.md)):
+
+- `class_name` is the most likely topic whose probability reaches that topic's threshold in Orca's
+  block, at that probability; when no topic reaches its threshold, the class is `other` at the
+  probability of `other`.
+- `label_scores` lists every topic with its probability; `matched` marks each topic that reaches
+  its threshold, so a text can carry several topics.
+- One `L1` layer of type `orca` (model `orca-sonar-commander`): its `details` hold the matched
+  `topics` and `contains_document` (at the block's document threshold), its `thresholds` the
+  class's `topic` threshold and the `contains_document` threshold.
+- `decision` is the decision envelope with source `l1` when a topic was accepted, `default`
+  otherwise.
+
+`sensitive_document` has no L2 or L3 in Ark Core and is not one of the cascade's modules, so it
+has no entry in `decision` (the report's list). Ark does the same with routing on: Orca's result
+replaces its old classifier, the transformer `orca-sonar-document-classifier` with its NTDB package
+`sensitive_document_current`. That classifier still runs with routing off, but it is deprecated
+(a warning when it loads) and is removed in 0.3.0. Conditional gates read its class like any result:
+`{"result": {"pipeline": "sensitive_document", "classes": ["legal", "hr"]}}`, also at L1. When
+the `models` gate `orca-sonar-commander` or `l1: false` keeps Orca from running, the category has
+no result.
 
 ### Core and Ark-only categories
 
@@ -67,7 +261,9 @@ any other category with an error. Ark accepts every category.
 | Categories | Core `Scanner` | Ark |
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
-| Ark-only: `dynamic-pii`, `sensitive_document`, `routing`, `shell_command`, `tool_call` | no | yes |
+| `sensitive_document` | with `routing` on ([Sensitive documents from Orca's topics](#sensitive-documents-from-orcas-topics)) | yes; with `routing` on from Orca's topics, else from the deprecated old classifier |
+| `dynamic-pii` | with the `wolf` feature and L3 allowed ([Dynamic PII](#dynamic-pii)) | yes |
+| Ark-only: `routing`, `shell_command`, `tool_call` | no | yes |
 
 These are the canonical names; results and errors use them. Every name reads in any case and with
 `-` or `_` between its words (`dynamic_pii`, `shell-command`, `Prompt-Extraction`).
@@ -112,7 +308,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
 | `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set (deprecated for Wolf, logs a warning once; set `wolf.precision` instead), else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.triton` | unset | `url` and `timeout_ms` of a Triton server that runs Wolf (and the layered-exit engine's deeper exits); each unset key reads `PATRONUS_WOLF_TRITON_URL` or `PATRONUS_WOLF_TRITON_TIMEOUT_MS`, an empty `url` runs Wolf in process. Needs a build with Triton support (Ark); Ark Core's Python package refuses the key. |
-| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`, `max_sessions`, `parallel_windows`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. `max_sessions` caps the in-process sessions of the model, a positive integer (see `PATRONUS_WOLF_MAX_SESSIONS` below, which it replaces; the key wins over the variable). `parallel_windows` (default `false`) runs the windows of one long document on several sessions at once: faster on an idle CPU, but each busy session holds its own working memory; the HTTP API worker turns it on. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`, `max_sessions`, `parallel_windows`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. `max_sessions` and `parallel_windows` are the pool keys every L3 model takes, see [The L3 pool](#the-l3-pool). The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Windows and overlap
 
@@ -124,7 +320,7 @@ in different units:
 | `wolf.execution` / `tiger_guard.execution`: `window_tokens`, `overlap_tokens` | Wolf and Tiger Guard (L3); a layered-exit NTDB package on Wolf too | tokens of the model's tokenizer; `window_tokens` includes BOS/EOS, `overlap_tokens` counts content tokens | the bundle's published windows (Wolf: 2048 / 64); `overlap_tokens` below `window_tokens - 2` |
 | `cascade.long_text`: `l1_window_tokens`, `l1_overlap_tokens`, `l3_window_tokens` | the [cascade](#cascade-keys)'s L1 models and the window its L3 reads | estimated tokens of 4 bytes each (no tokenizer runs on L1) | `128` / `64` / `512` |
 | request `chunk_overlap_tokens` | the 256-token chunks the NTDB L2 classifiers read (and an L3-only scan of them); not Wolf's or Tiger Guard's windows | tokens of the tokenizer | `0`, at most `64` |
-| `dynamic_pii`: `chunk_size_words`, `chunk_overlap_words` | GLiNER (`dynamic-pii`) | words | `256` / `32`; size 1 to 768 and at most the bundle's `max_len` |
+| `dynamic_pii`: `chunk_size_words`, `chunk_overlap_words` | mGLiNERx (`dynamic-pii`) | words | `256` / `32`; size 1 to 768; a window also ends at the model's 8,192 tokens |
 
 ### Prepare model files ahead of time
 
@@ -219,14 +415,14 @@ a request may wait, not Triton.
 behavior: every configured category may use L3. A category excluded from this list
 still runs its L1 and NTDB L2 stages where available; its promoted L3 work is skipped
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
-request-local GLiNER scans.
+request-local mGLiNERx scans.
 
 An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
 [Request gates and key ceilings](#request-gates-and-key-ceilings).
 
 For example, a worker with `l3_strategy: dedicated` and
 `l3_categories: [injection, dynamic-pii]` works like this: Wolf Defender Small handles injection
-L3, GLiNER remains available on request, and the other model-backed categories
+L3, mGLiNERx remains available on request, and the other model-backed categories
 keep their NTDB L2 results without loading their dedicated L3 models.
 
 ## Runtime setters
@@ -241,7 +437,7 @@ other key is set only in the config.
 | `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Deprecated: set the config's [`ntdb_operating_point`](#ntdb-operating-point), or a request's for one request. |
 | `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
 | `set_queue_worker_count` | a count, `0` counts as `1` | Deprecated: set the config's `queue_workers`. Takes effect only before the first queued request. |
-| `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
+| `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the mGLiNERx pipeline; read back as `dynamic_pii_config`. |
 | `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
 | `reload_tool` | Core's `tool` keys | Replace the `tool_call` user policies for the same block; read back as `tool_config`. A refused config changes nothing. |
 
@@ -348,6 +544,13 @@ scanner = SecurityGateway({
   `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and
   `shell_verdict` and `tool_verdict` fail with `ScanError::GatedOff` (Python: `GatedOffError`;
   Node: an error with `code` `"GatedOff"`).
+  Orca Sonar Commander (`routing`) is keyed `{"orca-sonar-commander": false}`: this gate and
+  `l1: false` keep it from loading and running, and the report has no `routing`.
+  A category's L1 model (`cascade.modules.<category>.l1_model`) is keyed `l1_model:<category>`:
+  `{"l1_model:injection": false}` keeps it from running; the category's rules still run. Like
+  every `models` entry, an API key that turns it off keeps it off for its requests.
+  `l1_module:<category>` keeps that model on its own table: no profile switches it to a module
+  ([Modules per text kind](#modules-per-text-kind)).
   In Ark, a category's own name switches off that category's model chain: `{"injection": false}`
   turns off the injection L2 package and Wolf Defender's L3 together (as does
   `{"wolf-defender-small": false}`), so injection is decided by L1 alone; the same holds for
@@ -368,7 +571,8 @@ scanner = SecurityGateway({
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID (text rules, Cat
   and Husky core policies) and the shared default state of DLP rules.
-- `conditional` — conditional gates (see [below](#conditional-gates)).
+- `conditional` — conditional gates (see [below](#conditional-gates)), at L1 also by text kind
+  ([Routing by text kind](#routing-by-text-kind)).
 - `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
   scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
   0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
@@ -491,6 +695,7 @@ the cascade uses these keys is explained in
 | `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
+| `cascade.modules.<category>.l1_model.modules` | The model's modules by name, e.g. `{"terminal": {"path": "/models/injection-terminal.ftpack", "sha256": "..."}}`: each a value table of a fastText-type model (a built-in one or a release) for one text kind, over the model's own features, with its own cuts. An L1 profile gate picks one by name ([Modules per text kind](#modules-per-text-kind)). Loaded and checked once with the model: a changed file, a file of another model or another text-kind format, or values that are not finite are refused. Each costs 256 KiB of memory for a built-in model. Ark Core ships one module per text kind ([Built-in modules](#modules-per-text-kind)). | none |
 | `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
 | `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
 | `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |
@@ -703,7 +908,7 @@ Runnable examples:
 
 ### Conditional gates
 
-Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
+Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work (or, at L1, a category's L1 model) for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
 `metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
 of pipelines that already ran earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
@@ -766,6 +971,19 @@ category is a result too: class `<category>` (for example `injection`) at level 
 decides a category after the categories its gates read, so a gate sees their L2 and L3 answers
 whatever the order of the categories.
 
+An L1 conditional controls a category's L1 model (`cascade.modules.<category>.l1_model`), never
+its rules. A normal L1 gate lets the model run only while its predicate holds (without
+`pipeline`: every category's model). An L1 gate with a `pipeline` and
+`"action": {"profile": {"detect_threshold": ..., "clear_threshold": ...}}` sets that model's cuts
+(on its decision score, as `l1_model` names them) while its predicate holds, and with `"module"`
+the table it scores with ([Modules per text kind](#modules-per-text-kind)); it never stops the
+model. Several matching profiles apply in the gates' order, a later cut over an earlier one; an
+unset cut keeps the cut in effect, and a score above the detect cut is detected even where it is not
+above the clear cut. L1 gates read the request metadata, the L1 rule results and the text kind
+(`{"text_kind": ["terminal", "code"]}`, see [Routing by text kind](#routing-by-text-kind)), not
+the L1 models' answers. An L2 or L3 gate may read the text kind too. L1 gates take neither
+`cancel_l3` nor `l3_policy`.
+
 An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
 for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
 that has not answered yet is cancelled, and the last layer that ran decides those categories; their
@@ -786,7 +1004,7 @@ is the result `injection` at level `L1`, from the rules or the injection L1 mode
 `attack` follows; the L1 detection cancels the other categories' L3 work just as an L3 attack
 does. An L1 result L1 hands on to L2 or L3 cancels nothing. The
 gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
-`dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
+`dynamic-pii` is left to its own gate, so a gate that runs mGLiNERx on an injection attack still
 runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
 `gates`, a request's `gates` and the Python `execution_gates`. `conditional: []` turns them off,
 and any other `conditional` replaces them; to keep them, list them next to your own gates, e.g.
@@ -906,6 +1124,29 @@ anything, and fails with `execution_backend <value> cannot run: …` when this b
 load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
 Runtime's provider libraries. `auto` falls back to the CPU instead.
 
+## The L3 pool
+
+Wolf, Tiger Guard and mGLiNERx running in process on the CPU share one budget of places per
+process: as many as the CPU cores fit runs of `onnx_runtime.intra_threads` threads (one when
+that is unset). Every model run holds a place, on a set of ONNX sessions of its own model:
+
+- A model loads one more set of sessions only when a run of it holds a place and none of its
+  sets is free, so its weights are in memory once and its sessions never outnumber the places.
+- A model running alone gets every place. Several models running at once share them; places go
+  to waiting runs oldest first, so no model waits behind another's long document.
+- A run that waits for a place stops with its scan's deadline or cancellation.
+
+Every L3 model takes the same two pool keys in its `execution` key: `wolf.execution`,
+`tiger_guard.execution` and `dynamic_pii.execution` (Rust and Python type `L3PoolOptions`; Wolf's
+and Tiger Guard's `L3WindowOptions` adds their window sizes). The defaults are the same for all:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_sessions` | unset: as many as the pool has places | Most sets of sessions of the model, a positive integer. Each busy set holds its own working memory. Unset, `PATRONUS_L3_MAX_SESSIONS` caps every L3 model alike; the key wins over the variable. |
+| `parallel_windows` | `false` (`true` in an HTTP API worker) | Run the windows of one text side by side on free places. Off, they run one after another. The answer is the same either way. |
+
+On a GPU each model keeps one place of its own; on Triton the server schedules the runs.
+
 ## ONNX batch mode
 
 `onnx_batch_mode` (`lazy_batches` or `tensor_batch`), `set_onnx_batch_mode` and the
@@ -933,8 +1174,15 @@ dynamic_pii_config = {
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "classes": ["attack"]}},
     ],
+    "experts": ["A", "K"],
+    "conditional_experts": [
+        {"experts": ["D"],
+         "when": {"pipeline": "sensitive_document", "classes": ["legal"]}},
+    ],
+    "assignments": {"account identifier": {"expert": "K", "tag": "reference number"}},
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
+    "execution": {"parallel_windows": False},
     "max_text_bytes": 1_048_576,
     "timeout_ms": 5_000,
     "queue_timeout_ms": 5_000,
@@ -945,18 +1193,22 @@ dynamic_pii_config = {
 
 | Key | Meaning |
 | --- | --- |
-| `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
-| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
+| `labels` | Entity labels mGLiNERx extracts, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds from 0 to 1, e.g. `{"street address": 0.8}`. mGLiNERx decodes at each label's threshold, so a lower one keeps mentions scored below 0.5 too. |
+| `experts` | The mGLiNERx experts that run (default: none, so the shared span head scores every label alone). The gateway loads these and those of `conditional_experts`, and no other; a request may choose among them. A label is scored by the first running expert, in the order `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `K`, that has a tag of the same name, or by the one `assignments` names; the shared span head scores every label as well. A `models` gate `mglinerx:<id>` set to `false` (in the config, an API key or a request) keeps expert `<id>` from running. The experts cover: `A` people, organizations, places, dates and personal attributes; `B` medicine and health identifiers; `C` biology and genomics; `D` German legal texts; `E` general entities (animals, companies, works, groups); `F` places, addresses and vehicles; `G` media, entertainment and venues; `H` science and technology; `I` dates, times, amounts and quantities; `K` occupations and reference numbers (case, company, employee, booking ids). Their tags are listed in the model's `experts.json`. |
+| `conditional_experts` | Experts added when a source pipeline's final result is one of `when.classes`, as `conditional_labels` reads it (with routing on, `sensitive_document` comes from Orca's topics). A rule that holds for the whole text adds its experts to every group; one that holds on some chunks runs the base `labels` again on those chunks with its experts added. |
+| `assignments` | The expert and BIO tag that score a label, keyed by label, e.g. `{"account identifier": {"expert": "K", "tag": "reference number"}}`. Set, it replaces the match by name: a label it does not list is scored by the shared span head alone. Each expert must be one of `experts` or `conditional_experts`, each tag one of the expert's BIO tags in `experts.json`, and no tag may serve two labels. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768; a window also ends where the prompt reaches mGLiNERx's 8,192 tokens. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
+| `execution` | mGLiNERx's `max_sessions` and `parallel_windows`, the same keys and defaults as every L3 model's. See [The L3 pool](#the-l3-pool). |
 | `max_text_bytes` | Hard input size limit. |
-| `timeout_ms` | Minimum inference timeout for the pipeline. |
-| `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
-| `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
-| `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+| `timeout_ms` | Ark only: minimum inference timeout for the pipeline. |
+| `queue_timeout_ms` | Ark only: maximum wait after the L2 gate resolves and before inference starts. |
+| `timeout_per_chunk_ms` | Ark only: inference budget contributed by each planned chunk. |
+| `max_timeout_ms` | Ark only: upper bound for the adaptive inference timeout. |
 
 Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
-GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:
+mGLiNERx waits for the pipelines that gate reads. For example, run it only on an injection attack:
 
 ```python
 "conditional": [{
@@ -973,7 +1225,7 @@ The cascade decides a text the injection rules detect at L1: its L1 decision is 
 `injection` at level `L1` (the rule result itself carries the rule family as class, for example
 `instruction_override`), and no L2 or L3 `attack` follows. So the gate reads both: an `attack` at
 L2 or L3, or L1's `injection` detection. A gate on
-`"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
+`"classes": ["attack"]` alone runs mGLiNERx only on attacks L1 leaves to L2 or L3.
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
 becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two
@@ -981,14 +1233,13 @@ differences:
 
 - `if_result_in` read the source pipeline's final answer (L3's once L3 answered). A `result`
   condition without `level` holds on a match at any level, so with the gate above an L2 `attack`
-  runs GLiNER even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
+  runs mGLiNERx even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
 - Setting `conditional` replaces Ark's default conditional gates (see
   [Conditional gates](#conditional-gates)); list them next to yours to keep them.
 
-Configured GLiNER labels are subject to the model and threshold you choose; this API makes no
+Configured mGLiNERx labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,
-card) stay native L1 heuristics. See
-[`gliner_category_map.py`](https://github.com/patronus-protect/patronus-security/blob/main/python/patronus_ark/gliner_category_map.py).
+card) stay native L1 heuristics.
 
 The first detected Dynamic PII entity is emitted immediately as a `provisional` queue event. It
 contains `details.partial_result = true`, `details.provisional = true`, and one evidence span. The
@@ -996,7 +1247,7 @@ authoritative complete result follows after the remaining chunks finish. Dynamic
 exact, context-bound chunk candidates; cross-text entity-cache matches do not become evidence.
 
 The base `labels` are always inferred as one stable label group across the complete input. Each
-matching `conditional_labels` entry is a separate GLiNER call scoped to the chunks carrying that
+matching `conditional_labels` entry is a separate mGLiNERx call scoped to the chunks carrying that
 source pipeline's terminal class. Dynamic PII waits for a referenced source pipeline to finish
 (including an L2 result that does not promote), so an interim L2 class cannot activate a
 contextual label group that the final source result rejects.
@@ -1051,11 +1302,11 @@ variables keep working and two gateways in one process can use different values.
 | Config key | Variable |
 | --- | --- |
 | `l3_ttl_secs` | `PATRONUS_L3_TTL_SECS` |
-| `l3_precision` (Ark's own L3 models and GLiNER) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
+| `l3_precision` (Ark's own L3 models) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
 | `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` (deprecated: logs a warning once) |
-| `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions` | `PATRONUS_WOLF_MAX_SESSIONS` |
+| `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions`, `dynamic_pii.execution.max_sessions` | `PATRONUS_L3_MAX_SESSIONS` (formerly `PATRONUS_WOLF_MAX_SESSIONS`) |
 | `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
-| `triton.gliner.url`, `triton.gliner.timeout_ms` | `PATRONUS_GLINER_TRITON_URL`, `PATRONUS_GLINER_TRITON_TIMEOUT_MS` |
+| `triton.mglinerx.url`, `triton.mglinerx.timeout_ms` | `PATRONUS_MGLINERX_TRITON_URL`, `PATRONUS_MGLINERX_TRITON_TIMEOUT_MS` |
 | `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
 
 ### All variables
@@ -1066,15 +1317,15 @@ variables keep working and two gateways in one process can use different values.
 | `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Config key `l3_ttl_secs`. Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
-| `PATRONUS_WOLF_MAX_SESSIONS` | unset | Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`), which wins when set. Most in-process sessions of one Wolf model, a positive integer. On the CPU, Wolf runs the windows of one document, and documents scanned at once, on up to the CPU cores divided by `onnx_runtime.intra_threads` sessions (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
+| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models where a bundle has them (mGLiNERx always runs FP16). Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
+| `PATRONUS_L3_MAX_SESSIONS` | unset | Config key `execution.max_sessions` of every L3 model (`wolf`, `tiger_guard`, `dynamic_pii`), which wins when set. Most sets of in-process sessions of each L3 model, a positive integer. On the CPU, a model runs the windows of one text, and texts scanned at once, on up to as many sessions as the [L3 pool](#the-l3-pool) has places, the CPU cores divided by `onnx_runtime.intra_threads` (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. Its former name `PATRONUS_WOLF_MAX_SESSIONS` is still read when it is unset, now for every L3 model too, and goes in 0.3.0 at the earliest. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
 | `PATRONUS_WOLF_TRITON_URL` | unset | Config key `wolf.triton.url`. HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of an ONNX Runtime plugin execution provider library (the Patronus Runtime Engine) that Wolf and Adaptive Inference segments run on the CPU with; needs ONNX Runtime 1.31 or newer, see [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |
 | `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the Patronus Runtime Engine keeps for its next run, per thread that scans. When the variable is unset, Ark sets it before it loads the engine, which reads it only from the environment; `0` frees the memory after every run. See [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Config key `wolf.triton.timeout_ms`. Timeout of one Wolf request to Triton, 1 to 30000. |
-| `PATRONUS_GLINER_TRITON_URL` | unset | Config key `triton.gliner.url`. HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
-| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.gliner.timeout_ms`. Timeout of one GLiNER request to Triton, 1 to 30000. |
+| `PATRONUS_MGLINERX_TRITON_URL` | unset | Config key `triton.mglinerx.url`. HTTP(S) origin of a Triton server that runs mGLiNERx's graphs for Dynamic PII ([prepare_mglinerx.sh](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)). Unset: mGLiNERx runs in process. |
+| `PATRONUS_MGLINERX_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.mglinerx.timeout_ms`. Timeout of one mGLiNERx request to Triton, 1 to 30000. |
 | `PATRONUS_UNIFIED_TRITON_URL` | unset | Config key `triton.unified.url`. HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
 | `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Config key `triton.unified.timeout_ms`. Timeout of one Lion Warden request to Triton, 1 to 30000. |
 | `PATRONUS_PHASE_METRICS` | unset | When set (to any value), logs time and memory per scan phase to stderr (diagnostic); the Python binding then also logs the time of each scan and its result conversion. `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |

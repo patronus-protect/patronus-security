@@ -14,5 +14,5 @@
     "prepack": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts"
   },
-  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" }
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.2" }
 }

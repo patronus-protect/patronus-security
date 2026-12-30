@@ -2,9 +2,9 @@
 //! Contextual L3 gates: request metadata and other pipelines' results decide
 //! whether a pipeline reaches L3.
 //!
-//! The gate skips `dynamic-pii` (GLiNER) for source code, known from the request
+//! The gate skips `dynamic-pii` (mGLiNERx) for source code, known from the request
 //! metadata or from the `routing` classifier, so the Rust snippet below is never
-//! sent to GLiNER.
+//! sent to mGLiNERx.
 //!
 //! Run: `cargo run --example 07_contextual_gates`
 
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!gateway.has_request(&request_id));
     assert!(
         !categories.iter().any(|category| category == "dynamic-pii"),
-        "the gate must keep source code away from GLiNER: {categories:?}"
+        "the gate must keep source code away from mGLiNERx: {categories:?}"
     );
     Ok(())
 }

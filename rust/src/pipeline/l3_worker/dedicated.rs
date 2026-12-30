@@ -25,9 +25,8 @@ use crate::{
     QueuedSecurityProgress, RequestId, SecurityCategory, SecurityLevel, SecurityScanResult,
 };
 use patronus_ark_core::aggregation::INJECTION_CLASSES;
-use patronus_ark_core::post_prediction::{
-    filter_evidence, LocalPathPersonHook, PostPredictionHook,
-};
+use patronus_ark_core::post_prediction::{LocalPathPersonHook, PostPredictionHook};
+use patronus_ark_core::{mglinerx::WindowCache, ScanControl};
 
 use super::super::{degraded_result, error_layer, l3_metadata_layer, L3_ERROR};
 use super::active_run::{ActiveRunGuard, Stopped};
@@ -36,8 +35,8 @@ use super::{
     L3ModelHandle, L3WorkerInput, L3WorkerJob, L3WorkerState,
 };
 use crate::cache::{
-    decision_output, merge_pii_spans, CacheCoordinator, CacheKey, CacheNamespace, CacheSource,
-    CachedHeadOutput, HistoricalSimilarityCache, SimilarityMatch,
+    decision_output, CacheCoordinator, CacheKey, CacheNamespace, CacheSource, CachedHeadOutput,
+    HistoricalSimilarityCache, SimilarityMatch,
 };
 use crate::ml::onnx::RawClassifierOutput;
 use crate::pipeline::decision_cache::DecisionCache;
@@ -79,10 +78,8 @@ pub(super) fn execute(
                 return (job.job_id, job.request_id, result);
             }
         };
-        let pii_chunk_cache = Arc::clone(&state.pii_chunk_cache);
-        let event_state = Arc::clone(state);
         let completion = RunCompletion::from_job(&job);
-        let output = run_dynamic_pii_job(job, model, pii_chunk_cache, event_state);
+        let output = run_dynamic_pii_job(&job, &model, state);
         return finish_run_result(completion, output);
     }
 
@@ -122,8 +119,10 @@ pub(super) fn execute(
 }
 
 /// The timeout result of `job` once its queue TTL has passed. Checked when the job leaves the
-/// queue and again once it holds its model: with several L3 threads a job can wait there behind
-/// another job's run, and that wait counts as queueing.
+/// queue and, for a Wolf job, again once it holds its model slot: with several L3 threads a job
+/// can wait there behind another job's load, and that wait counts as queueing. mGLiNERx and Tiger
+/// Guard jobs hold no slot; their wait for a place of the L3 pool runs under the inference
+/// budget.
 fn expired_before_inference(job: &L3WorkerJob) -> Option<SecurityScanResult> {
     let queued_ms = elapsed_ms(job.enqueued_at);
     (queued_ms >= job.ttl_ms as f64)
@@ -131,12 +130,11 @@ fn expired_before_inference(job: &L3WorkerJob) -> Option<SecurityScanResult> {
 }
 
 fn run_dynamic_pii_job(
-    job: L3WorkerJob,
-    runtime: DynamicPiiHandle,
-    chunk_cache: Arc<crate::cache::PiiChunkCache>,
-    worker_state: Arc<L3WorkerState>,
+    job: &L3WorkerJob,
+    runtime: &DynamicPiiHandle,
+    worker_state: &L3WorkerState,
 ) -> Result<SecurityScanResult, String> {
-    let text = dynamic_text(&job)?;
+    let text = dynamic_text(job)?;
     let config = job
         .dynamic_pii_config
         .as_ref()
@@ -144,153 +142,65 @@ fn run_dynamic_pii_job(
     if job.dynamic_pii_inference_groups.is_empty() {
         return Err("dynamic-pii job has no resolved inference groups".to_string());
     }
-    let first_published = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let callback_state = Arc::clone(&worker_state);
-    let callback_job = job.clone();
-    let callback_published = Arc::clone(&first_published);
-    let mut runtime = runtime
-        .lock()
-        .map_err(|error| format!("dynamic-pii runtime mutex poisoned: {error}"))?;
-    if let Some(result) = expired_before_inference(&job) {
-        return Ok(result);
-    }
-    let mut output = runtime
-        .infer_grouped_with_callback(
+    let started = Instant::now();
+    let model_path = runtime.dir().display().to_string();
+    // The job's inference budget holds between windows, as for the other L3 jobs.
+    let control =
+        ScanControl::with_timeout(std::time::Duration::from_millis(job.inference_timeout_ms))
+            .map_err(|error| error.to_string())?;
+    // The first mention a post-prediction hook keeps is published as a preview at once.
+    let mut published = false;
+    let output = runtime
+        .infer(
             text,
             config,
             &job.dynamic_pii_inference_groups,
-            chunk_cache,
-            move |span| {
-                if !LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span) {
-                    return;
-                }
-                if callback_published
-                    .compare_exchange(
-                        false,
-                        true,
-                        std::sync::atomic::Ordering::AcqRel,
-                        std::sync::atomic::Ordering::Acquire,
-                    )
-                    .is_ok()
+            Some(&*worker_state.pii_chunk_cache as &dyn WindowCache),
+            &control,
+            |span| {
+                if !published
+                    && LocalPathPersonHook.retain(SecurityCategory::DynamicPii, text, span)
                 {
-                    publish_first_pii_result(&callback_state, &callback_job, span.clone());
+                    published = true;
+                    publish_first_pii_result(worker_state, job, span.clone());
                 }
             },
         )
         .map_err(|error| error.to_string())?;
-    drop(runtime);
-    output.evidence_spans = filter_evidence(
-        SecurityCategory::DynamicPii,
+    let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    let mut native = patronus_ark_core::dynamic_pii_result(
         text,
-        merge_pii_spans(output.evidence_spans),
+        config,
+        &job.dynamic_pii_inference_groups,
+        &job.dynamic_pii_activated_rules,
+        output.evidence_spans,
+        patronus_ark_core::DynamicPiiRun {
+            model: job.model.clone(),
+            model_path,
+            duration_ms,
+            cache_hits: output.cache_hits,
+            windows: output.windows,
+        },
     );
-    let confidence = output
-        .evidence_spans
-        .iter()
-        .map(|span| span.score)
-        .max_by(f64::total_cmp)
-        .unwrap_or(0.0);
-    let has_entities = !output.evidence_spans.is_empty();
-    let mut entity_scores = HashMap::<String, f64>::new();
-    for span in &output.evidence_spans {
-        entity_scores
-            .entry(span.label.clone())
-            .and_modify(|score| *score = score.max(span.score))
-            .or_insert(span.score);
-    }
-    let mut label_scores = entity_scores
-        .into_iter()
-        .map(|(label, confidence)| LabelScore {
-            label,
-            confidence,
-            matched: true,
-        })
-        .collect::<Vec<_>>();
-    label_scores.sort_by(|left, right| left.label.cmp(&right.label));
-    let entity_types = label_scores
-        .iter()
-        .map(|score| score.label.clone())
-        .collect::<Vec<_>>();
-    let class_name = if has_entities {
-        "entities"
-    } else {
-        "no_entities"
-    };
-    let inference_groups = job
-        .dynamic_pii_inference_groups
-        .iter()
-        .map(|group| {
-            serde_json::json!({
-                "kind": if group.rule_index.is_some() { "conditional" } else { "base" },
-                "rule_index": group.rule_index,
-                "labels": group.config.labels,
-                "ranges": group.ranges.as_ref().map(|ranges| {
-                    ranges.iter().map(|range| serde_json::json!({
-                        "start_byte": range.start_byte,
-                        "end_byte": range.end_byte,
-                    })).collect::<Vec<_>>()
-                }),
-            })
-        })
-        .collect::<Vec<_>>();
-    let layer = LayerResult {
-        level: SecurityLevel::L3.as_str().to_string(),
-        layer_type: "dynamic_pii".to_string(),
-        class_name: class_name.to_string(),
-        confidence,
-        matched: true,
-        duration_ms: output.duration_ms,
-        thresholds: HashMap::from([("default".to_string(), f64::from(config.threshold))]),
-        details: HashMap::from([
-            ("pipeline".to_string(), serde_json::json!(job.category)),
-            ("model".to_string(), serde_json::json!(job.model)),
-            (
-                "model_path".to_string(),
-                serde_json::json!(output.model_path.display().to_string()),
-            ),
-            ("labels".to_string(), serde_json::json!(config.labels)),
-            (
-                "inference_groups".to_string(),
-                serde_json::json!(inference_groups),
-            ),
-            (
-                "activated_conditional_rules".to_string(),
-                serde_json::json!(job.dynamic_pii_activated_rules),
-            ),
-            (
-                "entity_count".to_string(),
-                serde_json::json!(output.evidence_spans.len()),
-            ),
-            ("entity_types".to_string(), serde_json::json!(entity_types)),
-            (
-                "chunk_cache_hits".to_string(),
-                serde_json::json!(output.chunk_cache_hits),
-            ),
-            (
-                "l3_queue_wait_ms".to_string(),
-                serde_json::json!((elapsed_ms(job.enqueued_at) - output.duration_ms).max(0.0)),
-            ),
-            ("ttl_ms".to_string(), serde_json::json!(job.ttl_ms)),
-            (
-                "inference_timeout_ms".to_string(),
-                serde_json::json!(job.inference_timeout_ms),
-            ),
-            (
-                "planned_chunk_count".to_string(),
-                serde_json::json!(output.inference_calls),
-            ),
-            ("priority".to_string(), serde_json::json!(job.priority)),
-            ("job_id".to_string(), serde_json::json!(job.job_id)),
-        ]),
-    };
+    native.layers[0].details.extend([
+        (
+            "l3_queue_wait_ms".to_string(),
+            serde_json::json!((elapsed_ms(job.enqueued_at) - duration_ms).max(0.0)),
+        ),
+        ("ttl_ms".to_string(), serde_json::json!(job.ttl_ms)),
+        (
+            "inference_timeout_ms".to_string(),
+            serde_json::json!(job.inference_timeout_ms),
+        ),
+        ("priority".to_string(), serde_json::json!(job.priority)),
+        ("job_id".to_string(), serde_json::json!(job.job_id)),
+    ]);
     let mut result = job.fallback.clone();
-    result.class_name = class_name.to_string();
-    result.confidence = confidence;
-    result.level = SecurityLevel::L3.as_str().to_string();
-    result.duration_ms = output.duration_ms;
-    result.layers = vec![layer];
-    result.evidence_spans = output.evidence_spans;
-    result.label_scores = label_scores;
+    result.native = patronus_ark_core::NativeResult {
+        category: std::mem::take(&mut result.native.category),
+        decision: result.native.decision.take(),
+        ..native
+    };
     Ok(result)
 }
 
@@ -570,10 +480,6 @@ fn run_tiger_guard_job(
         .expect("tiger guard mutex poisoned")
         .clone()
         .ok_or("Tiger Guard is not registered")?;
-    let runner = runner.lock().map_err(|error| error.to_string())?;
-    if let Some(result) = expired_before_inference(job) {
-        return Ok(result);
-    }
     let control = patronus_ark_core::ScanControl::with_timeout(std::time::Duration::from_millis(
         job.inference_timeout_ms,
     ))
@@ -838,6 +744,7 @@ fn run_document_job<'slot, Run>(
             },
             internal_l2_chunk_outputs: Vec::new(),
             module_decision: None,
+            routing: None,
         };
         let mut layer = l3_metadata_layer(class, &job.model, confidence, preview.duration_ms);
         layer.matched = matched;
@@ -2363,6 +2270,7 @@ mod tests {
                 },
                 internal_l2_chunk_outputs: Vec::new(),
                 module_decision: None,
+                routing: None,
             },
             priority: 0,
             ttl_ms: 10_000,

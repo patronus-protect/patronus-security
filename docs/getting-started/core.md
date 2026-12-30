@@ -207,8 +207,8 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
     Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
     ```
 
-`redact` replaces every evidence span of the given categories with its label and merges
-overlapping spans; the report must come from scanning exactly this text. In Rust it takes the
+`redact` replaces every evidence span with its label (of the privacy categories `pii`, `dlp`
+and `dynamic_pii`, or of the `categories` you pass) and merges overlapping spans; the report must come from scanning exactly this text. In Rust it takes the
 report's `native` list as JSON, so add `serde_json = "1"` to your `Cargo.toml`. Spans carry
 character offsets (`start_char`, for Python strings) and UTF-8 byte offsets (`start_byte`, for
 Rust strings); this message is plain ASCII, so both are the same here. A native result also carries `model` (which detector produced
@@ -753,6 +753,109 @@ longer than later ones, so give it a generous budget. `max_findings` works like
 For several threads, keep one scanner per worker; [Performance](../concepts/performance.md#execution-backend-and-threading)
 explains why.
 
+## Step 11: Find names and addresses with mGLiNERx
+
+Rules find identifiers with a fixed form (Step 3). Names, cities and street addresses have none.
+The category `dynamic_pii` runs **mGLiNERx**, a multilingual transformer at L3, for the labels
+you choose (`person`, `city`, `street address`, `organization`, …). It needs the default
+(`wolf`) feature and about 320 MB of model files, downloaded on first use with
+`"download": "missing"`. By default it downloads and loads only its shared graph. Each expert
+you list in `experts` adds its two graphs, about 6 MB (the `experts` row of
+[Dynamic PII](../reference/configuration.md#dynamic-pii) lists them), and a scan can bring its
+own labels.
+
+=== "Python"
+
+    ```python
+    from patronus_ark_core import Scanner, redact
+
+    scanner = Scanner({
+        "categories": ["pii", "dynamic_pii"],
+        "dynamic_pii": {"labels": ["person", "street address", "city"], "threshold": 0.5},
+        "download": "missing",  # download mGLiNERx on first use
+    })
+
+    text = "Hi, this is Jane Doe from Example Street 12, Springfield. Call +49 30 901820."
+    report = scanner.scan(text)
+    for result in report["native"]:
+        for span in result["evidence_spans"]:
+            print(f'{result["category"]:<12} {span["label"]:<15} {span["text"]!r}  score {span["score"]:.3f}')
+    print(redact(text, report))  # the privacy categories, the dynamic-pii names too
+
+    # This scan only: other labels, its own thresholds.
+    report = scanner.scan(text, dynamic_pii={"labels": ["city"], "threshold": 0.8})
+    print([span["text"] for r in report["native"] if r["category"] == "dynamic-pii" for span in r["evidence_spans"]])
+    ```
+
+    Output:
+
+    ```text
+    pii          PHONE           '+49 30 901820'  score 1.000
+    dynamic-pii  person          'Jane Doe'  score 0.996
+    dynamic-pii  street address  'Example Street 12'  score 0.885
+    dynamic-pii  city            'Springfield'  score 0.962
+    Hi, this is [person] from [street address], [city]. Call [PHONE].
+    ['Springfield']
+    ```
+
+=== "Rust"
+
+    ```rust
+    use patronus_ark_core::{DynamicPiiRequestConfig, ScanControl, Scanner, ScannerConfig, TEXT_CATEGORIES};
+
+    fn main() -> Result<(), Box<dyn std::error::Error>> {
+        let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": ["pii", "dynamic_pii"],
+            "dynamic_pii": { "labels": ["person", "street address", "city"], "threshold": 0.5 },
+            "download": "missing"
+        }))?;
+        let mut scanner = Scanner::warmup(config)?; // downloads mGLiNERx on first use
+
+        let text = "Hi, this is Jane Doe from Example Street 12, Springfield. Call +49 30 901820.";
+        for result in scanner.scan(text)?.native {
+            for span in &result.evidence_spans {
+                println!("{:<12} {:<15} {:?}  score {:.3}", result.category, span.label, span.text, span.score);
+            }
+        }
+
+        // This scan only: other labels, its own thresholds.
+        let request: DynamicPiiRequestConfig =
+            serde_json::from_value(serde_json::json!({ "labels": ["city"], "threshold": 0.8 }))?;
+        let report =
+            scanner.scan_with_dynamic_pii(text, &TEXT_CATEGORIES, None, Some(request), &ScanControl::default())?;
+        for result in report.native.iter().filter(|r| r.category == "dynamic-pii") {
+            println!("{:?}", result.evidence_spans.iter().map(|s| &s.text).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+    ```
+
+    Output:
+
+    ```text
+    pii          PHONE           "+49 30 901820"  score 1.000
+    dynamic-pii  person          "Jane Doe"  score 0.996
+    dynamic-pii  street address  "Example Street 12"  score 0.885
+    dynamic-pii  city            "Springfield"  score 0.962
+    ["Springfield"]
+    ```
+
+The `dynamic-pii` result has the class `entities` (or `no_entities`), and its spans carry your
+labels and the model's score, so `redact` masks them like the rule findings. In Node the scan
+option is `dynamicPii` (`scanner.scan(text, { dynamicPii: { labels: ["city"] } })`).
+
+What you should know about mGLiNERx:
+
+- **It runs only with L3 allowed** (`max_level` `l3`, the default, and the `l3` gate on), and
+  not while `models: {"mglinerx": false}` switches it off. `models: {"mglinerx:K": false}` leaves
+  out one expert.
+- **A scan's labels may change, its experts may not grow.** A scan's `experts` must be ones the
+  scanner loaded (`experts` and `conditional_experts` of the config).
+- **It stays loaded** while the scanner lives. `l3_ttl_secs` unloads idle L3 models in Ark only.
+- `conditional_labels` and `conditional_experts` add labels or experts when another category's
+  result matches, and a conditional gate on `dynamic-pii` runs it only then; see
+  [Dynamic PII](../reference/configuration.md#dynamic-pii).
+
 ## Options
 
 All keys go into the one config dict (Python) or `ScannerConfig` (Rust). Each key is in the
@@ -760,8 +863,8 @@ All keys go into the one config dict (Python) or `ScannerConfig` (Rust). Each ke
 
 - [Gateway config](../reference/configuration.md#gateway-config): `categories`, `max_level`,
   `cache_root`, `download`, `download_categories`, `execution_backend`, `onnx_runtime`, `shell`,
-  `tool`, `tiger_guard` (Tiger Guard, the L3 of `toxic_language` and `harmful_content`) and the
-  limits.
+  `tool`, `tiger_guard` (Tiger Guard, the L3 of `toxic_language` and `harmful_content`),
+  `dynamic_pii`, `l3_ttl_secs` and the limits.
 - [Wolf keys](../reference/configuration.md#wolf-keys): `wolf.model`, `threshold`, `bundle_dir`,
   `precision`, `execution`.
 - [Execution gates](../reference/configuration.md#execution-gates): `l1`, `l3`, `rules`, `models`,
