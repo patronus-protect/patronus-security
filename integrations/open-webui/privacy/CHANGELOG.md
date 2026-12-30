@@ -1,5 +1,12 @@
 # Changelog: Patronus Privacy & DLP for Open WebUI
 
+## [Unreleased]
+
+- Valves `dynamic_labels`, `dynamic_experts`, `dynamic_threshold` and `dynamic_label_thresholds`: mask
+  names, addresses and whatever else you name, with the model mGLiNERx. Off by default.
+- Fixed: when a scanner could not be built for another reason than a wrong value, going back to the
+  earlier valves let texts pass unchecked. The filter now builds the scanner again.
+
 ## [0.1.2]
 
 - Requires Ark Core 0.2.2 or newer.

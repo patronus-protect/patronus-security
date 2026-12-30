@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.request
 from collections import OrderedDict
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -131,6 +131,11 @@ def _scan(name, scanner, text, timeout_ms):
 # --- End of the scanner settings. ---
 
 
+def _entries(text):
+    """The entries of a comma-separated valve."""
+    return [entry.strip() for entry in text.split(",") if entry.strip()]
+
+
 def _output_texts(node):
     """(holder, key) of every text in a structured `output`: answer and reasoning parts, tool
     call arguments and tool results."""
@@ -159,6 +164,24 @@ class Filter:
         )
         pii: bool = Field(default=True, description="Personal data: e-mail, phone, IBAN, ids, ...")
         dlp: bool = Field(default=True, description="Secrets: passwords, API keys, tokens, ...")
+        dynamic_labels: str = Field(
+            default="",
+            description="What else to mask, in your own words, comma-separated, e.g. person, street "
+            "address. The model mGLiNERx finds it on this server (about 320 MB, downloaded on "
+            "first use). Empty: off.",
+        )
+        dynamic_experts: str = Field(
+            default="",
+            description="mGLiNERx experts to load as well, comma-separated, A to I and K; used "
+            "with dynamic_labels.",
+        )
+        dynamic_threshold: Optional[float] = Field(
+            default=None, ge=0, le=1,
+            description="Lowest score that counts for dynamic_labels, 0 to 1; lower finds more and "
+            "masks more by mistake. Not set: Patronus Ark Core's default.",
+        )
+        dynamic_label_thresholds: str = Field(
+            default="", description='Lowest score per label as a JSON object, e.g. {"person": 0.7}.')
         scan_output: bool = Field(
             default=True,
             description="Also mask the stored chat once the answer is complete. The streamed answer "
@@ -182,30 +205,34 @@ class Filter:
         self._lock = threading.Lock()
 
     def _scanner_config(self):
-        """The scanner configuration of the current valves; None when both categories are off."""
+        """The scanner configuration of the current valves; None when there is nothing to find."""
         categories = [name for name in ("pii", "dlp") if getattr(self.valves, name)]
         overrides = _overrides("Patronus Privacy", self.valves.scanner_config)
-        if not categories:
+        dynamic = {"labels": _entries(self.valves.dynamic_labels) or None,
+                   "experts": _entries(self.valves.dynamic_experts) or None,
+                   "threshold": self.valves.dynamic_threshold,
+                   "label_thresholds": json.loads(self.valves.dynamic_label_thresholds.strip() or "null")}
+        if not categories and all(value is None for value in dynamic.values()):
             return None
         return privacy_config(categories, download="never" if _offline() else "missing",
-                              overrides=overrides)
+                              overrides=overrides, **dynamic)
 
     def _prepare(self):
         """The scanner for the current valves, None when there is nothing to check; built when
         they change. Called with the lock held."""
-        config = self._scanner_config()
-        if config != self._config:
-            self._scanner = None
-            self._cache.clear()
-            try:
+        try:
+            config = self._scanner_config()
+            if config != self._config:
+                # Forget the last working configuration first: whatever fails now, a missing model
+                # too, the next request must build a scanner again.
+                self._scanner = self._config = None
+                self._cache.clear()
                 self._scanner = Scanner(config) if config else None
-            except ValueError as error:  # Core rejects the configuration
-                # Forget the last working configuration too, so the next valves always rebuild.
-                self._config = None
-                message = f"Patronus Privacy could not use its scanner_config: {error}"
-                log.error(message)
-                raise RuntimeError(message) from error
-            self._config = config
+                self._config = config
+        except (TypeError, ValueError) as error:  # a valve cannot be read, or Core rejects the configuration
+            message = f"Patronus Privacy could not use its scanner_config or dynamic valves: {error}"
+            log.error(message)
+            raise RuntimeError(message) from error
         return self._scanner
 
     def _check(self, scanner, text):
