@@ -50,8 +50,8 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
     };
     return run(hooks.filter((h) => h.event === event && (!h.tools || h.tools.includes(e.tool!))), e);
   };
-  const row = async (door: string, content: unknown, more: { name?: string; tool?: string } = {}) =>
-    (await emit("session.append", { door, origin: { tool: more.tool }, message: { name: more.name, content } })).message.content;
+  const row = async (door: string, content: unknown, more: { name?: string } = {}) =>
+    (await emit("session.append", { door, message: { name: more.name, content } })).message.content;
   return { ask, emit, env, row, toasts };
 }
 
@@ -73,10 +73,10 @@ test("a slash command goes on unchanged, or not at all", async () => {
 test("every row for the model is masked; ids and pictures stay, and so does an unchanged row", async () => {
   const { row, emit } = claudeCode();
   assert.deepEqual(same(await row("attachment", text("jane@x.io"), { name: "instructions" })), text("[EMAIL_x]"));
-  assert.deepEqual(same(await row("tool-result", result("jane@x.io"), { tool: "Read" })), result("[EMAIL_x]"));
+  assert.deepEqual(same(await row("tool-result", result("jane@x.io"))), result("[EMAIL_x]"));
   const image = { type: "image", source: { data: "jane@x.io" } };
   assert.deepEqual(same(await row("tool-result", result([...text("jane@x.io"), image]))), result([...text("[EMAIL_x]"), image]));
-  for (const e of [{ door: "tool-result", origin: {}, message: { content: result("fine") } }, { door: "notice", origin: {}, message: { content: text("jane@x.io") } }]) {
+  for (const e of [{ door: "tool-result", message: { content: result("fine") } }, { door: "notice", message: { content: text("jane@x.io") } }]) {
     assert.equal(await emit("session.append", e), e);
   }
 });

@@ -8,8 +8,8 @@ import { WorkerGuard } from "./shared/worker.ts";
 type Text = Parameters<typeof textOf>[0];
 /** A block of a conversation row, as the Messages API spells it. */
 type Block = { type: string; text?: string; content?: Text };
-/** A row of the conversation: `door` is the way it came in, `name` the kind of an attachment, `tool` whose result it is. */
-export type Row = { door: string; name?: string; tool?: string; content: Block[] };
+/** A row of the conversation: `door` is the way it came in, `name` the kind of an attachment. */
+export type Row = { door: string; name?: string; content: Block[] };
 
 /** The checks, with the plugin's options from `options` (plugin.json hands them over). */
 export function patronus(options: Record<string, string | undefined>, cwd: string) {
@@ -18,12 +18,12 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   const host = { cwd, notify: (message: string) => void warnings.push(message) };
   const start = (check: Check, choices: Choices) => {
     if (options[check] === "false") return undefined;
-    const checker = new Checker(check, () => choices, (settings) => new WorkerGuard(settings), { injectionCuts: "injection_cuts", shellClear: "shell_clear" });
+    const checker = new Checker(check, () => choices, (settings) => new WorkerGuard(settings), "injection_cuts");
     checker.load(host);
     return { name: checker.name, run: <T>(work: (guard: WorkerGuard) => Promise<T>, failed: (note: string) => Awaited<T>) => checker.run(host, work, failed) };
   };
   const privacy = start("privacy", { classes: options.privacy_classes });
-  const security = start("security", { classes: options.security_classes, injectionCuts: options.injection_cuts, shellClear: options.shell_clear, wolf: options.wolf !== "false" });
+  const security = start("security", { classes: options.security_classes, injectionCuts: options.injection_cuts, wolf: options.wolf !== "false" });
   const moderation = start("moderation", { classes: options.moderation_classes, tigerGuard: options.tiger_guard !== "false" });
   const masker = new Masker();
   const log = new CommandLog();
@@ -33,15 +33,15 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   const mask = async <T>(value: T): Promise<T> => privacy ? await privacy.run(
     (guard) => masker.mask((mask) => maskRequest(value, mask), guard.pieces), (note) => { throw new Error(note); }) as T : value;
   /** `text`, or the note in its place. */
-  const result = async (text: string, shell: boolean): Promise<string | undefined> => security?.run(async (guard) => {
-    const { blocked, found } = await guard.toolResult(text, shell);
+  const result = async (text: string): Promise<string | undefined> => security?.run(async (guard) => {
+    const { blocked, found } = await guard.toolResult(text);
     return blocked ? NOTE.tool(found) : undefined;
   }, (note) => note);
   const answer = async (text: string): Promise<string | undefined> => moderation?.run(async (guard) => {
     const { blocked, found } = await guard.answer(text);
     return blocked ? NOTE.answer(found) : undefined;
   }, (note) => note);
-  const checkRow = async ({ door, name, tool, content }: Row): Promise<Block[]> => {
+  const checkRow = async ({ door, name, content }: Row): Promise<Block[]> => {
     if (door === "response") {
       const text = textOf(content as Text);
       const note = text && await answer(text);
@@ -51,7 +51,7 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       content = await Promise.all(content.map(async (block) => {
         const key = block.type === "tool_result" ? "content" : "text";
         const text = textOf(block[key] ?? "");
-        const note = text && await result(text, tool === "Bash");
+        const note = text && await result(text);
         return note ? { ...block, [key]: note } : block;
       }));
     }
