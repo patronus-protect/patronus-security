@@ -218,7 +218,7 @@ def l1_ids(emap: Any) -> set[str]:
 
 
 def ner_ids(emap: Any) -> set[str]:
-    """Semantic ids the L3 dynamic-pii pipeline (GLiNER) can report (``dynamic_pii`` in the map)."""
+    """Semantic ids the L3 dynamic-pii pipeline (mGLiNERx) can report (``dynamic_pii`` in the map)."""
     return set(emap.dynamic_pii_labels().values())
 
 

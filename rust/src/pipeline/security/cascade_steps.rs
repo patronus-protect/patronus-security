@@ -321,7 +321,7 @@ impl SecurityGateway {
     /// Whether Ark has an L3 a module that skips L2 can go to: a direct L3
     /// model when its L2 does not run (L2 off, gated off, or no L2 model;
     /// Ark plans that job with L2, [`super::SecurityGateway::scan_l2_inputs`]),
-    /// dynamic PII's GLiNER, or Tiger Guard.
+    /// dynamic PII's mGLiNERx, or Tiger Guard.
     fn l3_runs_for(
         &self,
         execution: &ScanExecution,
@@ -875,6 +875,7 @@ mod tests {
     ) -> (
         Option<crate::ModuleDecision>,
         Vec<patronus_ark_core::NativeResult>,
+        Vec<GateResult>,
     ) {
         let inputs = [ExternalL1Input::new(MODULE, text)];
         let (mut l1, _) = super::super::request_queue::split_results(
@@ -886,10 +887,10 @@ mod tests {
         let after = gateway.cascade_l1(&inputs, &mut l1, false, execution, &metadata, &mut gates);
         if let Some(result) = l1.iter().find(|result| result.module_decision.is_some()) {
             assert_publishes(result);
-            return (result.module_decision.clone(), natives);
+            return (result.module_decision.clone(), natives, gates);
         }
         if after.steps.is_empty() {
-            return (None, natives);
+            return (None, natives, gates);
         }
         let (l2, escalation) = l2;
         let escalations = escalation
@@ -915,7 +916,7 @@ mod tests {
             .find(|result| result.module_decision.is_some())
         {
             assert_publishes(result);
-            return (result.module_decision.clone(), natives);
+            return (result.module_decision.clone(), natives, gates);
         }
         let pending = waiting.remove(&MODULE).expect("the module waits for L3");
         let fallback = results.remove(0);
@@ -947,7 +948,7 @@ mod tests {
                 .all(|layer| layer.layer_type != "l3_pending"));
         }
         assert_publishes(&result);
-        (result.module_decision, natives)
+        (result.module_decision, natives, gates)
     }
 
     /// The injection module's built-in L1 model with `cuts` (its decision
@@ -972,7 +973,10 @@ mod tests {
     /// S5: over every subset of L1, L2 and L3, Ark's steps decide each input
     /// as Core's cascade does with the same answers of the same layers, at
     /// the default cuts and with the built-in L1 model (once at its own cuts,
-    /// once unsure of everything), and publish what they decide.
+    /// once unsure of everything), and publish what they decide. Dynamic PII's
+    /// conditional rules read the same classes in both: the gate results of L1
+    /// and L2, which Ark's queue holds when it starts its L3 work, grouped by
+    /// `classes_by_pipeline`.
     #[test]
     fn ark_decides_like_core_for_every_subset_of_layers() {
         let gateway =
@@ -1001,7 +1005,7 @@ mod tests {
                             result(SecurityLevel::L3, class, 0.9)
                         });
                         let l2_result = kind.result(l2_answer, &execution);
-                        let (decision, natives) =
+                        let (decision, natives, ark_gates) =
                             ark(&gateway, &execution, text, l2_result, l3_result.clone());
                         // Core with the same layers' answers: the NTDB's as Ark converts
                         // it, the layered L2's as its Core layer model gives it.
@@ -1016,7 +1020,7 @@ mod tests {
                             .as_mut()
                             .map(|model| model as &mut dyn patronus_ark_core::cascade::L3Executor);
                         let mut offsets = Vec::new();
-                        let core = run_cascade(
+                        let (core, core_gates) = run_cascade(
                             &execution,
                             &serde_json::Value::Null,
                             CascadeHost {
@@ -1026,7 +1030,7 @@ mod tests {
                                     tokenizer: None,
                                     token_offsets: &mut offsets,
                                     text_kind: None,
-                                    reads_results: false,
+                                    reads_results: true,
                                 },
                                 l2: &mut l2_models,
                                 l3: l3_executor,
@@ -1036,10 +1040,18 @@ mod tests {
                             &natives,
                             &ScanControl::default(),
                         )
-                        .unwrap()
-                        .0
-                        .into_iter()
-                        .next();
+                        .unwrap();
+                        let core = core.into_iter().next();
+                        let before_l3 = |gates: &[GateResult]| {
+                            patronus_ark_core::classes_by_pipeline(
+                                gates.iter().filter(|gate| gate.level != SecurityLevel::L3),
+                            )
+                        };
+                        assert_eq!(
+                            before_l3(&ark_gates),
+                            before_l3(&core_gates),
+                            "l1={l1} l2={l2} l3={l3} text={text:?} l2_answer={l2_answer:?}"
+                        );
                         let key = |decision: &Option<crate::ModuleDecision>| {
                             decision.as_ref().map(|decision| {
                                 (decision.outcome, decision.decided_by, decision.score)

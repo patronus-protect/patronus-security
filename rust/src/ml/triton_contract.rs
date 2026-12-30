@@ -10,7 +10,6 @@ use patronus_ark_core::wolf::{wolf_triton_model, WolfModel, TRITON_MAX_ROWS};
 use serde_json::Value;
 
 use super::{remote_unified::triton_model, tokenizer::MODEL_TOKENS};
-use crate::gliner_onnx_engine::TRITON_MODEL as GLINER_MODEL;
 
 /// One model of the deployment: its `config.pbtxt` and the script that stages it.
 struct Deployed {
@@ -143,17 +142,98 @@ fn the_lion_deployment_serves_what_the_unified_client_sends() {
     assert!(sent(1).iter().all(|(_, [_, width])| *width == MODEL_TOKENS));
 }
 
+/// Every graph the mGLiNERx client asks for is staged under the model name it sends, from the
+/// pinned revision's file, and served without batching (the client sends one window).
 #[test]
-fn the_gliner_deployment_serves_what_the_gliner_client_sends() {
-    let gliner = Deployed::read("gliner-config.pbtxt", "prepare_gliner.sh");
-    // Without batching Triton takes each input's shape as the graph's, batch dimension
-    // included: the client sends one text per request.
-    gliner.assert_serves(GLINER_MODEL, 0);
-    assert_eq!(gliner.field("platform"), "onnxruntime_onnx");
-    let sent = inputs(&crate::gliner_onnx_engine::tests::request());
-    assert!(!sent.is_empty());
-    for (name, datatype, shape) in sent {
-        assert_eq!(shape.first(), Some(&1), "{name}");
-        assert!(matches!(datatype.as_str(), "INT64" | "BOOL"), "{name}");
-    }
+fn the_mglinerx_deployment_serves_what_the_mglinerx_client_sends() {
+    use patronus_ark_core::mglinerx::{Graph, EXPERT_IDS, FILES, MGLINERX};
+
+    let mglinerx = Deployed::read("mglinerx-config.pbtxt", "prepare_mglinerx.sh");
+    assert_eq!(mglinerx.assigned("revision"), MGLINERX.revision);
+    assert_eq!(mglinerx.field("platform"), "onnxruntime_onnx");
+    assert_eq!(mglinerx.field("max_batch_size"), "0");
+    assert!(mglinerx
+        .config
+        .contains("\nversion_policy { specific { versions: [1] } }\n"));
+    // The config names no model: Triton takes the staged directory's name.
+    assert!(!mglinerx
+        .config
+        .lines()
+        .any(|line| line.starts_with("name:")));
+    let staged: Vec<(String, String)> = mglinerx
+        .prepare
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix('"'))
+        .map(|entry| {
+            let fields: Vec<&str> = entry.split(' ').collect();
+            assert_eq!(fields.len(), 3, "{entry}");
+            assert_eq!(fields[2].len(), 64, "{entry}");
+            let model = format!("mglinerx_{}_{}", MGLINERX.revision, fields[0]);
+            (model, fields[1].to_string())
+        })
+        .collect();
+    let expected: Vec<(String, String)> = std::iter::once(Graph::Shared)
+        .chain(EXPERT_IDS.iter().map(|id| Graph::Bio(id)))
+        .chain(EXPERT_IDS.iter().map(|id| Graph::Fusion(id)))
+        .map(|graph| (graph.triton_model(), graph.file()))
+        .collect();
+    assert_eq!(staged, expected);
+    assert!(staged.iter().all(|(_, file)| FILES.contains(file)));
+}
+
+/// Regression: every tensor of a fusion graph has a variable first dimension, so Triton's ONNX
+/// Runtime backend completed `max_batch_size: 0` to 4 and refused the client's `tags` of shape
+/// `[n]`. The fusion config lists the tensors, which keeps the graph unbatched: each input the
+/// client sends, with its datatype and its shape (`n` candidates as `-1`).
+#[test]
+fn the_mglinerx_fusion_deployment_lists_the_tensors_the_client_sends() {
+    let fusion = Deployed::read("mglinerx-fusion-config.pbtxt", "prepare_mglinerx.sh");
+    assert_eq!(fusion.field("platform"), "onnxruntime_onnx");
+    assert_eq!(fusion.field("max_batch_size"), "0");
+    assert!(fusion
+        .prepare
+        .contains("config=mglinerx-fusion-config.pbtxt"));
+    // Each `{ name: "…" data_type: TYPE_… dims: […] }` of the inputs and the output.
+    let declared: Vec<(String, String, Vec<i64>)> = fusion
+        .config
+        .split("{ name: \"")
+        .skip(1)
+        .map(|tensor| {
+            let (name, rest) = tensor.split_once('"').unwrap();
+            let datatype = rest
+                .split_once("data_type: TYPE_")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            let dims = rest.split_once('[').unwrap().1.split_once(']').unwrap().0;
+            (
+                name.to_string(),
+                datatype.to_string(),
+                dims.split(',')
+                    .map(|dim| dim.trim().parse().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    let sent: Vec<(String, String, Vec<i64>)> =
+        inputs(&super::remote_mglinerx::tests::fusion_request(7))
+            .into_iter()
+            .map(|(name, datatype, shape)| {
+                assert_eq!(shape[0], 7, "{name}");
+                let dims = std::iter::once(-1)
+                    .chain(shape[1..].iter().map(|&dim| dim as i64))
+                    .collect();
+                (name, datatype, dims)
+            })
+            .collect();
+    let (outputs, declared_inputs): (Vec<_>, Vec<_>) = declared
+        .into_iter()
+        .partition(|(name, ..)| name == "scores");
+    assert_eq!(declared_inputs, sent);
+    assert_eq!(
+        outputs,
+        [("scores".to_string(), "FP32".to_string(), vec![-1])]
+    );
 }

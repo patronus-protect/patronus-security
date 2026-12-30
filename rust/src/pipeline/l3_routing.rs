@@ -14,7 +14,7 @@ const DEFAULT_PRIORITY: &[&str] = &[
     "unsafe_action",
     "unified-v3-threat",
     "dynamic-pii",
-    "gliner_small-v2.5-edge",
+    "mglinerx",
     "sensitive_document",
     "orca-sonar-document-classifier",
     "routing",
@@ -33,7 +33,7 @@ const UNIFIED_HEADS: &[&str] = &[
 fn default_ttl_and_cost(name: &str) -> Option<(u64, u64)> {
     match name {
         "injection" | WOLF_PIPELINE_MODEL => Some((180_000, 200)),
-        "dynamic-pii" | "gliner_small-v2.5-edge" => Some((12_000, 240)),
+        "dynamic-pii" | "mglinerx" => Some((12_000, 240)),
         "sensitive_document" | "orca-sonar-document-classifier" => Some((12_000, 150)),
         "unified-multitask-model-augmented-v3" => Some((180_000, 200)),
         name if UNIFIED_HEADS.contains(&name) => Some((10_500, 150)),

@@ -661,7 +661,7 @@ mod tests {
 
     /// Regression: Lion's Triton model rejected a request after 250 ms in its queue, Wolf's and
     /// the engine's after 10 s, while a client may wait up to 30 s. Every model that queues
-    /// requests now holds one as long as a client may wait; GLiNER's does not queue.
+    /// requests now holds one as long as a client may wait; mGLiNERx's does not queue.
     #[test]
     fn every_triton_model_holds_a_request_as_long_as_a_client_may_wait() {
         let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-api/deploy/l3-triton");

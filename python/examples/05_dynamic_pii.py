@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Dynamic PII (GLiNER) with runtime labels, a result gate, and evidence spans.
+"""Dynamic PII (mGLiNERx) with runtime labels, a result gate, and evidence spans.
 
-``dynamic-pii`` is an L3-only GLiNER pipeline. Choose entity labels at runtime,
+``dynamic-pii`` is an L3-only mGLiNERx pipeline. Choose entity labels at runtime,
 gate it on another pipeline's result, and read first-class evidence spans with
 byte and char offsets.
 
-Needs GLiNER assets. Run: python python/examples/05_dynamic_pii.py
+Downloads the mGLiNERx assets when missing. Run: python python/examples/05_dynamic_pii.py
 """
 
 from patronus_ark import SecurityGateway
@@ -21,7 +21,7 @@ def main() -> None:
                 "labels": ["person", "organization", "location"],
                 "threshold": 0.5,
             },
-            # GLiNER waits for the injection result and runs only on an attack. An
+            # mGLiNERx waits for the injection result and runs only on an attack. An
             # L1 rule detection decides injection at L1 and carries its rule family
             # as class (no L2 or L3 "attack" follows), so the gate reads L1 too: an
             # "attack" at L2 or L3, or an L1 result that is not "safe".

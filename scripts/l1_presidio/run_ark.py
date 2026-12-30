@@ -22,13 +22,13 @@ and counted as ``secondary_spans`` in the sidecar. The metadata sidecar records 
 of the native module but no timestamps, so a rerun on the same build is
 byte-identical.
 
-``--dynamic-pii`` adds Ark's L3 ``dynamic-pii`` pipeline (GLiNER) next to L1: a second gateway
+``--dynamic-pii`` adds Ark's L3 ``dynamic-pii`` pipeline (mGLiNERx) next to L1: a second gateway
 ``SecurityGateway({"categories": ["dynamic-pii"], "max_level": "l3", "download": "missing"})`` with the
 given labels and thresholds (``--dynamic-pii-labels``, ``--dynamic-pii-threshold``,
 ``--dynamic-pii-label-threshold LABEL=X``) scans every row after L1. Its spans carry
 ``dynamic_pii_label`` and the benchmark id from ``dynamic_pii`` in entity_map.yaml (unmapped labels
 are rejected); the sidecar records the configuration and the machine under ``engine.dynamic_pii``,
-because the GLiNER asset's scores depend on the CPU's integer matmul kernels.
+because a model's scores can depend on the CPU's kernels.
 
 ``--latency PATH`` writes the wall time of every row (L1, plus L3 with ``--dynamic-pii``) in
 nanoseconds per language to a separate JSON file, so the predictions and the sidecar stay
@@ -110,7 +110,7 @@ def dynamic_config(labels: Iterable[str], threshold: float, label_thresholds: di
 
 
 def build_dynamic_gateway(config: dict[str, Any]) -> Any:
-    """Create and warm up the L3 dynamic-pii gateway (downloads the GLiNER asset if missing)."""
+    """Create and warm up the L3 dynamic-pii gateway (downloads the mGLiNERx asset if missing)."""
     from patronus_ark import SecurityGateway
 
     gateway = SecurityGateway(
@@ -326,11 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--gates", type=Path, metavar="PATH",
                         help="execution-gates JSON whose rules are applied (e.g. docs/how-to/pii-bare-formats.gates.json)")
-    parser.add_argument("--dynamic-pii", action="store_true", help="add the L3 dynamic-pii pipeline (GLiNER)")
+    parser.add_argument("--dynamic-pii", action="store_true", help="add the L3 dynamic-pii pipeline (mGLiNERx)")
     parser.add_argument("--dynamic-pii-labels", default=",".join(DEFAULT_DYNAMIC_LABELS),
-                        help="comma-separated GLiNER labels (default: %(default)s)")
+                        help="comma-separated dynamic-pii labels (default: %(default)s)")
     parser.add_argument("--dynamic-pii-threshold", type=float, default=DEFAULT_DYNAMIC_THRESHOLD,
-                        help="GLiNER score threshold (default: %(default)s)")
+                        help="dynamic-pii score threshold (default: %(default)s)")
     parser.add_argument("--dynamic-pii-label-threshold", action="append", default=[], metavar="LABEL=X",
                         help="threshold of one label (repeatable)")
     parser.add_argument("--latency", type=Path, help="per-row wall times in nanoseconds per language (JSON)")

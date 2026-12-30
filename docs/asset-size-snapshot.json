@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-25T16:45:40+00:00",
+  "generated_at": "2026-12-28T15:08:19+00:00",
   "ntdb_package_files": {
     "injection/l2_ntdb/injection_current": [
       "heads/jayavibhav/lightgbm_model.txt",
@@ -75,20 +75,6 @@
       "last_modified": "2026-11-30T13:45:28.000Z",
       "sha": "36b4ce88fe3822a11f4d01f6aef7842dfc69c692"
     },
-    "patronus-studio/gliner_small-v2.5-edge@6cfcbd93d7fc6f5e1658f80afa38f73891b91693": {
-      "files": {
-        "gliner_config.json": 676,
-        "gliner_onnx_config.json": 195,
-        "model_int4_embeddings_int8.onnx": 133684888,
-        "quantization_manifest.json": 587,
-        "special_tokens_map.json": 970,
-        "spm.model": 2464616,
-        "tokenizer.json": 8649232,
-        "tokenizer_config.json": 1632
-      },
-      "last_modified": "2026-09-08T09:07:30.000Z",
-      "sha": "6cfcbd93d7fc6f5e1658f80afa38f73891b91693"
-    },
     "patronus-studio/husky-tool-call-commander@d8385890ce470da9f33cc1d17a4a4340f3b204b7": {
       "files": {
         "block.safetensors": 24971444,
@@ -96,6 +82,36 @@
       },
       "last_modified": "2026-11-30T11:54:56.000Z",
       "sha": "d8385890ce470da9f33cc1d17a4a4340f3b204b7"
+    },
+    "patronus-studio/mGLiNERx@af3188e387b8eb69c2414e1a16256224b73ae1d6": {
+      "files": {
+        "experts.json": 4436,
+        "gliner_config.json": 3225,
+        "onnx/fp16/A.onnx": 5414027,
+        "onnx/fp16/B.onnx": 5386305,
+        "onnx/fp16/C.onnx": 5383225,
+        "onnx/fp16/D.onnx": 5420187,
+        "onnx/fp16/E.onnx": 5414027,
+        "onnx/fp16/F.onnx": 5454067,
+        "onnx/fp16/G.onnx": 5444827,
+        "onnx/fp16/H.onnx": 5435587,
+        "onnx/fp16/I.onnx": 5377065,
+        "onnx/fp16/K.onnx": 5386305,
+        "onnx/fp16/model.onnx": 284257550,
+        "onnx/fusion/A.onnx": 435192,
+        "onnx/fusion/B.onnx": 434616,
+        "onnx/fusion/C.onnx": 434552,
+        "onnx/fusion/D.onnx": 435320,
+        "onnx/fusion/E.onnx": 435192,
+        "onnx/fusion/F.onnx": 436024,
+        "onnx/fusion/G.onnx": 435832,
+        "onnx/fusion/H.onnx": 435640,
+        "onnx/fusion/I.onnx": 434424,
+        "onnx/fusion/K.onnx": 434616,
+        "tokenizer.json": 34363810
+      },
+      "last_modified": "2026-12-22T09:52:07.000Z",
+      "sha": "af3188e387b8eb69c2414e1a16256224b73ae1d6"
     },
     "patronus-studio/orca-sonar-document-classifier@c038771b10b00b8da67d31e2b0280f85e13b808c": {
       "files": {

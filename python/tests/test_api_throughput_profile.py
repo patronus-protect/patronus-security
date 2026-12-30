@@ -59,7 +59,7 @@ class ApiThroughputProfileTests(unittest.TestCase):
         )
         gates = profile.execution_gates()
         self.assertEqual((gates["l1"], gates["l2"], gates["l3"]), (True, True, True))
-        self.assertTrue(gates["models"]["gliner_small-v2.5-edge"])
+        self.assertTrue(gates["models"]["mglinerx"])
         self.assertTrue(gates["models"]["unified-v3-routing"])
         self.assertTrue(gates["models"]["unified-v3-threat"])
         self.assertEqual(gates["conditional"][0]["pipeline"], "dynamic-pii")

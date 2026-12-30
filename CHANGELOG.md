@@ -40,6 +40,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   once share them, oldest waiting run first. Each model still keeps its weights once and loads
   another set of sessions only when it needs one. mGLiNERx now runs texts from several threads at
   once.
+- **Ark shares the L3 pool (Ark):** an Ark gateway runs mGLiNERx and Tiger Guard jobs from all
+  its L3 threads at once instead of one at a time per model; their windows and Wolf's share the
+  process's L3 places. An HTTP API worker runs the windows of one text side by side for every L3
+  model (`execution.parallel_windows` of `wolf`, `tiger_guard` and `dynamic_pii`) unless it is
+  set, all in one place, and mGLiNERx in process takes `dynamic_pii.execution.max_sessions` like
+  the others. Dynamic PII's conditional rules read the cascade's gate results of L1 and L2, the
+  same classes Ark Core's scanner reads, instead of each raw L1 and L2 result.
 - **One pool setting for every L3 model (Ark Core):** Wolf, Tiger Guard and mGLiNERx take the same
   `execution.max_sessions` and `execution.parallel_windows`, with the same defaults (no cap, so as
   many sessions as the pool has places; windows one after another), and read them the same way.
@@ -60,6 +67,41 @@ result shapes may be breaking for downstream users, and is called out explicitly
   from Ark Core (`DynamicPiiConfig` is still re-exported).
 - **`gliner_inference_label` is internal (Ark Core, Rust breaking):** it only turned a label's
   underscores into spaces; `DynamicPiiConfig::inference_labels` gives a config's labels so.
+- **Dynamic PII runs mGLiNERx (Ark, breaking):** the `dynamic-pii` category now finds personal
+  data with mGLiNERx instead of GLiNER small v2.5 (edge), in FP16 (`patronus-studio/mGLiNERx`,
+  cache folder `dynamic_pii/mglinerx`, about 320 MB plus about 6 MB per expert); its result
+  `model` and its gate and policy name are `mglinerx`. It runs on the worker's CPU, or on Triton
+  as before: `triton.gliner` and `PATRONUS_GLINER_TRITON_*` are now `triton.mglinerx` and `PATRONUS_MGLINERX_TRITON_*`, and
+  `prepare_mglinerx.sh` stages its shared graph and each expert's two graphs (a config that still
+  sets `triton.gliner` is refused with that migration); a worker whose graphs run on Triton
+  downloads only mGLiNERx's configs and tokenizer. No expert runs by default: a worker
+  downloads and loads only the experts its `dynamic_pii` config switches on (`experts` and
+  `conditional_experts`), and a request may choose among those. Request and gateway configs also
+  take `assignments`; an API key or request can switch an expert off with the `models` gate
+  `mglinerx:<id>`. Each inference group in the result details lists its experts and, per label,
+  the expert and tag that scored it. Thresholds are free to set from 0 to 1: mGLiNERx decodes at
+  each label's threshold, so a threshold below 0.5 also reports mentions scored below 0.5.
+  mGLiNERx runs on the worker's `execution_backend` and `onnx_runtime` threads, stops at its
+  inference budget (`timeout_ms`), and an expert the worker's own `mglinerx:<id>: false` gate
+  switches off can't be asked for (`422` in the HTTP API, `ValueError` in Python), whatever
+  gates the key or request sets.
+
+### Removed
+
+- **GLiNER pin (Ark Core):** `model_assets::GLINER_SMALL` is gone; `mglinerx::MGLINERX` is the
+  dynamic PII model's pin.
+- **GLiNER (Ark):** the GLiNER engine, its Triton model (`gliner-config.pbtxt`,
+  `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
+  gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
+  prepares only the chosen experts' files.
+### Fixed
+
+- **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
+  request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
+  grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request
+  now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
+  `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
+  `GET /internal/status` reports them as `finished_events`.
 
 ## [0.2.2] - 2026-12-25
 

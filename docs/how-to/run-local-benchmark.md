@@ -199,7 +199,7 @@ default gates afterwards: do not run it on a gateway that serves traffic.
 | `benign_result.json` | 100 harmless prompts through the joint scan decision: class distribution, **false-positive rate**, latency, and every prompt with its decisions. |
 | `example_result.json` | One real queued sample with all categories active: every result exactly as the queue returns it (L2 and L3). |
 | `classifier_result.json` | Labelled validation samples per category (up to 100 per class): **accuracy, macro-F1**, class distribution, latency, measured L2-only and (at `l3`) with L3. |
-| `dynamic_pii_result.json` | Exact-span GLiNER precision, recall and F1 per label and per context, and the joint L2/L3/GLiNER latency with peak memory. Runs in a fresh process so its peak memory excludes the other categories. Needs `dynamic-pii` configured at `max_level` `l3`. |
+| `dynamic_pii_result.json` | Exact-span dynamic PII (mGLiNERx) precision, recall and F1 per label and per context, and the joint L2/L3/mGLiNERx latency with peak memory. Runs in a fresh process so its peak memory excludes the other categories. Needs `dynamic-pii` configured at `max_level` `l3`. |
 | `native_l1_result.json` | L1 latency on unique 10 KiB inputs, per detector family and all together. |
 | `load_result.json` | Burst and sustained 10 req/s load through `enqueue` with one consumer draining the shared queue: throughput, errors, enqueue / first-result / total latency, chunk counts, L3 queue wait and pure L3 run time. |
 

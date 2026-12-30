@@ -9,8 +9,9 @@ import math
 from typing import Literal, TypedDict
 
 from patronus_ark_core import (
-    ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig, TritonConfig,
-    normalize_text,
+    DynamicPiiAssignment, DynamicPiiConditionalExperts, DynamicPiiConditionalLabels,
+    DynamicPiiRequest, DynamicPiiResultCondition, ScanControl, ScanGates, ScannerConfig,
+    ScanReport, ShellConfig, ToolConfig, TritonConfig, normalize_text,
 )
 from patronus_ark_core._deprecation import warn_deprecated
 from patronus_ark_core.errors import (
@@ -24,9 +25,6 @@ from .types import (
     AssetProgress,
     AssetReadiness,
     Completion,
-    DynamicPiiConditionalLabels,
-    DynamicPiiRequest,
-    DynamicPiiResultCondition,
     GatewayCategory,
     LevelReadiness,
     QueuedResult,
@@ -42,7 +40,7 @@ __all__ = [
     "SecurityGateway", "GatewayConfig", "GatewayCategory", "ExtensionConfig", "normalize_text",
     "AssetProgress",
     "AssetReadiness",
-    "Completion", "DynamicPiiConditionalLabels",
+    "Completion", "DynamicPiiAssignment", "DynamicPiiConditionalExperts", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
     "SecurityProgress", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
@@ -134,8 +132,8 @@ class GatewayConfig(ScannerConfig, total=False):
     """`SecurityGateway(config)`: Ark Core's `Scanner` config (`categories`,
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
     `download_categories`, `download_timeout_ms`, `execution_backend`,
-    `onnx_runtime`, `wolf`, `tiger_guard`, `shell`, `tool`) with the same meaning, plus
-    Ark's keys. Unknown keys raise `ValueError`."""
+    `onnx_runtime`, `wolf`, `tiger_guard`, `shell`, `tool`, `routing`, `dynamic_pii`,
+    `l3_ttl_secs`) with the same meaning, plus Ark's keys. Unknown keys raise `ValueError`."""
 
     # Ark's categories extend Core's; a TypedDict cannot widen a field it inherits.
     categories: list[GatewayCategory]  # type: ignore[misc]
@@ -144,12 +142,10 @@ class GatewayConfig(ScannerConfig, total=False):
     ntdb_operating_point: str
     onnx_batch_mode: str
     queue_workers: int
-    dynamic_pii: dict[str, object]
     cache: dict[str, object]
-    l3_ttl_secs: int | None
     l3_precision: Literal["quantized", "fp16"] | None
     l3_threads: int | None
-    triton: dict[Literal["gliner", "unified"], TritonConfig]
+    triton: dict[Literal["mglinerx", "unified"], TritonConfig]
     extensions: list[ExtensionConfig]
     licence_file: str
 
@@ -214,9 +210,9 @@ class SecurityGateway:
             location the cache stays in memory), `l3_ttl_secs` (idle seconds
             before an L3 session is evicted, `-1` keeps it loaded; unset:
             `PATRONUS_L3_TTL_SECS`, default 300), `l3_precision` (`quantized`
-            or `fp16`, the graph of Ark's own L3 models and GLiNER; unset:
-            `PATRONUS_L3_PRECISION`), `l3_threads` (threads that run L3 jobs,
-            default 1) and `triton` (`gliner` and `unified`,
+            or `fp16`, the graph of Ark's own L3 models; mGLiNERx always runs
+            FP16; unset: `PATRONUS_L3_PRECISION`), `l3_threads` (threads that
+            run L3 jobs, default 1) and `triton` (`mglinerx` and `unified`,
             each `url` and `timeout_ms` of a Triton server; unset keys read
             the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
             `wolf.triton`. `extensions` lists signed extensions (`repo`,
@@ -271,7 +267,7 @@ class SecurityGateway:
         L2/L3 scanners are initialized only when their required assets are
         already cached or, with `download: "missing"`, can be downloaded.
         `warmup()` also loads the configured L3 sessions (the dedicated
-        models, or Lion Warden under `multi`, plus GLiNER and Tiger Guard) and
+        models, or Lion Warden under `multi`, plus mGLiNERx and Tiger Guard) and
         runs one warm-up inference. Wolf behind a layered-exit NTDB package
         loads on its first L3 job instead. A session unloaded after
         `PATRONUS_L3_TTL_SECS` of idleness or by `stop_l3_models()` loads again
@@ -690,12 +686,12 @@ class SecurityGateway:
         `benchmark_result.json`:
         one complete queued response (`example_result.json`), benign false
         positives (`benign_result.json`), labelled classifier
-        validation (`classifier_result.json`), exact-span GLiNER NER quality
-        by document/tool context and joint L2/L3/GLiNER latency plus process
+        validation (`classifier_result.json`), exact-span dynamic PII quality
+        by document/tool context and joint L2/L3/mGLiNERx latency plus process
         peak RSS (`dynamic_pii_result.json`), native L1
         scans on exact 10 KiB texts (`native_l1_result.json`), and queue load tests where one
         producer enqueues texts as a burst and at a paced 10 req/s while one consumer drains
-        the shared result queue (`load_result.json`). Injection L2/L3 plus GLiNER latency and
+        the shared result queue (`load_result.json`). Injection L2/L3 plus mGLiNERx latency and
         peak RSS run in a fresh process containing only those two categories. Only pipelines whose
         category is configured on this gateway are evaluated; the L3 load
         scenario runs only when `max_level` is `L3`. Call `warmup()` first.

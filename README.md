@@ -173,7 +173,7 @@ transformer models for what the earlier layers left open.
 
 | Module | Ark Core | Ark |
 | --- | --- | --- |
-| Personal data (`pii`), secrets and confidential data (`dlp`) | L1 | L1; Ark adds names and places (`dynamic-pii`, L3 GLiNER) and document class (`sensitive_document`, L2 → L3 Orca Sonar) |
+| Personal data (`pii`), secrets and confidential data (`dlp`) | L1 | L1; Ark adds names and places (`dynamic-pii`, L3 mGLiNERx) and document class (`sensitive_document`, L2 → L3 Orca Sonar) |
 | Shell commands (Cat), tool calls (Husky) | L1 | L1 |
 | Prompt injection | L1 → L3 Wolf Defender | L1 → L2 → L3 Wolf Defender. With a layered-exit package, L2 is the engine's first exit on the CPU and the deeper exits run inside Wolf, in process or on NVIDIA Triton |
 | Harmful content, toxic language | L1 → L3 Tiger Guard | L1 → L3 Tiger Guard |

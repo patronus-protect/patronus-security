@@ -1,0 +1,16 @@
+platform: "onnxruntime_onnx"
+max_batch_size: 0
+version_policy { specific { versions: [1] } }
+instance_group [{ count: 1 kind: KIND_GPU gpus: [0] }]
+input [
+  { name: "endpoints" data_type: TYPE_FP32 dims: [-1, 1536] },
+  { name: "tags" data_type: TYPE_INT64 dims: [-1] },
+  { name: "features" data_type: TYPE_FP32 dims: [-1, 12] }
+]
+output [{ name: "scores" data_type: TYPE_FP32 dims: [-1] }]
+
+# The config of each mGLiNERx fusion graph (prepare_mglinerx.sh), named after its
+# directory: mglinerx_<revision>_fusion_<expert>. Every tensor of these graphs has
+# a variable first dimension, so without this tensor list Triton's ONNX Runtime
+# backend would take it for a batch dimension and serve them with
+# max_batch_size 4. The client sends one window's candidates per request.

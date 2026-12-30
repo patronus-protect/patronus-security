@@ -56,7 +56,7 @@ def validation_workload(path: Path, per_bucket: int = 14, seed: int = 42) -> lis
 
 def request_config(categories: list[str], ntdb_operating_point: str) -> dict:
     gates = execution_gates()
-    gates["models"]["gliner_small-v2.5-edge"] = False
+    gates["models"]["mglinerx"] = False
     gates["models"]["routing"] = False
     gates["models"]["unified-v3-routing"] = False
     gates["l3_policy"] = {

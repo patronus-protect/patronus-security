@@ -28,7 +28,7 @@ again, and the chatbot should not pay for model inference each time.
     - **L3 classifier outputs** (the `sensitive_document`, `routing` and `unsafe_action` models
       and the unified multi-head model): in memory by default, optionally in a file. This guide
       configures this cache.
-    - **Dynamic PII chunks** (GLiNER) in the same store.
+    - **Dynamic PII windows** (mGLiNERx) in the same store.
 
     The dedicated injection L3 model (Wolf) does not use the cache: it runs on every text that
     reaches it.

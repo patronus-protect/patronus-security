@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use super::decision_cache::DecisionCache;
 use crate::{
-    assets::DYNAMIC_PII_ASSET,
     detectors::{
         shell::{
             Facts, ShellConfig, ShellContext, ShellPolicyConfig, ShellRiskPipeline, ShellVerdict,
@@ -653,7 +652,7 @@ pub struct SecurityGatewayCore {
     /// Request-independent configuration for the L3-only dynamic entity pipeline.
     dynamic_pii_config: Mutex<DynamicPiiConfig>,
     /// `l3_ttl_secs`, `l3_precision` and `triton`: what warmup loads Ark's own L3 models
-    /// and GLiNER with.
+    /// and mGLiNERx with.
     l3_models: crate::ml::l3_settings::L3ModelSettings,
     /// Core's `shell`: Cat's block (its path, unset: below the cache root,
     /// and the sha256 warmup accepts), user policies and allowlist;
@@ -750,7 +749,7 @@ pub(super) fn dynamic_pii_pending_result(execution: &ScanExecution) -> SecurityS
     };
     scan_result(
         SecurityCategory::DynamicPii,
-        DYNAMIC_PII_ASSET.spec.id,
+        patronus_ark_core::mglinerx::MGLINERX.id,
         result.clone(),
         vec![crate::pipeline::l3_pending_layer(&result, execution)],
     )
@@ -1212,7 +1211,7 @@ impl SecurityGateway {
         if self.categories.contains(&SecurityCategory::DynamicPii)
             && request_queue::dynamic_pii_runs(&execution)
         {
-            l3_models.push(DYNAMIC_PII_ASSET.spec.id);
+            l3_models.push(patronus_ark_core::mglinerx::MGLINERX.id);
         }
         let l3_failures = l3_models
             .iter()
@@ -1507,6 +1506,17 @@ impl SecurityGateway {
             .lock()
             .expect("dynamic-pii config mutex poisoned")
             .clone()
+    }
+
+    /// The `dynamic-pii` settings of one request: `request` over the gateway's, choosing among
+    /// the experts the gateway loads. An expert its own gates switch off (`mglinerx:<id>`) is
+    /// not loaded and is refused, whatever gates the request sets.
+    pub fn dynamic_pii_request_config(
+        &self,
+        request: patronus_ark_core::DynamicPiiRequestConfig,
+    ) -> Result<DynamicPiiConfig, String> {
+        self.loaded_dynamic_pii(&self.scan_execution())
+            .with_request(request)
     }
 
     /// Return the execution state that should be consumed by this scan,

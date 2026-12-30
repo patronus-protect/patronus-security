@@ -343,6 +343,18 @@ class PublicApiTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dynamic_pii: "):
             pii.enqueue("text", dynamic_pii={"threshold": 0.5})
         self.assertIsInstance(pii.enqueue("text", dynamic_pii={"labels": ["person"]}), str)
+        # An expert the gateway's own gates switch off is not loaded, so no request may ask for it.
+        gated = SecurityGateway({
+            "categories": ["dynamic-pii"],
+            "download": "never",
+            "dynamic_pii": {"experts": ["A", "K"]},
+            "models": {"mglinerx:K": False},
+        })
+        self.assertIsInstance(
+            gated.enqueue("text", dynamic_pii={"labels": ["person"], "experts": ["A"]}), str
+        )
+        with self.assertRaisesRegex(ValueError, "dynamic_pii: .*K"):
+            gated.enqueue("text", dynamic_pii={"labels": ["person"], "experts": ["K"]})
 
     def test_cancel_drops_a_queued_request(self):
         gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})

@@ -8,7 +8,6 @@ mod coordinator;
 mod crypto;
 mod memory;
 mod pii_chunk;
-mod pii_entity;
 mod redb;
 mod similarity;
 mod store;
@@ -21,7 +20,6 @@ pub(crate) use crypto::CacheCrypto;
 pub use memory::MemoryCacheConfig;
 pub(crate) use memory::MemoryCacheStore;
 pub(crate) use pii_chunk::PiiChunkCache;
-pub(crate) use pii_entity::merge_pii_spans;
 pub(crate) use redb::RedbCacheStore;
 pub(crate) use similarity::{
     decision_output, HistoricalSimilarityCache, SimilarityDecision, SimilarityMatch,

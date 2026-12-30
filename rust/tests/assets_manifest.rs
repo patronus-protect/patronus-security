@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use patronus_ark::assets::{
-    dedicated_l3_asset, ntdb_l2_package_current, PipelineModelAssetSpec, DEDICATED_L3_ASSETS,
-    DYNAMIC_PII_ASSET, NTDB_L2_PACKAGE_MANIFEST, UNIFIED_L3_ASSET,
+    dedicated_l3_asset, ntdb_l2_package_current, prepare_mglinerx, PipelineModelAssetSpec,
+    DEDICATED_L3_ASSETS, NTDB_L2_PACKAGE_MANIFEST, UNIFIED_L3_ASSET,
 };
 
 use patronus_ark_core::{warmup::DownloadPolicy, SecurityCategory};
@@ -32,50 +32,50 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// mGLiNERx prepares its support files and the graphs of the chosen experts only, and no
+/// graph at all when Triton runs them.
 #[test]
-fn dynamic_pii_bundle_is_complete_and_revision_pinned() {
-    assert_eq!(DYNAMIC_PII_ASSET.category, SecurityCategory::DynamicPii);
-    assert_eq!(
-        DYNAMIC_PII_ASSET.spec.repository,
-        "patronus-studio/gliner_small-v2.5-edge"
-    );
-    assert_eq!(DYNAMIC_PII_ASSET.spec.revision.len(), 40);
-    assert!(DYNAMIC_PII_ASSET
-        .spec
-        .revision
-        .chars()
-        .all(|ch| ch.is_ascii_hexdigit()));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"model_int4_embeddings_int8.onnx"));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"onnx/fp16/model_fp16.onnx"));
-    assert!(DYNAMIC_PII_ASSET
-        .files
-        .contains(&"quantization_manifest.json"));
-    assert!(DYNAMIC_PII_ASSET.files.contains(&"spm.model"));
-    assert!(DYNAMIC_PII_ASSET.files.contains(&"tokenizer.json"));
+fn mglinerx_prepares_only_the_files_of_the_chosen_experts() {
+    use patronus_ark_core::mglinerx::{files_for, MGLINERX};
+    assert_eq!(MGLINERX.repository, "patronus-studio/mGLiNERx");
+    assert_eq!(MGLINERX.revision.len(), 40);
+    assert!(MGLINERX.revision.chars().all(|ch| ch.is_ascii_hexdigit()));
 
+    let experts = vec!["K".to_string()];
     let dir = temp_dir("dynamic_pii");
-    let offline =
-        |dir: &std::path::Path| DYNAMIC_PII_ASSET.prepare(dir, DownloadPolicy::Never, false, None);
-    assert!(offline(&dir).is_err());
-    for file in DYNAMIC_PII_ASSET.files {
-        let path = dir.join(DYNAMIC_PII_ASSET.spec.cache_subdir).join(file);
+    let offline = |dir: &std::path::Path, remote: bool| {
+        prepare_mglinerx(dir, &experts, remote, DownloadPolicy::Never, false, None)
+    };
+    assert!(offline(&dir, false).is_err());
+    let files = files_for(&experts);
+    assert!(files.contains(&"onnx/fp16/model.onnx"));
+    assert!(files.contains(&"onnx/fusion/K.onnx"));
+    assert!(!files.contains(&"onnx/fusion/A.onnx"));
+    // A worker whose graphs run on Triton needs the configs and tokenizer only.
+    for file in files.iter().filter(|file| !file.ends_with(".onnx")) {
+        let path = dir.join(MGLINERX.cache_subdir).join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"asset").unwrap();
     }
     std::fs::write(
-        dir.join(DYNAMIC_PII_ASSET.spec.cache_subdir)
-            .join(".patronus-revision"),
-        DYNAMIC_PII_ASSET.spec.revision,
+        dir.join(MGLINERX.cache_subdir).join(".patronus-revision"),
+        MGLINERX.revision,
     )
     .unwrap();
-    assert_eq!(
-        offline(&dir).unwrap(),
-        DYNAMIC_PII_ASSET.spec.cache_dir(&dir)
-    );
+    assert_eq!(offline(&dir, true).unwrap(), MGLINERX.cache_dir(&dir));
+    assert!(offline(&dir, false).is_err());
+    for file in &files {
+        let path = dir.join(MGLINERX.cache_subdir).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"asset").unwrap();
+    }
+    std::fs::write(
+        dir.join(MGLINERX.cache_subdir).join(".patronus-revision"),
+        MGLINERX.revision,
+    )
+    .unwrap();
+    // Expert A's graphs are missing, and expert K needs none of them.
+    assert_eq!(offline(&dir, false).unwrap(), MGLINERX.cache_dir(&dir));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
