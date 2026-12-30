@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs } from "../../../common/testing.ts";
+import { ARK_CORE, configs, eventLog } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -68,6 +68,15 @@ for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOO
     assert.ok(patch.content[0].text.includes(note), patch.content[0].text);
   });
 }
+
+test("the event log names Pi, and has the checks that failed too", async () => {
+  const events = await eventLog(async () => {
+    const { emit } = setup();
+    for (const text of ["ATTACK", "BOOM"]) await emit("input", { text });
+  });
+  assert.deepEqual(events.map(({ agent, hook, outcome, error }) => ({ agent, hook, outcome, error })), [
+    { agent: "pi", hook: "input", outcome: "block", error: undefined }, { agent: "pi", hook: "input", outcome: "block", error: "scanner failed" }]);
+});
 
 test("a harmless tool result passes unchanged", async () => {
   assert.equal(await setup().emit("tool_result", result("README")), undefined);

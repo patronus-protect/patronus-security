@@ -147,6 +147,8 @@ export interface Checked {
   found: string[];
   /** The whole text was withheld (security or moderation); otherwise only findings were masked. */
   blocked: boolean;
+  /** Per class of a withheld text: the score, and the stage of Ark Core that gave it, as each has a scale of its own. */
+  scores?: { category: string; score: number; decided_by: string }[];
 }
 
 /** A stretch of a text: plain, or a finding of Privacy with its kind. */
@@ -154,7 +156,7 @@ export type Piece = string | { label: string; value: string };
 
 interface Report {
   native: { evidence_spans: { label: string; start_byte: number; end_byte: number }[] }[];
-  decision?: { module: string; outcome: string }[];
+  decision?: { module: string; outcome: string; score: number; decided_by: string }[];
 }
 
 const L1_MODEL: Record<string, string> = { injection: "instruction_injection" };
@@ -263,10 +265,11 @@ export class Guard {
       dynamic_pii: { labels, experts, label_thresholds, ...(threshold !== undefined ? { threshold } : {}) } };
   }
 
-  private detected(name: "security" | "moderation", text: string): string[] {
+  private detected(name: "security" | "moderation", text: string): NonNullable<Checked["scores"]> {
     // A line break at the end alone can turn a short harmless text into a finding.
     const report: Report = this.scanner(name).scan(text.trim());
-    return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
+    return (report.decision ?? []).filter((d) => d.outcome === "detected")
+      .map(({ module: category, score, decided_by }) => ({ category, score, decided_by })).sort((a, b) => (a.category < b.category ? -1 : 1));
   }
 
   private masked(text: string): Checked {
@@ -281,8 +284,8 @@ export class Guard {
   private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const found = this.detected(name, text);
-      if (found.length) return { text, found, blocked: true };
+      const scores = this.detected(name, text);
+      if (scores.length) return { text, found: scores.map((s) => s.category), blocked: true, scores };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
   }
@@ -327,17 +330,17 @@ export class Guard {
    * fired, else Cat's model alone; none if it may run. LM Studio and Mastra count `ask` as a block.
    * `prior` holds the `facts` of the commands that already ran in this session, oldest first, so a
    * download and its execution in two calls are seen together; `facts` are this command's, for the
-   * next one if it runs.
+   * next one if it runs. `score` is Cat's for a command that is not allowed.
    */
-  command(command: string, prior: object[] = []): { decision: ShellDecision; policies: string[]; facts?: object } {
+  command(command: string, prior: object[] = []): { decision: ShellDecision; policies: string[]; facts?: object; score?: number } {
     if (!this.settings.shell) return { decision: "allow", policies: [] };
-    const verdict: { decision: ShellDecision; policies: { id: string }[]; model: { id: string }; facts: object } =
+    const verdict: { decision: ShellDecision; policies: { id: string }[]; model: { id: string }; facts: object; score: number } =
       this.scanner("shell").shellVerdict(command, {
         ...(this.settings.cwd ? { cwd: this.settings.cwd } : {}), priorFacts: prior, withFacts: true,
       });
-    const { decision, facts } = verdict;
+    const { decision, facts, score } = verdict;
     if (decision === "allow") return { decision, policies: [], facts };
     const policies = verdict.policies.map((p) => p.id);
-    return { decision, policies: policies.length ? policies : [verdict.model.id], facts };
+    return { decision, policies: policies.length ? policies : [verdict.model.id], facts, score };
   }
 }

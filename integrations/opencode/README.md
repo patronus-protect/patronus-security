@@ -49,6 +49,7 @@ Each package has its options in its README. These environment variables apply to
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores |
+| `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](../claude-code/README.md#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`) |
 
 ## What differs between OpenCode 1 and 2

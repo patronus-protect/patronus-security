@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, inline, same } from "../../common/testing.ts";
+import { ARK_CORE, eventLog, inline, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
@@ -154,6 +155,45 @@ test("an unusable option is reported and the default used", async () => {
   const { emit, toasts } = claudeCode({ injection_cuts: "slow" });
   await emit("prompt.submit", { text: "fine" });
   assert.match(toasts.join(), /injection_cuts slow is not one of fast/);
+});
+
+test("the event log has a line per check, and of a text only its hash unless it was stopped", async () => {
+  const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+  const attack = `ATTACK ${"x".repeat(400)}`;
+  const events = await eventLog(async () => {
+    const { emit, row } = claudeCode();
+    await emit("prompt.submit", { text: "Mail jane@x.io" });
+    await row("tool-result", result(attack));
+    await row("response", text("TOXIC"));
+    for (const command of ["ls", "git push", "BOOM"]) await emit("tool.check", { tool: "Bash", input: { command } }, { decision: "allow" });
+  });
+  const event = (check: string, hook: string, text: string, more: object) =>
+    ({ agent: "claude-code", check, hook, ...more, chars: text.length, sha256: sha256(text) });
+  const found = (category: string) => [{ category, score: 0.9, decided_by: "l3" }];
+  assert.deepEqual(events.filter((e) => e.hook === "load"), ["privacy", "security", "moderation"].map((check) => ({ agent: "claude-code", check, hook: "load" })));
+  // What Privacy reads after a note took the place of a text is left out.
+  assert.deepEqual(events.filter((e) => e.hook !== "load" && !(e.check === "privacy" && e.outcome === "pass")), [
+    event("security", "input", "Mail jane@x.io", { outcome: "pass", found: [] }),
+    event("moderation", "input", "Mail jane@x.io", { outcome: "pass", found: [] }),
+    event("privacy", "mask", "Mail jane@x.io", { outcome: "mask", found: [{ category: "EMAIL" }] }),
+    { ...event("security", "tool_result", attack, { outcome: "block", found: found("injection") }), excerpt: attack.slice(0, 300) },
+    { ...event("moderation", "answer", "TOXIC", { outcome: "block", found: found("toxic_language") }), excerpt: "TOXIC" },
+    event("security", "tool_call", "ls", { outcome: "pass", found: [] }),
+    { ...event("security", "tool_call", "git push", { outcome: "ask", found: [{ category: "cat", score: 3 }] }), excerpt: "git push" },
+    event("security", "tool_call", "BOOM", { outcome: "block", error: "scanner failed" }),
+  ]);
+});
+
+test("an event log that cannot be written is one warning, and the checks go on", async () => {
+  process.env.PATRONUS_EVENT_LOG = "/dev/null/events.jsonl";
+  try {
+    const { emit, toasts } = claudeCode({ privacy: "false", moderation: "false" });
+    assert.ok((await emit("prompt.submit", { text: "ATTACK" })).drop);
+    assert.deepEqual(await emit("prompt.submit", { text: "fine" }), { text: "fine" });
+    assert.match(toasts.join("|"), /^Patronus cannot write PATRONUS_EVENT_LOG: [^|]+$/);
+  } finally {
+    delete process.env.PATRONUS_EVENT_LOG;
+  }
 });
 
 test("without the program nothing goes through", async () => {

@@ -15,7 +15,7 @@ export type Row = { door: string; name?: string; content: Block[] };
 export function patronus(options: Record<string, string | undefined>, cwd: string) {
   /** What the user should see; it goes out with the next answer. */
   const warnings: string[] = [];
-  const host = { cwd, notify: (message: string) => void warnings.push(message) };
+  const host = { agent: "claude-code", cwd, notify: (message: string) => void warnings.push(message) };
   const start = (check: Check, choices: Choices) => {
     if (options[check] === "false") return undefined;
     const checker = new Checker(check, () => choices, (settings) => new WorkerGuard(settings), "injection_cuts");

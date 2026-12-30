@@ -67,6 +67,7 @@ These environment variables apply to all three packages:
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores (see [Speed](#speed)) |
+| `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](../claude-code/README.md#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`), laid over the packages' own; an unusable value gives a warning and is ignored |
 
 ## Step 3: Try it

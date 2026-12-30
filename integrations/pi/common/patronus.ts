@@ -8,7 +8,7 @@ import { DEFAULTS, Guard, INJECTION_CUTS } from "./guard.ts";
 /** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
 const LOAD_AFTER_MS = 1000;
 
-const hostOf = (ctx: ExtensionContext): Host => ({ cwd: ctx.cwd,
+const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
   notify: (message, level) => ctx.hasUI ? ctx.ui.notify(message, level) : console.error(message) });
 
 /** Privacy's flags for what else to mask: the setting of agent.ts, and what `pi --help` says. */

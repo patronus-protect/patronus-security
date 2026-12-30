@@ -73,6 +73,7 @@ These environment variables work too:
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores |
+| `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`) |
 
 ## How it works
@@ -94,6 +95,30 @@ an old placeholder is stopped, and Claude is told to read the file again.
 when you skip permissions; where nobody can answer, as in `claude -p`, it does not run.
 
 **If a check fails**, the text is withheld, never passed on. This also holds when the Node program cannot start.
+
+## Event log
+
+For tests and benchmarks: with `PATRONUS_EVENT_LOG` set to a file, each check adds a line of JSON to it. It is off by default.
+
+```bash
+PATRONUS_EVENT_LOG=/tmp/patronus.jsonl claude
+```
+
+```json
+{"ts":"2026-12-30T10:15:02.114Z","agent":"claude-code","check":"security","hook":"tool_call","ms":1.24,"outcome":"ask","found":[{"category":"cat-shell-risk-commander","score":1.31}],"chars":24,"sha256":"…","excerpt":"git push --force"}
+```
+
+| Field | Meaning |
+|---|---|
+| `check` | `privacy`, `security` or `moderation`; each that reads a text has a line of its own |
+| `hook` | `input`, `tool_call` (a shell command), `tool_result`, `answer`, `mask` (Privacy, once per new text) or `load` (the models) |
+| `ms` | How long the agent waited, with the loading of the models if they were not ready |
+| `outcome` | `pass`, `mask`, `block` or `ask`. A check that failed is a `block` with an `error` |
+| `found` | What was found, with its score and the stage that decided (`decided_by`), which sets the scale of the score |
+| `excerpt` | The first 300 characters of a text that was blocked or asked about |
+
+Every other text is in the file only as its length and a hash. An excerpt can hold personal data or
+secrets: a new file is readable only for you, and you should delete it when you are done.
 
 ## Limits
 

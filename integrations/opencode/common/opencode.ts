@@ -24,12 +24,12 @@ export const plugin = (check: Check, version1: (patronus: Patronus, input: Plugi
   version2: (patronus: Patronus, context: Plugin.Context) => Promise<void>) => ({
   id: `patronus-${check}`,
   async server(input: PluginInput, options: Choices = {}): Promise<Hooks> {
-    return version1(start(check, options, { cwd: input.directory,
+    return version1(start(check, options, { agent: "opencode", cwd: input.directory,
       // Not awaited, and a failure is ignored: without a screen there is nobody to show it to.
       notify: (message, variant) => void input.client.tui.showToast({ body: { message, variant } }).catch(() => {}) }), input);
   },
   async setup(context: Plugin.Context): Promise<void> {
-    await version2(start(check, context.options, { cwd: context.location.directory, notify: (message) => console.error(message) }), context);
+    await version2(start(check, context.options, { agent: "opencode", cwd: context.location.directory, notify: (message) => console.error(message) }), context);
   },
 });
 

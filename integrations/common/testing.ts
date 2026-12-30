@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Test helper of the packages for coding agents (not shipped): a stand-in for Ark Core.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
 /** What the stub finds for the first of `dynamic_pii`'s labels. */
 const NAME = "Jane Doe";
 /** A stub Ark Core: each scanner reports the words of its configured classes; "BOOM" makes it throw (as a class: when it is built). */
@@ -29,14 +33,14 @@ class Scanner {
         return [{ label: "DOMAIN", start_byte: end_byte - 4, end_byte }, { label: "EMAIL", start_byte, end_byte }];
       }) }] : [])],
       decision: Object.entries(WORDS).filter(([word, module]) => text.includes(word) && this.config.categories.includes(module))
-        .map(([, module]) => ({ module, outcome: "detected" })),
+        .map(([, module]) => ({ module, outcome: "detected", score: 0.9, decided_by: "l3" })),
     };
   }
   shellVerdict(command: string, options: { priorFacts: object[] }) {
     if (command.includes("BOOM")) throw new Error("scanner failed");
     const blocked = command.startsWith("rm") || (command === "sh i.sh" && options.priorFacts.length > 0);
     const decision = blocked ? "block" : command.startsWith("git push") ? "ask" : "allow";
-    return { decision, policies: [], model: { id: "cat" }, facts: { command } };
+    return { decision, policies: [], model: { id: "cat" }, score: 3, facts: { command } };
   }
 }
 export const ARK_CORE = { exports: { Scanner, redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
@@ -48,6 +52,23 @@ export const inline = (Guard: new (settings: object) => any) => ({ exports: { Wo
     return new Proxy(guard, { get: (_target, method) => async (...args: unknown[]) => guard[method](...args) });
   }
 } } });
+
+/** Runs `work` with the event log on; returns its lines, without what differs from run to run. */
+export async function eventLog(work: () => Promise<unknown>): Promise<any[]> {
+  const path = join(mkdtempSync(join(tmpdir(), "patronus-")), "events.jsonl");
+  process.env.PATRONUS_EVENT_LOG = path;
+  try {
+    await work();
+  } finally {
+    delete process.env.PATRONUS_EVENT_LOG;
+  }
+  const lines = readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+  rmSync(dirname(path), { recursive: true });
+  return lines.map(({ ts, ms, ...event }) => {
+    if (Number.isNaN(Date.parse(ts)) || !(ms >= 0)) throw new Error(`no time in ${JSON.stringify({ ts, ms })}`);
+    return event;
+  });
+}
 
 /** `value` with every placeholder's random letters as `x`. */
 export const same = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/_[b-z]{4}\]/g, "_x]"));

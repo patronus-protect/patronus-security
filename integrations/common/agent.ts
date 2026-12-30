@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // What the Patronus packages for coding agents share, whichever agent they are for. bundle.mjs copies it, with
 // LM Studio Guard's checks (guard.ts), into each package's src/shared, so every package carries its own copy.
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
+import { appendFileSync } from "node:fs";
 
-import { DEFAULTS, INJECTION_CUTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
+import { DEFAULTS, INJECTION_CUTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type Checked, type Guard, type InjectionCuts, type Piece, type Settings } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
@@ -178,8 +179,9 @@ export class CommandLog {
   }
 }
 
-/** Where a check runs: the project's folder, and how to tell the user something. */
+/** Where a check runs: the agent's name, the project's folder, and how to tell the user something. */
 export interface Host {
+  agent: string;
   cwd: string;
   notify(message: string, level: "warning" | "error"): void;
 }
@@ -212,6 +214,68 @@ function dynamicPii({ dynamicLabels, dynamicExperts, dynamicThreshold: threshold
     dynamicThreshold: parseThreshold(threshold),
     dynamicLabelThresholds: scores && typeof scores === "object" && !Array.isArray(scores) ? scores as Record<string, number>
       : parseLabelThresholds(listOf(scores) ?? []) };
+}
+
+/** The calls of a guard, as the event log names them. */
+const EVENTS: Record<string, string> = { load: "load", pieces: "mask", input: "input", toolResult: "tool_result", answer: "answer", command: "tool_call" };
+
+/** The outcome of a guard's call and what it found, for the event log; nothing for `load`. */
+function outcomeOf(answer: Piece[] | Checked | ReturnType<Guard["command"]> | undefined): { outcome?: string; found?: object[] } {
+  if (!answer) return {};
+  if (Array.isArray(answer)) {
+    const labels = new Set(answer.flatMap((piece) => (typeof piece === "string" ? [] : [piece.label])));
+    return { outcome: labels.size ? "mask" : "pass", found: [...labels].map((category) => ({ category })) };
+  }
+  if ("decision" in answer) {
+    const { decision, policies, score } = answer;
+    return { outcome: decision === "allow" ? "pass" : decision, found: policies.map((category) => ({ category, score })) };
+  }
+  return { outcome: answer.blocked ? "block" : "pass", found: answer.scores ?? [] };
+}
+
+/**
+ * `guard`, with a line of JSON in the file `path` for each call, for tests and benchmarks. Of a text it holds
+ * the length and a hash, and the start only when it was stopped. A line that cannot be written is one warning.
+ */
+function logged<G extends object>(guard: G, path: string, check: Check, host: Host): G {
+  let warned = false;
+  const write = (event: object) => {
+    try {
+      appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+    } catch (error) {
+      if (!warned) host.notify(`Patronus cannot write PATRONUS_EVENT_LOG: ${(error as Error).message}`, "warning");
+      warned = true;
+    }
+  };
+  return new Proxy(guard, { get(target, name) {
+    const call = Reflect.get(target, name);
+    const hook = EVENTS[String(name)];
+    if (!hook) return call;
+    return (...args: unknown[]) => {
+      const ts = new Date().toISOString();
+      const start = performance.now();
+      const log = (result: { outcome?: string; found?: object[]; error?: string }) => {
+        const ms = Math.round((performance.now() - start) * 100) / 100;
+        const [text] = args;
+        write({ ts, agent: host.agent, check, hook, ms, ...result, ...(typeof text === "string" ? { chars: text.length,
+          sha256: createHash("sha256").update(text).digest("hex"),
+          ...(result.found && ["block", "ask"].includes(result.outcome!) ? { excerpt: text.slice(0, 300) } : {}) } : {}) });
+      };
+      const done = (answer: any) => (log(outcomeOf(answer)), answer);
+      // The agent withholds what could not be checked.
+      const failed = (error: unknown) => {
+        log({ ...(hook === "load" ? {} : { outcome: "block" }), error: error instanceof Error ? error.message : String(error) });
+        throw error;
+      };
+      let answer: unknown;
+      try {
+        answer = call.apply(target, args);
+      } catch (error) {
+        return failed(error);
+      }
+      return answer instanceof Promise ? answer.then(done, failed) : done(answer);
+    };
+  } });
 }
 
 /**
@@ -304,6 +368,8 @@ export class Checker<G extends { load(): unknown }> {
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };
     const { error } = parseScannerConfig(settings.scannerConfig ?? "");
     if (error) host.notify(`Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${error}.`, "warning");
-    return this.make(settings);
+    const guard = this.make(settings);
+    const { PATRONUS_EVENT_LOG: path } = process.env;
+    return path ? logged(guard, path, this.check, host) : guard;
   }
 }

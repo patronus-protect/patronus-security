@@ -6,11 +6,15 @@ import { DEFAULTS, Guard, mergeConfig, parseLabelThresholds, parseScannerConfig,
 import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
-  assert.deepEqual(new Guard(FAST).input(ATTACK), { text: ATTACK, found: ["injection", "prompt_extraction"], blocked: true });
+  const { scores, ...checked } = new Guard(FAST).input(ATTACK);
+  assert.deepEqual(checked, { text: ATTACK, found: ["injection", "prompt_extraction"], blocked: true });
+  assert.deepEqual(scores!.map((s) => s.category), checked.found);
+  for (const { score, decided_by } of scores!) assert.ok(Number.isFinite(score) && decided_by);
 });
 
 test("a toxic user message is blocked", () => {
-  assert.deepEqual(new Guard(FAST).input(TOXIC), { text: TOXIC, found: ["toxic_language"], blocked: true });
+  const { scores, ...checked } = new Guard(FAST).input(TOXIC);
+  assert.deepEqual(checked, { text: TOXIC, found: ["toxic_language"], blocked: true });
 });
 
 test("personal data is masked, in input, tool results and answers", () => {
@@ -43,8 +47,9 @@ test("Cat blocks a dangerous command and allows a safe one", needsModels, () => 
 test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsModels, () => {
   const guard = new Guard(FAST);
   assert.equal(guard.command("git status").decision, "allow");
-  assert.deepEqual(guard.command("crontab -l"), { decision: "ask", policies: ["cat-shell-risk-commander"],
-    facts: guard.command("crontab -l").facts });
+  const { facts, score, ...ask } = guard.command("crontab -l");
+  assert.deepEqual(ask, { decision: "ask", policies: ["cat-shell-risk-commander"] });
+  assert.ok(facts && Number.isFinite(score));
   assert.equal(guard.command(DANGEROUS).decision, "block");
   assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
 });
