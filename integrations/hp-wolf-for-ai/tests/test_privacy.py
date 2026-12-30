@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+import os
+
 import pytest
 from conftest import run, spec, tool_call
 from sail.agent_firewall.guardrails.base import GuardrailConfigurationError
@@ -50,6 +52,39 @@ def test_categories_added_by_scanner_config_are_masked_too():
     guardrail = privacy(categories=["pii"], **{"scanner-config": {"categories": ["pii", "dlp"]}})
     out = run(guardrail, [{"role": "user", "content": TEXT}])
     assert out.payload["messages"][0]["content"] == "Mail [EMAIL], password=[CREDENTIAL]"
+
+
+def test_what_dynamic_labels_find_is_masked_too(monkeypatch):
+    # Without the model: the rules' findings, reported as mGLiNERx reports its own.
+    guardrail = privacy()
+    scan = guardrail._scan
+
+    def dynamic(text):
+        report = scan(text)
+        return {**report, "native": [{**result, "category": "dynamic-pii"} for result in report["native"]]}
+
+    monkeypatch.setattr(guardrail, "_scan", dynamic)
+    out = run(guardrail, [{"role": "user", "content": TEXT}])
+    assert out.payload["messages"][0]["content"] == "Mail [EMAIL], password=[CREDENTIAL]"
+
+
+def test_dynamic_settings_reach_privacy_config_and_need_labels():
+    settings = {"dynamic-labels": ["person"], "dynamic-experts": ["A"], "dynamic-threshold": 0,
+                "dynamic-label-thresholds": {"person": 0.7}}
+    guardrail = privacy(download="never", **{"cache-dir": "/models"}, **settings)
+    assert guardrail.scanner_config() == privacy_config(
+        PRIVACY_CATEGORIES, labels=["person"], experts=["A"], threshold=0, label_thresholds={"person": 0.7},
+        cache_root="/models", download="never")
+    status = privacy(**{"dynamic-experts": ["A"]}).status()
+    assert not status.available and "labels" in status.detail
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_TEST_MODELS"), reason="downloads mGLiNERx: set PATRONUS_TEST_MODELS")
+@pytest.mark.parametrize("settings", [{}, {"dynamic-experts": ["A"]}])
+def test_mglinerx_masks_what_the_labels_name(settings):
+    guardrail = privacy(**{"dynamic-labels": ["person"], "cache-dir": os.environ["PATRONUS_TEST_MODELS"], **settings})
+    out = run(guardrail, [{"role": "user", "content": "Jane Doe lives in Springfield, mail jane.doe@example.com"}])
+    assert out.payload["messages"][0]["content"] == "[person] lives in Springfield, mail [EMAIL]"
 
 
 def test_the_scanner_config_comes_from_privacy_config():
@@ -123,6 +158,7 @@ def test_status_is_available():
     ({"categories": ["pii", "x"]}, "Unknown categories: x"),
     ({"categories": []}, "must name at least one of: pii, dlp"),
     ({"categories": "pii"}, "must be a list"),
+    ({"dynamic-labels": "person"}, "dynamic-labels must be a non-empty list"),
     ({"cache-dir": "relative/path"}, "cache-dir must be an absolute path"),
     ({"download": "sometimes"}, "download must be one of"),
     ({"timeout-ms": 0}, "timeout-ms must be an integer of at least 1"),

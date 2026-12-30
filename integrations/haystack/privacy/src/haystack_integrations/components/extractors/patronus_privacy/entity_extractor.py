@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Unpack
 
 from haystack import Document, component, default_from_dict, default_to_dict
 
-from haystack_integrations.common.patronus_privacy import DEFAULT_CATEGORIES, Finder
+from haystack_integrations.common.patronus_privacy import DEFAULT_CATEGORIES, DynamicSettings, Finder
 
 
 @component
@@ -14,9 +14,10 @@ class PatronusEntityExtractor:
     Finds personal data and secrets in Documents with Patronus Ark Core, locally on the CPU, and lists them in
     `meta["entities"]`.
 
-    Each entry has `category` (`pii` or `dlp`), `label` (for example `EMAIL`), `start` and `end` (character offsets
-    into the content) and `score`. The found text itself is not copied into the metadata. Returns new Documents with the
-    same id; the input Documents are not changed, and Documents without text content pass through unchanged.
+    Each entry has `category` (`pii`, `dlp` or, for `dynamic_labels`, `dynamic-pii`), `label` (for example `EMAIL`),
+    `start` and `end` (character offsets into the content) and `score`. The found text itself is not copied into the
+    metadata. Returns new Documents with the same id; the input Documents are not changed, and Documents without text
+    content pass through unchanged.
 
     ```python
     from haystack import Document
@@ -30,8 +31,9 @@ class PatronusEntityExtractor:
     """
 
     def __init__(
-        self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, scanner_config: dict[str, Any] | None = None,
-        timeout_ms: int | None = None,
+        self, *, categories: Sequence[str] = DEFAULT_CATEGORIES,
+        scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
+        **dynamic: Unpack[DynamicSettings],
     ) -> None:
         """
         :param categories: What to find: `"pii"` (personal data) and `"dlp"` (secrets). Both by default.
@@ -40,9 +42,12 @@ class PatronusEntityExtractor:
             other value replaces it. `None`: the defaults.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
             `None`: no limit.
-        :raises ValueError: If `categories` is empty or names an unknown category.
+        :param dynamic: `dynamic_labels` and the other settings of `DynamicSettings`: what else to find, with the model
+            mGLiNERx. None by default.
+        :raises ValueError: If `categories` is empty and there are no `dynamic_labels`, if it names an unknown category,
+            or if an expert or a threshold is given without `dynamic_labels`.
         """
-        self._finder = Finder(categories, scanner_config=scanner_config, timeout_ms=timeout_ms)
+        self._finder = Finder(categories, scanner_config=scanner_config, timeout_ms=timeout_ms, **dynamic)
 
     def warm_up(self) -> None:
         """Build the scanner. A pipeline calls this before the first run; `run()` does it too if needed."""
