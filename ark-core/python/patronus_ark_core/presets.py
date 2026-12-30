@@ -6,15 +6,15 @@ Every preset sets `download` to `"missing"` unless you pass `download="never"`: 
 downloads missing model files once, while it is built. A bare `Scanner` config without `download` never downloads."""
 import json
 import threading
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from ._patronus_ark_core import Scanner
 from .types import ScanReport, ScannerConfig
 
 __all__ = [
-    "Download", "L1Cuts", "PRIVACY_CATEGORIES", "DYNAMIC_PII", "SECURITY_CLASSES", "DEFAULT_SECURITY_CLASSES",
-    "USER_ONLY_CLASSES", "MODERATION_CLASSES", "check_classes", "model_settings", "merge_config", "privacy_config", "security_config", "moderation_config",
+    "Download", "L1Cuts", "PRIVACY_CATEGORIES", "DYNAMIC_PII", "SECURITY_CLASSES", "DEFAULT_SECURITY_CLASSES", "MODERATION_CLASSES",
+    "check_classes", "model_settings", "merge_config", "privacy_config", "security_config", "moderation_config",
     "shell_config", "shared_scanner", "detected",
 ]
 
@@ -33,9 +33,6 @@ DYNAMIC_PII = "dynamic_pii"
 SECURITY_CLASSES = ("injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration")
 # Exfiltration is off by default: its built-in model reports ordinary messages with an address too often.
 DEFAULT_SECURITY_CLASSES = SECURITY_CLASSES[:4]
-# To look for only in what a user writes, not in tool results or documents: users try jailbreaks, and the model
-# takes harmless output, such as a test log, for one.
-USER_ONLY_CLASSES = ("jailbreak",)
 MODERATION_CLASSES = ("toxic_language", "harmful_content")
 
 
@@ -191,9 +188,9 @@ def shared_scanner(config: Mapping[str, Any]) -> Scanner:
         return _scanners[key]
 
 
-def detected(report: ScanReport, ignored: Collection[str] = ()) -> list[str]:
-    """The classes a scan report detected, sorted, without the `ignored` ones (such as `USER_ONLY_CLASSES`)."""
-    return sorted({d["module"] for d in report.get("decision") or [] if d["outcome"] == "detected"} - set(ignored))
+def detected(report: ScanReport) -> list[str]:
+    """The classes a scan report detected, sorted."""
+    return sorted({d["module"] for d in report.get("decision") or [] if d["outcome"] == "detected"})
 
 
 def _threads(threads: int) -> dict[str, Any]:

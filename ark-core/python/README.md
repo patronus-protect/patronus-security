@@ -261,8 +261,7 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
   Core configuration keys, laid over the preset. A mapping merges into the preset's mapping,
   `None` removes a key, any other value replaces it (`merge_config` does this). This is how the
   integrations pass on thresholds, model sizes or rule switches.
-- `detected(report)` lists the classes a scan found; `detected(report, USER_ONLY_CLASSES)` leaves
-  out `jailbreak`, for tool results and documents; `shared_scanner(config)` builds one scanner
+- `detected(report)` lists the classes a scan found; `shared_scanner(config)` builds one scanner
   per configuration and process, so callers with the same configuration share its models.
   `check_classes(classes, valid)` and `model_settings(cache_root, download)` are the checks and
   model keys the presets share. `presets.__all__` lists these public names.
