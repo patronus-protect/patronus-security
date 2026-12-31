@@ -37,6 +37,12 @@ test("an edit of a line with masked values keeps the values in the file, and the
   assert.doesNotMatch(JSON.stringify(requests), /jane\.doe@example\.com|hunter22/);
 });
 
+test("a command gets an email back, not a password, and the model never sees either", async () => {
+  const { requests, stderr } = await pi("run: echo 'bob.smith@example.com password=hunter22' > sent.txt");
+  assert.match(readFileSync(join(project, "sent.txt"), "utf8"), /^bob\.smith@example\.com password=\[CREDENTIAL_\w{4}\]$/m, stderr);
+  assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
+});
+
 test("neither a compaction nor a branch summary sends the original", async () => {
   await fetch(`${FAKE}/_requests`, { method: "DELETE" });
   // Only a command can leave a branch outside the terminal.

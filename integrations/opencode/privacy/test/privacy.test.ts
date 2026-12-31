@@ -72,11 +72,11 @@ test("line numbers of a read file hide nothing and stay; a value over several li
   const masker = new Masker();
   const masked = await masker.mask((mask) => mask("Read file /a, lines 1-6\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), (text) => {
     seen.push(text);
-    return ["Read file /a, lines 1-6\n", { label: "KEY", value: "KEY" }, "\n", { label: "PEM", value: "a\nb" }, "\n\nEND\n"];
+    return ["Read file /a, lines 1-6\n", { label: "KEY", value: "KEY", from: ["dlp"] }, "\n", { label: "PEM", value: "a\nb", from: ["dlp"] }, "\n\nEND\n"];
   });
   assert.deepEqual(seen, ["Read file /a, lines 1-6\nKEY\na\nb\n\nEND\n"]);
   assert.equal(same(masked), "Read file /a, lines 1-6\n1: [KEY_x]\n2: [PEM_x]\n4: \n5: END\n6: ");
-  assert.equal(masker.restore(masked), "Read file /a, lines 1-6\n1: KEY\n2: a\nb\n4: \n5: END\n6: ");
+  assert.equal(masker.restore("edit", masked), "Read file /a, lines 1-6\n1: KEY\n2: a\nb\n4: \n5: END\n6: ");
 });
 
 for (const [name, text, plain] of [
@@ -97,7 +97,7 @@ for (const [name, text, plain] of [
 test("a secret that looks like a placeholder is masked; our own placeholder is not masked again", async () => {
   const { Masker } = await import("../src/shared/agent.ts");
   const masker = new Masker();
-  const mask = (value: string) => masker.mask((m) => m(value), (text) => [{ label: "CREDENTIAL", value: text }]);
+  const mask = (value: string) => masker.mask((m) => m(value), (text) => [{ label: "CREDENTIAL", value: text, from: ["dlp"] }]);
   const masked = await mask("PROD_DB_2026_bcdf");
   assert.equal(same(masked), "[CREDENTIAL_x]");
   for (const own of [masked, masked.slice(1, -1)]) assert.equal(await mask(own), own);
@@ -136,8 +136,8 @@ for (const [session, title] of [[{ title: "New session - 2026-12-23T17:00:00.000
 }
 
 for (const version of [1, 2]) {
-  test(`OpenCode ${version}: an edit gets the originals back, a shell command does not, an unknown placeholder stops it`, async () => {
-    const text = "Mail jane@x.io";
+  test(`OpenCode ${version}: a tool gets personal data back, only a file tool a secret; an unknown placeholder stops it`, async () => {
+    const text = "Mail jane@x.io hunter22";
     const { emit } = version === 1 ? await openCode1(privacy) : await openCode2(privacy);
     const { messages: [message] } = version === 1 ? await emit(TRANSFORM, {}, { messages: [{ parts: [{ type: "text", text }] }] })
       : await (emit as any)("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text }] }] });
@@ -145,10 +145,57 @@ for (const version of [1, 2]) {
     const run = async (tool: string, args: object) => version === 1 ? (await emit("tool.execute.before", { tool }, { args })).args
       : (await (emit as any)("tool.execute.before", { tool, input: args })).input;
     assert.deepEqual(await run("edit", { oldString: masked, newString: `Dear ${masked}` }), { oldString: text, newString: `Dear ${text}` });
-    assert.deepEqual(await run("bash", { command: masked }), { command: masked });
+    for (const tool of ["bash", "calendar_create"]) {
+      const { to } = await run(tool, { to: masked }) as { to: string };
+      assert.equal(same(to), "Mail jane@x.io [CREDENTIAL_x]");
+      // OpenCode keeps this input in the history: the model reads what it wrote.
+      const again = version === 1 ? (await emit(TRANSFORM, {}, { messages: [{ parts: [{ type: "text", text: to }] }] })).messages[0].parts
+        : (await (emit as any)("session.context", { system: [], messages: [{ role: "user", content: [{ type: "text", text: to }] }] })).messages[0].content;
+      assert.equal(again[0].text, masked);
+    }
     await assert.rejects(run("write", { content: "[EMAIL_bcdf]" }), /does not know the original of \[EMAIL_bcdf\]/);
   });
 }
+
+/** A masker that finds `value` as `from`, and its placeholder. */
+async function masked(value: string, from: string[], restore?: unknown) {
+  const { Masker } = await import("../src/shared/agent.ts");
+  const masker = new Masker(() => restore);
+  return { masker, name: await masker.mask((m) => m(value), (text) => [{ label: "X", value: text, from }]) };
+}
+
+for (const [from, restore, back] of [
+  [["pii"], undefined, true], [["person"], undefined, true], [["street address"], "", true], [["employer"], undefined, false],
+  [["employer"], "pii,Employer", true], [["pii"], "none", false], [["pii"], ["person"], false],
+  // A secret never, also when it overlaps with personal data or the setting names it.
+  [["dlp"], undefined, false], [["pii", "dlp"], undefined, false], [["dlp"], "pii,dlp", false],
+] as const) {
+  test(`restore=${JSON.stringify(restore)}: a tool ${back ? "gets" : "does not get"} back what ${from} found, a file tool does`, async () => {
+    const { masker, name } = await masked("Jane", [...from], restore);
+    assert.deepEqual(masker.restore("calendar_create", { to: [name] }), { to: [back ? "Jane" : name] });
+    assert.equal(masker.restore("Edit", name), "Jane");
+    // Another model or the user reads these.
+    for (const tool of ["Task", "AskUserQuestion"]) assert.equal(masker.restore(tool, name), name);
+  });
+}
+
+test("a value that is found once more as a secret does not go back", async () => {
+  const { masker, name } = await masked("Jane", ["pii"]);
+  assert.equal(await masker.mask((m) => m("Jane "), () => [{ label: "X", value: "Jane", from: ["dlp"] }, " "]), `${name} `);
+  assert.equal(masker.restore("mail", name), name);
+});
+
+test("a value a shell would run stays a placeholder in a command, and goes back elsewhere", async () => {
+  for (const value of ["a;b@x.io", "$(id)", "`id`@x.io", "a|b", "a\nb", "O'Brien", "-rf", "a > b"]) {
+    const { masker, name } = await masked(value, ["pii"]);
+    for (const tool of ["bash", "shell", "Monitor"]) assert.equal(masker.restore(tool, name), name);
+    assert.equal(masker.restore("mail", name), value);
+  }
+  for (const value of ["jane.doe+a@x.io", "+49 30 123456", "DE89 3704 0044 0532 0130 00", "Jörg Müller"]) {
+    const { masker, name } = await masked(value, ["pii"]);
+    assert.equal(masker.restore("bash", name), value);
+  }
+});
 
 test("the README of each package names every option of the shared list", () => {
   for (const [check, options] of Object.entries(OPTIONS)) {

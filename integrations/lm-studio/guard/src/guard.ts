@@ -146,11 +146,14 @@ export interface Checked {
   scores?: { category: string; score: number; decided_by: string }[];
 }
 
-/** A stretch of a text: plain, or a finding of Privacy with its kind. */
-export type Piece = string | { label: string; value: string };
+/**
+ * A stretch of a text: plain, or a finding of Privacy with its kind and what found it: `pii`, `dlp`, or for
+ * mGLiNERx the user's own label. Findings that overlap are one, so there can be several.
+ */
+export type Piece = string | { label: string; value: string; from: string[] };
 
 interface Report {
-  native: { evidence_spans: { label: string; start_byte: number; end_byte: number }[] }[];
+  native: { category: string; evidence_spans: { label: string; start_byte: number; end_byte: number }[] }[];
   decision?: { module: string; outcome: string; score: number; decided_by: string }[];
 }
 
@@ -292,15 +295,20 @@ export class Guard {
    */
   pieces(text: string): Piece[] {
     const report: Report = this.scanner("privacy").scan(text);
-    const spans = report.native.flatMap((r) => r.evidence_spans).sort((a, b) => a.start_byte - b.start_byte || b.end_byte - a.end_byte);
+    const spans = report.native.flatMap(({ category, evidence_spans }) => evidence_spans.map((s) =>
+      ({ ...s, from: category === "dynamic-pii" ? s.label.toLowerCase() : category }))).sort((a, b) => a.start_byte - b.start_byte || b.end_byte - a.end_byte);
     const bytes = Buffer.from(text);
     const pieces: Piece[] = [];
     let end = 0;
     for (let i = 0; i < spans.length;) {
-      const { label, start_byte: start, end_byte } = spans[i++];
+      const { label, start_byte: start, end_byte, from } = spans[i++];
+      const found = new Set([from]);
       let stop = end_byte;
-      while (i < spans.length && spans[i].start_byte < stop) stop = Math.max(stop, spans[i++].end_byte);
-      pieces.push(bytes.toString("utf8", end, start), { label, value: bytes.toString("utf8", start, stop) });
+      for (; i < spans.length && spans[i].start_byte < stop; i++) {
+        stop = Math.max(stop, spans[i].end_byte);
+        found.add(spans[i].from);
+      }
+      pieces.push(bytes.toString("utf8", end, start), { label, value: bytes.toString("utf8", start, stop), from: [...found] });
       end = stop;
     }
     return [...pieces, bytes.toString("utf8", end)];

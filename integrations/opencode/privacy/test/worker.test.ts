@@ -29,5 +29,5 @@ test("when the thread ends, waiting calls fail and the next call starts a new on
 
 test("findings come back as pieces of the text, counted in bytes", async () => {
   assert.deepEqual(await new WorkerGuard(PRIVACY).pieces("Grüße an jane.doe@example.com – bye"),
-    ["Grüße an ", { label: "EMAIL", value: "jane.doe@example.com" }, " – bye"]);
+    ["Grüße an ", { label: "EMAIL", value: "jane.doe@example.com", from: ["pii"] }, " – bye"]);
 });

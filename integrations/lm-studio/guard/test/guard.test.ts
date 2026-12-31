@@ -179,7 +179,7 @@ test("mGLiNERx's findings are masked with the rules' findings, without and with 
   for (const dynamicExperts of [[], ["A"]]) {
     const guard = new Guard({ ...FAST, dynamicLabels: ["person"], dynamicExperts });
     assert.deepEqual(guard.input(text), { text: "[person] lives in Springfield, mail [EMAIL]", found: ["EMAIL", "person"], blocked: false });
-    assert.deepEqual(guard.pieces(text)[1], { label: "person", value: "Jane Doe" });
+    assert.deepEqual(guard.pieces(text)[1], { label: "person", value: "Jane Doe", from: ["person"] });
   }
 });
 

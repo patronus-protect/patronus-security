@@ -33,7 +33,7 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   const privacy = start("privacy");
   const security = start("security");
   const moderation = start("moderation");
-  const masker = new Masker();
+  const masker = new Masker(() => options.restore);
   const log = new CommandLog();
   /** Whether hooks/register.js has asked for anything: Claude Code goes on without it when it cannot load it. */
   let connected = false;
@@ -101,10 +101,10 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       log.add("", facts);
       return {};
     },
-    /** The input of a file tool, with the values back in place of their placeholders. */
-    async restore({ input }: { input: unknown }) {
+    /** The input of a tool, with the values it may get back in place of their placeholders. */
+    async restore({ input }: { input: { tool: string } }) {
       try {
-        return { input: masker.restore(input) };
+        return { input: masker.restore(input.tool, input) };
       } catch (error) {
         return { deny: (error as Error).message };
       }

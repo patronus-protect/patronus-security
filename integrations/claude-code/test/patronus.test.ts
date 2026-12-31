@@ -105,12 +105,19 @@ test("a toxic answer is replaced in the conversation and on the screen; tool cal
   assert.deepEqual(await emit("classic.MessageDisplay", { delta: "fine" }, {}), {});
 });
 
-test("a file tool gets the originals back; an unknown placeholder stops it", async () => {
+test("a tool gets personal data back, only a file tool a secret; an unknown placeholder stops it", async () => {
   const { emit } = claudeCode();
+  const { text: both } = await emit("prompt.submit", { text: "jane@x.io hunter22" });
+  assert.deepEqual(same(await emit("tool.call", { tool: "mcp__calendar__create", to: both })), { tool: "mcp__calendar__create", to: "jane@x.io [CREDENTIAL_x]" });
+  assert.deepEqual(same(await emit("tool.call", { tool: "Bash", command: both })), { tool: "Bash", command: "jane@x.io [CREDENTIAL_x]" });
+  assert.equal((await emit("tool.call", { tool: "Write", content: both })).content, "jane@x.io hunter22");
+  const none = claudeCode({ restore: "none" });
+  const { text: kept } = await none.emit("prompt.submit", { text: "jane@x.io" });
+  assert.equal((await none.emit("tool.call", { tool: "mcp__calendar__create", to: kept })).to, kept);
   const { text: masked } = await emit("prompt.submit", { text: "jane@x.io" });
   const edit = { tool: "Edit", file_path: "/a", old_string: masked, new_string: `${masked}!` };
   assert.deepEqual(await emit("tool.call", edit), { tool: "Edit", file_path: "/a", old_string: "jane@x.io", new_string: "jane@x.io!" });
-  assert.match((await emit("tool.call", { ...edit, old_string: "[EMAIL_bbbb]" })).deny, /Read the file again/);
+  assert.match((await emit("tool.call", { ...edit, old_string: "[EMAIL_bbbb]" })).deny, /Read the text it is from again/);
 });
 
 test("no file is sent to have its tokens counted, and too long a read is refused", async () => {

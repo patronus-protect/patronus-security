@@ -67,6 +67,12 @@ for (const version of [1, 2]) {
     assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
   });
 
+  test(`OpenCode ${version}: a command gets an email back, not a password, and the model never sees either`, async () => {
+    const { requests, output } = await opencode("run: echo 'bob.smith@example.com password=hunter22' > sent.txt");
+    assert.match(opencode.file("sent.txt"), /^bob\.smith@example\.com password=\[CREDENTIAL_\w{4}\]$/m, output);
+    assert.doesNotMatch(JSON.stringify(requests), /@example\.com|hunter22/);
+  });
+
   test(`OpenCode ${version}: an injection in a tool result is withheld`, async () => {
     const { requests, toolResults, output } = await opencode("run: cat page.txt");
     assert.match(toolResults, /removed this tool result because it contained a prompt attack \(injection/, output);

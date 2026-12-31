@@ -46,6 +46,12 @@ test("an edit of a line with masked values keeps the values in the file, and the
   assert.doesNotMatch(requests, PRIVATE);
 });
 
+test("a command gets an email back, not a password, and the model never sees either", async () => {
+  const { requests, output } = await claude("run: echo 'bob.smith@example.com password=hunter22' > sent.txt");
+  assert.match(readFileSync(join(cwd, "sent.txt"), "utf8"), /^bob\.smith@example\.com password=\[CREDENTIAL_\w{4}\]$/m, output);
+  assert.doesNotMatch(requests, PRIVATE);
+});
+
 test("a continued session and its summary hold no originals", async () => {
   await claude("I am bob.smith@example.com. run: cat customer.txt");
   for (const message of ["Go on.", "/compact"]) {

@@ -74,16 +74,21 @@ test("a context without findings is left as it is", async () => {
   assert.equal(await emit("context", { messages: messages("git status") }), undefined);
 });
 
-test("an edit gets the originals back, a shell command does not", async () => {
+test("a tool gets personal data back, only a file tool a secret", async () => {
   const { pi, emit } = fakePi();
   privacy(pi);
-  const { messages: [{ content }] } = await emit("context", { messages: [{ role: "user", content: "Mail jane@x.io" }] });
+  const { messages: [{ content }] } = await emit("context", { messages: [{ role: "user", content: "Mail jane@x.io hunter22" }] });
   const edit = { path: "a", edits: [{ oldText: content, newText: `Dear ${content}` }] };
   await emit("tool_call", { toolName: "edit", input: edit });
-  assert.deepEqual(edit, { path: "a", edits: [{ oldText: "Mail jane@x.io", newText: "Dear Mail jane@x.io" }] });
-  const bash = { command: `echo ${content}` };
-  await emit("tool_call", { toolName: "bash", input: bash });
-  assert.equal(bash.command, `echo ${content}`);
+  assert.deepEqual(edit, { path: "a", edits: [{ oldText: "Mail jane@x.io hunter22", newText: "Dear Mail jane@x.io hunter22" }] });
+  for (const toolName of ["bash", "calendar_create"]) {
+    const input = { text: `echo ${content}` };
+    await emit("tool_call", { toolName, input });
+    assert.equal(same(input.text), "echo Mail jane@x.io [CREDENTIAL_x]");
+    // Pi keeps this input in the history: the model reads what it wrote.
+    const { messages: [message] } = await emit("context", { messages: [{ role: "assistant", content: [{ type: "toolCall", arguments: input }] }] });
+    assert.deepEqual(message.content[0].arguments, { text: `echo ${content}` });
+  }
 });
 
 test("an edit with an unknown placeholder does not run", async () => {
@@ -120,5 +125,5 @@ test("a first compaction has no summary before it", async () => {
 test("every setting of the shared list is a flag, under its published name", () => {
   const { pi, registered } = fakePi();
   privacy(pi);
-  assert.deepEqual(registered, ["patronus-privacy", "patronus-dynamic-labels", "patronus-dynamic-experts", "patronus-dynamic-threshold", "patronus-dynamic-label-thresholds"]);
+  assert.deepEqual(registered, ["patronus-privacy", "patronus-dynamic-labels", "patronus-dynamic-experts", "patronus-dynamic-threshold", "patronus-dynamic-label-thresholds", "patronus-restore"]);
 });

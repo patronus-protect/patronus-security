@@ -34,6 +34,7 @@
         "dynamic_experts": "${user_config.dynamic_experts}",
         "dynamic_threshold": "${user_config.dynamic_threshold}",
         "dynamic_label_thresholds": "${user_config.dynamic_label_thresholds}",
+        "restore": "${user_config.restore}",
         "security_classes": "${user_config.security_classes}",
         "injection_cuts": "${user_config.injection_cuts}",
         "wolf": "${user_config.wolf}",
@@ -90,6 +91,12 @@
       "title": "Privacy: lowest score per label",
       "description": "Comma-separated, such as person=0.7",
       "default": ""
+    },
+    "restore": {
+      "type": "string",
+      "title": "Privacy: what tools get back",
+      "description": "Personal data a tool gets in place of its placeholder: pii and your own labels, comma-separated, or none. Secrets only go back into files",
+      "default": "pii,person,name,first name,last name,address,street address,city"
     },
     "security_classes": {
       "type": "string",

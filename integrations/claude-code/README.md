@@ -62,6 +62,7 @@ claude plugin install patronus@patronus --config moderation=false
 | `privacy_classes` | `pii,dlp` | Personal data and secrets, or only one of them |
 | `dynamic_labels` | none | What else to mask, in your own words, such as `person,street address`. The model [mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) finds it on your computer (about 320 MB, downloaded once) |
 | `dynamic_experts`, `dynamic_threshold`, `dynamic_label_thresholds` | none | Fine-tuning for `dynamic_labels`: see [Patronus Privacy for OpenCode](../opencode/privacy/README.md#mask-names-addresses-and-more). As text here: `A,F`, `0.4`, `person=0.7` |
+| `restore` | `pii,person,name,first name,last name,address,street address,city` | The personal data a tool gets back in place of its placeholder: `pii` and labels of your own, or `none` |
 | `security_classes` | `injection,jailbreak,prompt_extraction,tool_poisoning` | What to look for; `exfiltration` is also available |
 | `injection_cuts` | `fast` | How many texts the first check hands to Wolf Defender Edge: `fast`, `wolf`, `wolf_hard` |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
@@ -81,7 +82,8 @@ These environment variables work too:
 ## How it works
 
 **Masked values stay usable.** A value keeps its placeholder for the whole session, so Claude can tell two
-addresses apart. When Claude edits or writes a file, that tool gets the values back, so your file never holds a placeholder:
+addresses apart. The tools Claude calls get personal data back, so a calendar gets the real address. When Claude
+edits or writes a file, that tool gets secrets back too, so your file never holds a placeholder:
 
 ```text
 customer.txt: Invoice 2041 goes to jane.doe@example.com.
@@ -90,8 +92,10 @@ Claude edits: Invoice 2042 goes to [EMAIL_kfqt].
 customer.txt: Invoice 2042 goes to jane.doe@example.com.
 ```
 
-Shell commands and web requests get no values back. The values are only in memory. After a resume, an edit with
-an old placeholder is stopped, and Claude is told to read the file again.
+Secrets never go into a command, a web request or another tool; personal data does, also where the tool sends it
+out (set `restore` to `none` to stop that). In a shell command, a value with characters such as `;` or `$` stays
+a placeholder too. The values are only in memory. After a resume, a tool call with an old placeholder is stopped,
+and Claude is told to read the text again.
 
 **Risky commands.** `curl … | sh` does not run. For `git push --force` Claude Code asks you, also in auto mode and
 when you skip permissions; where nobody can answer, as in `claude -p`, it does not run.

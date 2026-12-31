@@ -38,6 +38,11 @@ export function register(on, { privacy }) {
       if (allow_large || !(length > MAX_READ)) return read;
       return { deny: `The file is too long to read at once (${length} characters, at most ${MAX_READ}). Read a part of it with offset and limit.` };
     }).catch(deny);
+    // The values go back before `tool.check`, so Cat sees the command that runs.
+    on("tool.call", async ($, e, next) => {
+      const { deny, input } = await ask($, "restore", { input: e });
+      return deny ? { deny } : next(input);
+    }).catch(deny);
   }
 
   /** The facts of allowed commands until they run. */
@@ -63,12 +68,6 @@ export function register(on, { privacy }) {
     const { note } = await ask($, "display", { text: e.delta });
     return note ? { displayContent: note } : next(e);
   }).catch(($, e, next) => (next.called ? next(e) : { displayContent: failed(next) }));
-
-  // Only file tools get the originals back, never a shell or the network.
-  on("tool.call", { tool: ["Edit", "Write", "Read", "NotebookEdit"] }, async ($, e, next) => {
-    const { deny, input } = await ask($, "restore", { input: e });
-    return deny ? { deny } : next(input);
-  }).catch(deny);
 
   on("tool.check", { tool: ["Bash", "Monitor"] }, async ($, e, next) => {
     const { decision, reason, facts: found } = await ask($, "command", { command: e.input.command });

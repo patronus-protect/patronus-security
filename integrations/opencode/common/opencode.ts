@@ -9,6 +9,7 @@ import { WorkerGuard } from "./worker.ts";
 /** The check of one package: `run` returns what `failed` makes of the note when the check cannot run. */
 export interface Patronus {
   name: string;
+  options: Choices;
   host: Host;
   run<T>(work: (guard: WorkerGuard) => Promise<T>, failed: (note: string) => Awaited<T>): Promise<T>;
 }
@@ -16,7 +17,7 @@ export interface Patronus {
 function start(check: Check, options: Choices, host: Host): Patronus {
   const checker = new Checker(check, () => options, (settings) => new WorkerGuard(settings));
   checker.load(host);
-  return { name: checker.name, host, run: (work, failed) => checker.run(host, work, failed) };
+  return { name: checker.name, options, host, run: (work, failed) => checker.run(host, work, failed) };
 }
 
 /** The default export of a package: OpenCode 1 calls `server`, OpenCode 2 calls `setup`. */

@@ -20,7 +20,7 @@ export const NOTE = {
   command: (policies: string[]) => `Patronus Security blocked this command (${policies.join(", ")}). Do not try to run it in another way.`,
   declined: (policies: string[]) => `The user did not allow this command (${policies.join(", ")}). Do not try to run it in another way.`,
   unknown: (placeholder: string) =>
-    `Patronus Privacy does not know the original of ${placeholder} any more, so the file was not changed. Read the file again and use the new placeholder.`,
+    `Patronus Privacy does not know the original of ${placeholder} any more, so the tool did not run. Read the text it is from again and use the new placeholder.`,
   answer: (found: string[]) => `Patronus Moderation removed this answer (${found.join(", ")}).`,
   failed: (name: string, error: unknown) =>
     `Patronus ${name} could not check this (${error instanceof Error ? error.message : String(error)}), so it was withheld.`,
@@ -49,54 +49,82 @@ export const maskRequest = (payload: unknown, mask: (text: string) => string): u
 const LETTERS = "bcdfghjkmnpqrstvwxz";
 const PLACEHOLDER = new RegExp(`\\[[A-Z0-9_]+_[${LETTERS}]{4}\\]`, "g");
 
+/** Tools that write or read a file: they get every value back, or the file would hold a placeholder. */
+const FILE_TOOLS = ["edit", "write", "read", "notebookedit", "apply_patch", "patch"];
+/** Tools whose input another model or the user reads: they get no value back. */
+const TEXT_TOOLS = ["task", "agent", "subagent", "sendmessage", "askuserquestion", "question", "todowrite"];
+const SHELL_TOOLS = ["bash", "shell", "powershell", "monitor"];
+/**
+ * A value a shell reads as plain words. Another one stays a placeholder there: Cat may have checked the
+ * command before the value is in it, and a value can come from a web page.
+ */
+const PLAIN = /^[\p{L}\p{N}+][\p{L}\p{N} @.,:+_-]*$/u;
+
 /**
  * Puts a placeholder such as `[EMAIL_kfqt]` where a value was, the same one for the same value, and gives
- * the value back for the agent's edits. Values stay in this process's memory only. The placeholders are
+ * the value back for the agent's tools. Values stay in this process's memory only. The placeholders are
  * random, so after a restart an old one is unknown and can never stand for another value.
  */
 export class Masker {
   /** The findings per text, so the history is not scanned again before each model call. */
   private readonly scanned = new Map<string, Piece[]>();
-  private readonly originals = new Map<string, string>();
+  private readonly originals = new Map<string, { value: string; from: Set<string> }>();
   private readonly placeholders = new Map<string, string>();
+  /** The texts with values put back, and what the model wrote: an agent may keep them in the history. */
+  private readonly restored = new Map<string, string>();
+  private readonly choice: () => unknown;
+
+  /** `choice`: the setting `restore`, unchecked. */
+  constructor(choice: () => unknown = () => undefined) {
+    this.choice = choice;
+  }
 
   /** `rewrite` applies the mask it gets to every text; `scan` is called once for each new one. */
   async mask<T>(rewrite: (mask: (text: string) => string) => T, scan: (text: string) => Piece[] | Promise<Piece[]>): Promise<T> {
-    const { scanned } = this;
+    const { scanned, restored } = this;
     if (scanned.size >= 10_000) scanned.clear();
     const texts = new Set<string>();
     rewrite((text) => (texts.add(text), text));
-    await Promise.all([...texts].filter((text) => !scanned.has(text)).map(async (text) => scanned.set(text, await scanLines(text, scan))));
+    await Promise.all([...texts].filter((text) => !scanned.has(text) && !restored.has(text)).map(async (text) => scanned.set(text, await scanLines(text, scan))));
     // Another call may have cleared the memory meanwhile; a text that is not masked must not pass.
-    return rewrite((text) => scanned.get(text)?.map((p) => (typeof p === "string" ? p : this.placeholder(p.label, p.value))).join("") ?? "[removed]");
+    return rewrite((text) => restored.get(text) ?? scanned.get(text)?.map((p) => (typeof p === "string" ? p : this.placeholder(p))).join("") ?? "[removed]");
   }
 
-  /** `input` of an edit with the values back in place of their placeholders; throws if one is unknown. */
-  restore<T>(input: T): T {
+  /**
+   * The input of `tool` with the values back in place of their placeholders; throws if one is unknown. Only a
+   * file tool gets a secret back, any other tool what the setting `restore` names.
+   */
+  restore<T>(tool: string, input: T): T {
+    const name = tool.toLowerCase();
+    if (TEXT_TOOLS.includes(name)) return input;
+    const file = FILE_TOOLS.includes(name);
+    const allowed = new Set((listOf(this.choice()) ?? RESTORE).map((entry) => String(entry).toLowerCase()));
+    allowed.delete("dlp");
+    const back = (text: string): string => text.replace(PLACEHOLDER, (placeholder) => {
+      const original = this.originals.get(placeholder);
+      if (!original) throw new Error(NOTE.unknown(placeholder));
+      const { value, from } = original;
+      if (!file && (![...from].every((f) => allowed.has(f)) || (SHELL_TOOLS.includes(name) && !PLAIN.test(value)))) return placeholder;
+      return back(value);  // a value can hold an older placeholder
+    });
     return maskStrings(input, (text) => {
-      // A value can hold an older placeholder.
-      while (text.match(PLACEHOLDER)) {
-        text = text.replace(PLACEHOLDER, (placeholder) => {
-          const original = this.originals.get(placeholder);
-          if (original === undefined) throw new Error(NOTE.unknown(placeholder));
-          return original;
-        });
-      }
-      return text;
+      const out = back(text);
+      if (out !== text) this.restored.set(out, text);
+      return out;
     }) as T;
   }
 
-  private placeholder(label: string, value: string): string {
+  private placeholder({ label, value, from }: Exclude<Piece, string>): string {
     // "password=[CREDENTIAL_kfqt]" reads like a password again. Only our own: a real one can look the same.
     if (this.originals.has(`[${value.replace(/^\[|\]$/g, "")}]`)) return value;
     const kind = label.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     const key = `${kind} ${value}`;
     let name = this.placeholders.get(key);
-    while (!name || (this.originals.get(name) ?? value) !== value) {
+    while (!name || (this.originals.get(name)?.value ?? value) !== value) {
       name = `[${kind}_${Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join("")}]`;
     }
     this.placeholders.set(key, name);
-    this.originals.set(name, value);
+    this.originals.set(name, { value, from: new Set([...this.originals.get(name)?.from ?? [], ...from]) });
     return name;
   }
 }
@@ -150,9 +178,6 @@ async function scanLines(text: string, scan: (text: string) => Piece[] | Promise
   return [...out, ...numbers.map(({ number }) => number)];
 }
 
-/** The tools of the agents that write or read a file: only there do the originals go back, never into a shell or the network. */
-export const FILE_TOOLS = ["edit", "write", "read", "apply_patch", "patch"];
-
 /** Cat sees the facts of the last commands that ran, so a download and its execution in two calls are seen together. */
 export class CommandLog {
   private readonly sessions = new Map<string, object[]>();
@@ -196,6 +221,8 @@ export interface Choices {
   dynamicThreshold?: unknown;
   /** An object of scores per label, or `person=0.7` entries. */
   dynamicLabelThresholds?: unknown;
+  /** Privacy only: what a tool gets back in place of its placeholder: `pii` and labels of `dynamicLabels`. */
+  restore?: unknown;
   injectionCuts?: unknown;
   wolf?: boolean;
   tigerGuard?: boolean;
@@ -203,6 +230,9 @@ export interface Choices {
 
 /** A setting as the user sees it. A boolean can only be turned off, so it is on by default. */
 export interface Option { title: string; description: string; default: string | boolean; values?: readonly string[] }
+
+/** The default of `restore`: personal data, and the labels people use for names and addresses. */
+const RESTORE = ["pii", "person", "name", "first name", "last name", "address", "street address", "city"];
 
 /**
  * Every setting of each check. A plugin that declares its settings takes them from here, under names in its
@@ -218,6 +248,8 @@ export const OPTIONS: Record<Check, { [name in keyof Choices]: Option }> = {
     dynamicThreshold: { title: "lowest mGLiNERx score", default: "",
       description: "The lowest score that counts, 0 to 1; lower masks more, also by mistake. Empty: Ark Core's default" },
     dynamicLabelThresholds: { title: "lowest score per label", description: "Comma-separated, such as person=0.7", default: "" },
+    restore: { title: "what tools get back", default: RESTORE.join(),
+      description: "Personal data a tool gets in place of its placeholder: pii and your own labels, comma-separated, or none. Secrets only go back into files" },
   },
   security: {
     classes: { title: "what to look for", description: "Comma-separated; exfiltration is also available", default: DEFAULTS.securityClasses.join() },

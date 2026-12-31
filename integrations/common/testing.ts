@@ -31,6 +31,9 @@ class Scanner {
         const end_byte = start_byte + m[0].length;
         // Two findings that overlap: the domain lies in the address.
         return [{ label: "DOMAIN", start_byte: end_byte - 4, end_byte }, { label: "EMAIL", start_byte, end_byte }];
+      }) }] : []), ...(this.config.categories.includes("dlp") ? [{ category: "dlp", evidence_spans: [...text.matchAll(/hunter22/g)].map((m) => {
+        const start_byte = Buffer.byteLength(text.slice(0, m.index));
+        return { label: "CREDENTIAL", start_byte, end_byte: start_byte + m[0].length };
       }) }] : [])],
       decision: Object.entries(WORDS).filter(([word, module]) => text.includes(word) && this.config.categories.includes(module))
         .map(([, module]) => ({ module, outcome: "detected", score: 0.9, decided_by: "l3" })),

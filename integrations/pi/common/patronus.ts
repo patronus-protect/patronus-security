@@ -14,7 +14,8 @@ const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
 /** The flags of the settings in agent.ts; those of `classes` are named after the check. */
 const FLAGS: Record<Exclude<keyof Choices, "classes">, string> = {
   dynamicLabels: "patronus-dynamic-labels", dynamicExperts: "patronus-dynamic-experts", dynamicThreshold: "patronus-dynamic-threshold",
-  dynamicLabelThresholds: "patronus-dynamic-label-thresholds", injectionCuts: "patronus-cuts", wolf: "patronus-no-wolf", tigerGuard: "patronus-no-tiger",
+  dynamicLabelThresholds: "patronus-dynamic-label-thresholds", restore: "patronus-restore",
+  injectionCuts: "patronus-cuts", wolf: "patronus-no-wolf", tigerGuard: "patronus-no-tiger",
 };
 
 /** One check of one package: its flags, and the checker built from them for each session. */
