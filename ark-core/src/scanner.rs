@@ -637,79 +637,92 @@ impl Scanner {
         config.validate()?;
         let mut config = config.resolved()?;
         config.check_chunks_have_wolf()?;
-        let native = NativeEngine::new(&config.categories);
-        #[cfg(feature = "wolf")]
-        let tiger_guard = config
-            .active_tiger_guard()
-            .map(|tiger| tiger.runner(config.execution_backend, config.onnx_runtime))
-            .transpose()?;
-        // mGLiNERx loads with the experts of the active config only, and is warm.
-        #[cfg(feature = "wolf")]
-        let dynamic_pii = match config.active_dynamic_pii() {
-            Some(active) => {
-                config.dynamic_pii = active.validated().map_err(ScanError::Config)?;
-                let root = crate::warmup::model_cache_root(config.cache_root.as_deref())?;
-                // Loaded while the scanner lives: it has no idle moment to unload in.
-                let runtime = crate::mglinerx::Runtime::in_process(
-                    crate::mglinerx::MGLINERX.dir(&root),
-                    std::time::Duration::MAX,
-                    config.execution_backend,
-                    config.onnx_runtime,
-                    config.dynamic_pii.execution.session_cap()?,
-                );
-                runtime.warmup(&config.dynamic_pii)?;
-                Some(runtime)
-            }
-            None => None,
-        };
-        let execution =
-            LayerExecution::with_gates(config.max_level, std::mem::take(&mut config.gates));
-        native.prepare(execution.gates());
-        // Cat and Husky load only when the gates let them run.
-        let verdict_runs = |model| verdict_gates_open(&execution, model).is_ok();
-        let shell = config
-            .shell
-            .as_ref()
-            .filter(|_| verdict_runs(crate::warmup::SHELL_MODEL))
-            .map(ShellRiskPipeline::from_config)
-            .transpose()
-            .map_err(ScanError::Shell)?;
-        let tool = config
-            .tool
-            .as_ref()
-            .filter(|_| verdict_runs(crate::warmup::TOOL_MODEL))
-            .map(ToolAssessor::from_config)
-            .transpose()
-            .map_err(ScanError::Tool)?;
-        // Orca loads only when routing is on and the gates let it run.
-        let orca = (config.routing.enabled && verdict_runs(crate::warmup::ORCA_MODEL))
-            .then(|| config.routing.load())
-            .transpose()
-            .map_err(ScanError::Asset)?;
-        #[cfg(feature = "wolf")]
-        let wolf = config
-            .wolf
-            .as_ref()
-            .map(|wolf| {
-                crate::wolf::WolfRunner::new(wolf, config.execution_backend, config.onnx_runtime)
+        let (categories, gates) = (config.categories.clone(), config.gates.clone());
+        std::thread::scope(|scope| {
+            // The rules compile while the models load.
+            let native = scope.spawn(|| {
+                let native = NativeEngine::new(&categories);
+                native.prepare(&gates);
+                native
+            });
+            #[cfg(feature = "wolf")]
+            let tiger_guard = config
+                .active_tiger_guard()
+                .map(|tiger| tiger.runner(config.execution_backend, config.onnx_runtime))
+                .transpose()?;
+            // mGLiNERx loads with the experts of the active config only, and is warm.
+            #[cfg(feature = "wolf")]
+            let dynamic_pii = match config.active_dynamic_pii() {
+                Some(active) => {
+                    config.dynamic_pii = active.validated().map_err(ScanError::Config)?;
+                    let root = crate::warmup::model_cache_root(config.cache_root.as_deref())?;
+                    // Loaded while the scanner lives: it has no idle moment to unload in.
+                    let runtime = crate::mglinerx::Runtime::in_process(
+                        crate::mglinerx::MGLINERX.dir(&root),
+                        std::time::Duration::MAX,
+                        config.execution_backend,
+                        config.onnx_runtime,
+                        config.dynamic_pii.execution.session_cap()?,
+                    );
+                    runtime.warmup(&config.dynamic_pii)?;
+                    Some(runtime)
+                }
+                None => None,
+            };
+            let execution =
+                LayerExecution::with_gates(config.max_level, std::mem::take(&mut config.gates));
+            // Cat and Husky load only when the gates let them run.
+            let verdict_runs = |model| verdict_gates_open(&execution, model).is_ok();
+            let shell = config
+                .shell
+                .as_ref()
+                .filter(|_| verdict_runs(crate::warmup::SHELL_MODEL))
+                .map(ShellRiskPipeline::from_config)
+                .transpose()
+                .map_err(ScanError::Shell)?;
+            let tool = config
+                .tool
+                .as_ref()
+                .filter(|_| verdict_runs(crate::warmup::TOOL_MODEL))
+                .map(ToolAssessor::from_config)
+                .transpose()
+                .map_err(ScanError::Tool)?;
+            // Orca loads only when routing is on and the gates let it run.
+            let orca = (config.routing.enabled && verdict_runs(crate::warmup::ORCA_MODEL))
+                .then(|| config.routing.load())
+                .transpose()
+                .map_err(ScanError::Asset)?;
+            #[cfg(feature = "wolf")]
+            let wolf = config
+                .wolf
+                .as_ref()
+                .map(|wolf| {
+                    crate::wolf::WolfRunner::new(
+                        wolf,
+                        config.execution_backend,
+                        config.onnx_runtime,
+                    )
+                })
+                .transpose()?;
+            Ok(Self {
+                native: native
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                execution,
+                #[cfg(feature = "wolf")]
+                chunk_tokenizer: wolf.as_ref().map(crate::wolf::WolfRunner::chunk_tokenizer),
+                #[cfg(feature = "wolf")]
+                wolf,
+                #[cfg(feature = "wolf")]
+                tiger_guard,
+                shell,
+                tool,
+                orca,
+                token_offsets: Vec::new(),
+                #[cfg(feature = "wolf")]
+                dynamic_pii,
+                config,
             })
-            .transpose()?;
-        Ok(Self {
-            native,
-            execution,
-            #[cfg(feature = "wolf")]
-            chunk_tokenizer: wolf.as_ref().map(crate::wolf::WolfRunner::chunk_tokenizer),
-            #[cfg(feature = "wolf")]
-            wolf,
-            #[cfg(feature = "wolf")]
-            tiger_guard,
-            shell,
-            tool,
-            orca,
-            token_offsets: Vec::new(),
-            #[cfg(feature = "wolf")]
-            dynamic_pii,
-            config,
         })
     }
     /// Run all configured stages synchronously. Any incomplete stage returns an error.
