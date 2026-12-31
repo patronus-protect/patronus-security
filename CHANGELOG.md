@@ -34,6 +34,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Faster start (Ark Core):** a scanner loads in about a quarter of the time. What the L1 rules
+  require of a text is worked out when Ark Core is built, not at every start; the rules compile on
+  several cores while the models load; and different models load at the same time.
 - **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
