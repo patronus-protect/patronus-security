@@ -6,6 +6,7 @@ use regex::{Regex, RegexBuilder};
 use super::signal::{
     detection_from_signals, InjectionReference, InjectionSignal, InjectionSignalComponent,
 };
+use crate::detectors::anchor_syntax::{necessary_words, parse};
 use crate::detectors::context_lexica::{clause_at, clause_spans};
 use crate::detectors::score::{RulePoints, ValidatorStrength};
 use crate::detectors::NativeDetection;
@@ -136,9 +137,7 @@ fn candidate_clauses(prepared: &crate::threat::NativeText<'_>) -> Vec<(usize, us
 /// every structural match holds; they ride on the shared anchor pass.
 pub(crate) fn rule_words() -> &'static [String] {
     static WORDS: OnceLock<Vec<String>> = OnceLock::new();
-    WORDS.get_or_init(|| {
-        crate::detectors::anchor_gate::necessary_words(CONTEXT_OVERRIDE, true).unwrap_or_default()
-    })
+    WORDS.get_or_init(|| necessary_words(&parse(CONTEXT_OVERRIDE)).unwrap_or_default())
 }
 
 /// [`rule_words`] as words of the anchor automaton; `None` without them.
