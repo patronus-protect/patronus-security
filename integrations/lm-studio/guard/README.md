@@ -122,6 +122,7 @@ For every chat (LM Studio's plugin settings):
 |---|---|---|
 | Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB); the first check then hands Wolf only unclear texts, and Orca Sonar Commander (about 16 MB) tells it whether it reads chat, terminal output, code or a web page |
 | Wolf Defender: first check | fast | how many texts the first check hands to Wolf Defender; see below |
+| Attacks in tool results | `block` | `block` removes the whole tool result, `narrow` only the attack ([how, and what it costs](../../claude-code/README.md#how-it-works)) |
 | Tiger Guard | on | check likely toxic or harmful text a second time with Tiger Guard (about 310 MB) |
 | Model threads | 0 | ONNX threads per model run; 0: Ark Core's default, one (ark-api runs 2) |
 | Long texts in parallel | off | on: Wolf Defender and Tiger Guard read the windows of a long text side by side |

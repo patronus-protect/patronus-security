@@ -94,6 +94,13 @@ test("an attack in a tool result or an attached file is replaced", async () => {
   assert.deepEqual(await row("attachment", text("ATTACK"), { name: "instructions" }), text("ATTACK"));
 });
 
+test("with tool_results narrow only the attack goes, and the rest is masked", async () => {
+  let content: any;
+  const events = await eventLog(async () => { content = (await claudeCode({ tool_results: "narrow" }).row("tool-result", result("page: ATTACK jane@x.io")))[0].content; });
+  assert.match(content, /removed a part of this tool result .* \(injection\)\. .*\n\npage: \[REMOVED\] \[EMAIL_\w{4}\]$/);
+  assert.equal(events.find((e) => e.hook === "tool_result").outcome, "narrow");
+});
+
 test("a toxic answer is replaced in the conversation and on the screen; tool calls stay", async () => {
   const { emit, row } = claudeCode();
   const call = { type: "tool_use", id: "1", name: "Bash", input: { command: "ls" } };
@@ -178,9 +185,9 @@ test("what the user names is masked too", async () => {
 });
 
 test("an unusable option is reported and the default used", async () => {
-  const { emit, toasts } = claudeCode({ injection_cuts: "slow" });
+  const { emit, toasts } = claudeCode({ injection_cuts: "slow", tool_results: "cut" });
   await emit("prompt.submit", { text: "fine" });
-  assert.match(toasts.join(), /injection_cuts slow is not one of fast/);
+  assert.match(toasts.join(), /injection_cuts slow is not one of fast.*tool_results cut is not one of block, narrow; using block/);
 });
 
 test("the event log has a line per check, and of a text only its hash unless it was stopped", async () => {

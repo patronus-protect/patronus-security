@@ -23,7 +23,7 @@ const fileText = (text: string): string => [READ1, READ2].reduce((t, read) => t.
 /** The note to put in place of a tool result, if it holds a prompt attack or cannot be checked. */
 const withheld = ({ run }: Patronus, text: string): Promise<string | undefined> => run(async (guard) => {
   const checked = await guard.toolResult(fileText(text));
-  return checked.blocked ? NOTE.tool(checked.found) : undefined;
+  return checked.blocked ? NOTE.tool(checked) : undefined;
 }, (note) => note);
 
 /** Checks a shell command and throws if it must not run; `ask` lets the user decide, or throws. */

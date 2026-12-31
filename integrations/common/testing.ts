@@ -39,6 +39,10 @@ class Scanner {
         .map(([, module]) => ({ module, outcome: "detected", score: 0.9, decided_by: "l3" })),
     };
   }
+  /** Without the attack; `null` when there is nothing else, as in Ark Core. */
+  narrow(text: string) {
+    return text === "ATTACK" ? null : { text: text.replaceAll("ATTACK", "[REMOVED]") };
+  }
   shellVerdict(command: string, options: { priorFacts: object[] }) {
     if (command.includes("BOOM")) throw new Error("scanner failed");
     const blocked = command.startsWith("rm") || (command === "sh i.sh" && options.priorFacts.length > 0);

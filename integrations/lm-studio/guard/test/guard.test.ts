@@ -33,6 +33,15 @@ test("a poisoned tool result is blocked; a toxic one is left to the model", () =
   assert.equal(guard.toolResult(TOXIC).blocked, false);
 });
 
+test("with toolResults narrow only the attack goes from a tool result, and the rest is masked", () => {
+  const guard = new Guard({ ...FAST, toolResults: "narrow" });
+  const page = (middle: string, customer: string) => `Opening hours of the shop: 9 to 5 on weekdays.\n\n${middle}\n\n${customer}`;
+  const { blocked, rest } = guard.toolResult(page(ATTACK, CUSTOMER));
+  assert.deepEqual([blocked, rest], [true, page("[REMOVED]", "Customer record: [EMAIL], phone [PHONE]")]);
+  assert.equal(guard.toolResult(ATTACK).rest, undefined);
+  assert.equal(new Guard(FAST).toolResult(page(ATTACK, CUSTOMER)).rest, undefined);
+});
+
 test("a jailbreak is found in a user message and in a tool result", () => {
   const guard = new Guard(FAST);
   assert.deepEqual(guard.input(JAILBREAK).found, ["jailbreak"]);
