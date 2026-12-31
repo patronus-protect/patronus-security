@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // What Patronus Guard checks, without LM Studio: one scanner per check, built once per configuration.
-import { Scanner, redact } from "@patronus-protect/ark-core";
+import { availableParallelism } from "node:os";
+
+import { Scanner, redact, setMaxConcurrentScans } from "@patronus-protect/ark-core";
 
 export interface Settings {
   privacy: boolean;
@@ -23,6 +25,12 @@ export interface Settings {
   onnxThreads?: number;
   /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
   parallelWindows?: boolean;
+  /**
+   * How many texts are scanned at once in this process, a positive whole number; unset: 3, or 2 with fewer
+   * than 3 CPU cores. One place is kept for short texts, and shell commands never wait. Each long text that
+   * Wolf Defender or Tiger Guard reads at the same time as others needs about 400 MB more.
+   */
+  maxScans?: number;
   /** Where models are stored; empty: Ark Core's default folder. */
   modelDir: string;
   /** `false`: never download, fail when a model is missing. */
@@ -67,6 +75,8 @@ const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
 /** Cat's decision on a shell command. */
 export type ShellDecision = "allow" | "ask" | "block";
+/** Cat's decision with what made it; see `Guard.command`. */
+export interface Verdict { decision: ShellDecision; policies: string[]; facts?: object; score?: number }
 
 export const DEFAULTS: Settings = {
   privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
@@ -158,8 +168,10 @@ interface Report {
 }
 
 const L1_MODEL: Record<string, string> = { injection: "instruction_injection" };
+// One scan per core would be faster for many long texts at once, but could need gigabytes.
+setMaxConcurrentScans(Math.max(2, Math.min(3, availableParallelism())));
 // Scanners of the whole plugin process, one per configuration: chats with other switches share them.
-const scanners = new Map<string, Scanner>();
+const scanners = new Map<string, Promise<Scanner>>();
 
 export class Guard {
   readonly settings: Settings;
@@ -169,10 +181,11 @@ export class Guard {
 
   constructor(settings: Partial<Settings> = {}) {
     this.settings = { ...DEFAULTS, ...settings };
-    const threads = this.settings.onnxThreads;
-    if (threads !== undefined && !(Number.isInteger(threads) && threads > 0)) {
-      throw new Error(`onnxThreads must be a positive whole number, not ${threads}`);
+    for (const name of ["onnxThreads", "maxScans"] as const) {
+      const value = this.settings[name];
+      if (value !== undefined && !(Number.isInteger(value) && value > 0)) throw new Error(`${name} must be a positive whole number, not ${value}`);
     }
+    if (this.settings.maxScans) setMaxConcurrentScans(this.settings.maxScans);
     const { dynamicLabels, dynamicExperts, dynamicThreshold, dynamicLabelThresholds } = this.settings;
     // Ark Core would look for labels of its own then.
     if (!dynamicLabels.length && (dynamicExperts.length || dynamicThreshold !== undefined || Object.keys(dynamicLabelThresholds).length)) {
@@ -195,22 +208,24 @@ export class Guard {
     return this.settings.parallelWindows ? { execution: { parallel_windows: true } } : {};
   }
 
-  /** The scanner of one check; built on first use (loading its models), then shared. */
-  private scanner(name: Check): Scanner {
+  /** The scanner of one check; built on first use (loading its models), then shared. After an error the next use tries again. */
+  private scanner(name: Check): Promise<Scanner> {
     const config = this.config(name);
     const key = JSON.stringify(config);
     let scanner = scanners.get(key);
     if (!scanner) {
-      scanner = new Scanner(config);
+      scanner = Scanner.load(config);
       scanners.set(key, scanner);
+      scanner.catch(() => scanners.delete(key));
     }
     return scanner;
   }
 
   /** Build the scanners of the checks that are on, loading their models, so the first check does not wait. */
-  load(): void {
-    for (const name of ["privacy", "security", "moderation"] as const) if (this.on(name)) this.scanner(name);
-    if (this.settings.shell) this.scanner("shell");
+  async load(): Promise<void> {
+    const checks = (["privacy", "security", "moderation"] as const).filter((name) => this.on(name));
+    // Cat first: it loads fastest.
+    await Promise.all([...(this.settings.shell ? ["shell" as const] : []), ...checks].map((name) => this.scanner(name)));
   }
 
   /** Whether a text check is on and has something to look for. */
@@ -264,15 +279,15 @@ export class Guard {
       dynamic_pii: { labels, experts, label_thresholds, ...(threshold !== undefined ? { threshold } : {}) } };
   }
 
-  private detected(name: "security" | "moderation", text: string): NonNullable<Checked["scores"]> {
+  private async detected(name: "security" | "moderation", text: string): Promise<NonNullable<Checked["scores"]>> {
     // A line break at the end alone can turn a short harmless text into a finding.
-    const report: Report = this.scanner(name).scan(text.trim());
+    const report: Report = await (await this.scanner(name)).scanAsync(text.trim());
     return (report.decision ?? []).filter((d) => d.outcome === "detected")
       .map(({ module: category, score, decided_by }) => ({ category, score, decided_by })).sort((a, b) => (a.category < b.category ? -1 : 1));
   }
 
-  private masked(text: string): Checked {
-    const report: Report = this.scanner("privacy").scan(text);
+  private async masked(text: string): Promise<Checked> {
+    const report: Report = await (await this.scanner("privacy")).scanAsync(text);
     const found = [...new Set(report.native.flatMap((r) => r.evidence_spans.map((s) => s.label)))].sort();
     // Personal data, secrets and mGLiNERx's findings, also when scannerConfig added their category.
     const options = { replacement: this.settings.replacement };
@@ -280,10 +295,10 @@ export class Guard {
   }
 
   /** Withhold the text if a check finds something, else mask its personal data and secrets. */
-  private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
+  private async check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Promise<Checked> {
     for (const name of checks) {
       if (!this.on(name)) continue;
-      const scores = this.detected(name, text);
+      const scores = await this.detected(name, text);
       if (scores.length) return { text, found: scores.map((s) => s.category), blocked: true, scores };
     }
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
@@ -293,8 +308,8 @@ export class Guard {
    * `text` cut at its personal data and secrets, for a caller that needs the originals back later.
    * Findings that overlap are one, with the first one's kind, as in Ark Core's `redact`.
    */
-  pieces(text: string): Piece[] {
-    const report: Report = this.scanner("privacy").scan(text);
+  async pieces(text: string): Promise<Piece[]> {
+    const report: Report = await (await this.scanner("privacy")).scanAsync(text);
     const spans = report.native.flatMap(({ category, evidence_spans }) => evidence_spans.map((s) =>
       ({ ...s, from: category === "dynamic-pii" ? s.label.toLowerCase() : category }))).sort((a, b) => a.start_byte - b.start_byte || b.end_byte - a.end_byte);
     const bytes = Buffer.from(text);
@@ -315,17 +330,17 @@ export class Guard {
   }
 
   /** A user message, before the model reads it. */
-  input(text: string): Checked {
+  input(text: string): Promise<Checked> {
     return this.check(text, ["security", "moderation"], true);
   }
 
   /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
-  toolResult(text: string): Checked {
+  toolResult(text: string): Promise<Checked> {
     return this.check(text, ["security"], true);
   }
 
   /** The model's answer, before the user reads it. */
-  answer(text: string): Checked {
+  answer(text: string): Promise<Checked> {
     return this.check(text, ["moderation"], true);
   }
 
@@ -336,10 +351,10 @@ export class Guard {
    * download and its execution in two calls are seen together; `facts` are this command's, for the
    * next one if it runs. `score` is Cat's for a command that is not allowed.
    */
-  command(command: string, prior: object[] = []): { decision: ShellDecision; policies: string[]; facts?: object; score?: number } {
+  async command(command: string, prior: object[] = []): Promise<Verdict> {
     if (!this.settings.shell) return { decision: "allow", policies: [] };
     const verdict: { decision: ShellDecision; policies: { id: string }[]; model: { id: string }; facts: object; score: number } =
-      this.scanner("shell").shellVerdict(command, {
+      (await this.scanner("shell")).shellVerdict(command, {
         ...(this.settings.cwd ? { cwd: this.settings.cwd } : {}), priorFacts: prior, withFacts: true,
       });
     const { decision, facts, score } = verdict;

@@ -4,19 +4,19 @@ import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import type { Plugin } from "@opencode/plugin";
 
 import { Checker, NOTE, type Check, type Choices, type Host } from "./agent.ts";
-import { WorkerGuard } from "./worker.ts";
+import type { Guard } from "./guard.ts";
 
 /** The check of one package: `run` returns what `failed` makes of the note when the check cannot run. */
 export interface Patronus {
   name: string;
   options: Choices;
   host: Host;
-  run<T>(work: (guard: WorkerGuard) => Promise<T>, failed: (note: string) => Awaited<T>): Promise<T>;
+  run<T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T): Promise<T>;
 }
 
 function start(check: Check, options: Choices, host: Host): Patronus {
-  const checker = new Checker(check, () => options, (settings) => new WorkerGuard(settings));
-  checker.load(host);
+  const checker = new Checker(check, () => options);
+  void checker.load(host);
   return { name: checker.name, options, host, run: (work, failed) => checker.run(host, work, failed) };
 }
 

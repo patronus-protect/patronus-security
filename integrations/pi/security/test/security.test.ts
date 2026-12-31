@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, eventLog } from "../../../common/testing.ts";
+import { ARK_CORE, configs, eventLog, hold, limits } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -16,22 +16,13 @@ function setup() {
 const result = (text: string) => ({ toolName: "read", content: [{ type: "text", text }] });
 const bash = (command: string) => ({ toolName: "bash", input: { command } });
 
-// The models load a second after session_start; the tests move the clock.
-test("the models load in the background a second after the session starts, not on the first message", async () => {
+test("the models load when the session starts, not on the first message", async () => {
   // First in this file: no test before it has built the shell scanner, which every test shares.
   const { pi, emit, notes } = fakePi({ "patronus-security": "jailbreak,tool_poisoning" });
   security(pi);
   const before = configs.length;
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    await emit("session_start");
-    mock.timers.tick(999);
-    assert.equal(configs.length, before);
-    mock.timers.tick(1);
-  } finally {
-    mock.timers.reset();
-  }
-  assert.deepEqual(configs.slice(before).map((c) => c.categories), [["jailbreak", "tool_poisoning"], ["pii"]]);
+  await emit("session_start");
+  assert.deepEqual(configs.slice(before).map((c) => c.categories), [["pii"], ["jailbreak", "tool_poisoning"]]);
   await emit("tool_call", bash("ls"));
   await emit("tool_result", result("README"));
   assert.equal(configs.length, before + 2);
@@ -41,15 +32,19 @@ test("the models load in the background a second after the session starts, not o
 test("a model that fails to load is logged; the first check tries again and withholds", async () => {
   const { pi, emit, notes } = fakePi({ "patronus-security": "BOOM" });
   security(pi);
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    await emit("session_start");
-    mock.timers.tick(1000);
-  } finally {
-    mock.timers.reset();
-  }
-  assert.ok(notes[0].includes("could not load its models yet (model missing)"), notes[0]);
+  await emit("session_start");
   assert.equal((await emit("tool_result", result("README"))).isError, true);
+  assert.ok(notes[0].includes("could not load its models yet (model missing)"), notes[0]);
+});
+
+test("a shell command and a short text do not wait for the check of a long tool result", async () => {
+  const { emit } = setup();
+  const release = hold("LONG");
+  const long = emit("tool_result", result("LONG ATTACK"));
+  assert.equal((await emit("tool_call", bash("rm -rf ~"))).block, true);
+  assert.equal(await emit("tool_result", result("README")), undefined);
+  release();
+  assert.equal((await long).isError, true);
 });
 
 for (const [text, handled] of [["ATTACK now", true], ["BOOM", true], ["TOXIC words", false], ["hello", false]] as const) {
@@ -133,27 +128,25 @@ for (const [i, [flags, wolf, cuts, warned]] of ([[{}, true, "fast", false], [{ "
   });
 }
 
-
 // Environment variables, not flags: Pi refuses a flag that two packages register.
-for (const [i, [threads, windows, config, warned]] of ([[undefined, undefined, {}, 0], ["2", "1", { threads: 2, windows: true }, 0],
-  ["0", "yes", {}, 2], ["-3", "0", {}, 1], ["two", undefined, {}, 1]] as const).entries()) {
-  test(`PATRONUS_THREADS=${threads} PATRONUS_PARALLEL_WINDOWS=${windows}: ${JSON.stringify(config)}`, async () => {
-    const env = { PATRONUS_THREADS: process.env.PATRONUS_THREADS, PATRONUS_PARALLEL_WINDOWS: process.env.PATRONUS_PARALLEL_WINDOWS };
-    const set = (name: keyof typeof env, value?: string) => value === undefined ? delete process.env[name] : (process.env[name] = value);
-    set("PATRONUS_THREADS", threads);
-    set("PATRONUS_PARALLEL_WINDOWS", windows);
+const SPEED = ["PATRONUS_THREADS", "PATRONUS_PARALLEL_WINDOWS", "PATRONUS_MAX_SCANS"];
+for (const [i, [values, config, warned]] of ([[[], {}, 0], [["2", "1", "3"], { threads: 2, windows: true, limit: 3 }, 0],
+  [["0", "yes", "0"], {}, 3], [["-3", "0"], {}, 1], [["two"], {}, 1]] as [string[], { threads?: number; windows?: boolean; limit?: number }, number][]).entries()) {
+  test(`${SPEED.map((name, n) => `${name}=${values[n]}`).join(" ")}: ${JSON.stringify(config)}`, async () => {
+    SPEED.forEach((name, n) => values[n] && (process.env[name] = values[n]));
+    limits.length = 0;
     try {
       // A class of its own gives each case a scanner of its own to look at (the stub takes any class).
       const { pi, emit, notes } = fakePi({ "patronus-security": `injection,speed${i}` });
       security(pi);
       await emit("tool_result", result("README"));
       const built = configs.findLast((c) => c.cascade?.modules?.injection);
-      assert.deepEqual(built.onnx_runtime, "threads" in config ? { intra_threads: config.threads } : undefined);
-      assert.deepEqual(built.wolf.execution, "windows" in config ? { parallel_windows: true } : undefined);
+      assert.deepEqual(built.onnx_runtime, config.threads && { intra_threads: config.threads });
+      assert.deepEqual(built.wolf.execution, config.windows && { parallel_windows: true });
+      assert.deepEqual(limits, config.limit ? [config.limit] : []);
       assert.equal(notes.length, warned, notes.join("\n"));
     } finally {
-      set("PATRONUS_THREADS", env.PATRONUS_THREADS);
-      set("PATRONUS_PARALLEL_WINDOWS", env.PATRONUS_PARALLEL_WINDOWS);
+      for (const name of SPEED) delete process.env[name];
     }
   });
 }

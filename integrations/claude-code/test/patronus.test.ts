@@ -4,10 +4,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, eventLog, inline, same } from "../../common/testing.ts";
+import { ARK_CORE, configs, eventLog, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
-mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { optionName, patronus } = await import("../src/patronus.ts");
 const { OPTIONS } = await import("../src/shared/agent.ts");
 const { register } = await import("../hooks/register.js");

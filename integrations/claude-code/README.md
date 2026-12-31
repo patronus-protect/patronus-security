@@ -76,6 +76,7 @@ These environment variables work too:
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores |
+| `PATRONUS_MAX_SCANS=6` | How many texts are checked at once (default 3, or 2 with fewer than 3 CPU cores). One place is kept for short texts, and shell commands never wait. More is faster when many long texts come at once, and needs up to 400 MB more for each |
 | `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`) |
 

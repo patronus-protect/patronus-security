@@ -3,7 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { Checker, CommandLog, Masker, NOTE, OPTIONS, maskRequest, textOf, type Check } from "./shared/agent.ts";
-import { WorkerGuard } from "./shared/worker.ts";
+import type { Guard } from "./shared/guard.ts";
 
 type Text = Parameters<typeof textOf>[0];
 /** A block of a conversation row, as the Messages API spells it. */
@@ -26,9 +26,9 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       const value = options[optionName(check, name)];
       return [name, option.default === true ? value !== "false" : value];
     }));
-    const checker = new Checker(check, () => choices, (settings) => new WorkerGuard(settings), "injection_cuts");
-    checker.load(host);
-    return { name: checker.name, run: <T>(work: (guard: WorkerGuard) => Promise<T>, failed: (note: string) => Awaited<T>) => checker.run(host, work, failed) };
+    const checker = new Checker(check, () => choices, "injection_cuts");
+    void checker.load(host);
+    return { name: checker.name, run: <T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T) => checker.run(host, work, failed) };
   };
   const privacy = start("privacy");
   const security = start("security");
@@ -39,7 +39,7 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   let connected = false;
 
   const mask = async <T>(value: T): Promise<T> => privacy ? await privacy.run(
-    (guard) => masker.mask((mask) => maskRequest(value, mask), guard.pieces), (note) => { throw new Error(note); }) as T : value;
+    (guard) => masker.mask((mask) => maskRequest(value, mask), (text) => guard.pieces(text)), (note) => { throw new Error(note); }) as T : value;
   /** `text`, or the note in its place. */
   const result = async (text: string): Promise<string | undefined> => security?.run(async (guard) => {
     const { blocked, found } = await guard.toolResult(text);

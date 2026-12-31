@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, inline, scanned } from "../../../common/testing.ts";
+import { ARK_CORE, configs, scanned } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
-mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: security } = await import("../src/index.ts");
 
 const AFTER = "tool.execute.after";
