@@ -166,11 +166,11 @@ test("toolVerdict needs Husky's block in the configuration", () => {
   assert.throws(() => scanner.toolVerdict({ arguments: {} }), /call/);
 });
 
-test("extractFile gives the text of a file or the note for one that is not checked", () => {
-  assert.deepEqual(extractFile(Buffer.from("%PDF- is only text here")), { text: "%PDF- is only text here" });
+test("extractFile gives the text of a file or the note for one that is not checked", async () => {
+  assert.deepEqual(await extractFile(Buffer.from("%PDF- is only text here")), { text: "%PDF- is only text here" });
   const image = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(64, 0xff)]);
   const note = "Patronus did not check this file (image).";
-  assert.deepEqual(extractFile(image), { note });
+  assert.deepEqual(await extractFile(image), { note });
   assert.equal(undecodableNote(image.toString()), note);
   assert.equal(undecodableNote("plain text"), null);
 });

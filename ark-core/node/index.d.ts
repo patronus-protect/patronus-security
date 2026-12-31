@@ -53,10 +53,11 @@ export interface ExtractedFile {
   note?: string
 }
 /**
- * The text of a Word, Excel, PowerPoint, PDF or text file. Damaged and encrypted documents,
- * images, archives and other binary files give a `note` instead: they are not checked.
+ * The text of a Word, Excel, PowerPoint, PDF or text file, read beside the calling thread.
+ * Damaged and encrypted documents, images, archives and other binary files give a `note`
+ * instead: they are not checked.
  */
-export declare function extractFile(file: Buffer): ExtractedFile
+export declare function extractFile(file: Buffer): Promise<ExtractedFile>
 /**
  * The note of `extractFile` for `text` that a tool made from the bytes of a binary file;
  * `null` for other text, which can be scanned.

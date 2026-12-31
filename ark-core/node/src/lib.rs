@@ -2,7 +2,7 @@
 //! Node binding of Patronus Ark Core, with the API of the Python binding: a `Scanner` with `scan`,
 //! `shellVerdict` and `toolVerdict`, `redact` and
 //! `extractFile`. Reports and verdicts are plain objects.
-use napi::bindgen_prelude::*;
+use napi::{bindgen_prelude::*, Env, Task};
 use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
@@ -242,20 +242,36 @@ pub struct ExtractedFile {
     pub note: Option<String>,
 }
 
-/// The text of a Word, Excel, PowerPoint, PDF or text file. Damaged and encrypted documents,
-/// images, archives and other binary files give a `note` instead: they are not checked.
-#[napi]
-pub fn extract_file(file: Buffer) -> ExtractedFile {
-    match files::extract(&file) {
-        FileText::Text(text) => ExtractedFile {
-            text: Some(text),
-            note: None,
-        },
-        FileText::NotAnalysed(kind) => ExtractedFile {
-            text: None,
-            note: Some(files::note(kind)),
-        },
+pub struct ExtractFile(Buffer);
+
+impl Task for ExtractFile {
+    type Output = FileText;
+    type JsValue = ExtractedFile;
+
+    fn compute(&mut self) -> Result<FileText> {
+        Ok(files::extract(&self.0))
     }
+
+    fn resolve(&mut self, _env: Env, output: FileText) -> Result<ExtractedFile> {
+        Ok(match output {
+            FileText::Text(text) => ExtractedFile {
+                text: Some(text),
+                note: None,
+            },
+            FileText::NotAnalysed(kind) => ExtractedFile {
+                text: None,
+                note: Some(files::note(kind)),
+            },
+        })
+    }
+}
+
+/// The text of a Word, Excel, PowerPoint, PDF or text file, read beside the calling thread.
+/// Damaged and encrypted documents, images, archives and other binary files give a `note`
+/// instead: they are not checked.
+#[napi(ts_return_type = "Promise<ExtractedFile>")]
+pub fn extract_file(file: Buffer) -> AsyncTask<ExtractFile> {
+    AsyncTask::new(ExtractFile(file))
 }
 
 /// The note of `extractFile` for `text` that a tool made from the bytes of a binary file;
