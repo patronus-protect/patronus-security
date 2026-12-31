@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING
 
 from ._deprecation import renamed_names
 from ._patronus_ark_core import (
-    ScanControl, Scanner, __version__, asset_readiness, default_cache_root, model_paths,
-    normalize_text, pii_rule_ids, prepare_assets, seed_word_list,
+    ScanControl, Scanner, __version__, asset_readiness, default_cache_root, extract_file, model_paths,
+    normalize_text, pii_rule_ids, prepare_assets, seed_word_list, undecodable_note,
 )
 from .errors import (
     AssetError, CancelledError, ConfigError, DeadlineExceededError, DetectorError,
@@ -36,7 +36,7 @@ else:
 __all__ = [
     "Scanner", "ScanControl", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
     "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
-    "GatedOffError", "__version__", "redact", "normalize_text", "seed_word_list",
+    "GatedOffError", "__version__", "redact", "extract_file", "undecodable_note", "normalize_text", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
     "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3PoolOptions", "L3WindowOptions",

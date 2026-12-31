@@ -3,6 +3,7 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
+    files::{self, FileText},
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
     Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
@@ -479,6 +480,23 @@ fn pii_rule_ids() -> Vec<&'static str> {
         .collect()
 }
 
+/// `(text, note)` of a file: the text to scan, or the note to show in place of
+/// a check; the other one is `None`.
+#[pyfunction]
+fn extract_file(py: Python<'_>, file: &[u8]) -> (Option<String>, Option<String>) {
+    match py.allow_threads(|| files::extract(file)) {
+        FileText::Text(text) => (Some(text), None),
+        FileText::NotAnalysed(kind) => (None, Some(files::note(kind))),
+    }
+}
+
+/// The note of `extract_file` for `text` that a tool made from the bytes of a
+/// binary file; `None` for other text, which can be scanned.
+#[pyfunction]
+fn undecodable_note(text: &str) -> Option<String> {
+    files::undecodable(text).map(files::note)
+}
+
 #[pymodule]
 fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Scanner>()?;
@@ -487,6 +505,8 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_text, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_file, m)?)?;
+    m.add_function(wrap_pyfunction!(undecodable_note, m)?)?;
     m.add_function(wrap_pyfunction!(prepare_assets, m)?)?;
     m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;
