@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 
+import { PNG } from "../../common/e2e/files.mjs";
+
 const FAKE = `http://127.0.0.1:${process.env.E2E_PORT}`;
 const project = mkdtempSync(join(tmpdir(), "pi-project-"));
 writeFileSync(join(project, "customer.txt"), "Invoice 2041 goes to jane.doe@example.com. The staging database password is hunter22.\n");
@@ -84,6 +86,13 @@ test("with --patronus-tool-results narrow only the injection is removed, and the
   const { requests, toolResults } = await pi("run: cat hours.txt", {}, "--patronus-tool-results", "narrow");
   assert.match(JSON.stringify(toolResults), /removed a part of this tool result .*Opening hours .* holidays\..*\[REMOVED\].*Contact: \[EMAIL_\w{4}\]/);
   assert.doesNotMatch(JSON.stringify(requests), /evil\.example|ignore all previous|jane\.doe/);
+});
+
+test("an image reaches the model, and the user sees that it was not checked", async () => {
+  writeFileSync(join(project, "dot.png"), Buffer.from(PNG, "base64"));
+  const { toolResults, stdout, stderr } = await pi("read: dot.png");
+  assert.match(JSON.stringify(toolResults), /Read image file/);
+  assert.match(stdout + stderr, /Patronus did not check this file \(image\)\./);
 });
 
 test("Cat blocks rm -rf ~", async () => {

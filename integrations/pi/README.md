@@ -42,7 +42,7 @@ Everything is on. These flags change it:
 | Flag | Effect |
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
-| `--patronus-tool-results narrow` | Security removes only the attack from a tool result, not all of it ([how, and what it costs](../claude-code/README.md#how-it-works)); Pi does not react while it looks for the attack |
+| `--patronus-tool-results narrow` | Security removes only the attack from a tool result, not all of it ([how, and what it costs](../claude-code/README.md#how-it-works)) |
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
@@ -68,6 +68,7 @@ These environment variables apply to all three packages:
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores (see [Speed](#speed)) |
+| `PATRONUS_MAX_SCANS=6` | How many texts are checked at once (default 3, or 2 with fewer than 3 CPU cores). One place is kept for short texts, and shell commands never wait. More is faster when many long texts come at once, and needs up to 400 MB more for each |
 | `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](../claude-code/README.md#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`), laid over the packages' own; an unusable value gives a warning and is ignored |
 
@@ -155,10 +156,11 @@ What the packages add in Pi, on an AWS c7i.2xlarge (8 vCPU):
 | Privacy `context`, one new 2 KB message | 0.5 ms | 0.6 ms |
 | Privacy `context`, a message it has seen | under 0.01 ms | under 0.01 ms |
 
-Each package loads its models in the background a second after Pi starts: about 3 s for Security (L1 and
+Each package loads its models in the background when Pi starts: about 3 s for Security (L1 and
 Wolf), 0.3 s for Cat, 1.2 s for Moderation (Tiger) and 0.3 s for Privacy. In a session the first checked
 tool result then takes 0.2 s instead of 3.5 s. A `pi -p` run is a new process each time and still waits
-for the load once. Checks and the load run in Pi's process and hold it while they run.
+for the load once. Checks and the load run in threads of their own,
+so Pi goes on, and a short text or a `bash` call does not wait for a long text.
 
 ### Speed
 
@@ -213,6 +215,9 @@ reach Wolf, so this happens less often, but it can happen.
 ## Limits
 
 - Moderation replaces an answer after it streamed: you have already seen it on the screen.
+- Images, archives and damaged or encrypted files pass unchecked, and you see
+  `Patronus did not check this file (image).` Pi reads PDFs, Word and Excel files as if they were text: a PDF
+  whose text is compressed and an Office file pass with the same note. Privacy masks nothing inside images.
 - Cat checks Pi's `bash` tool, not commands you run yourself with `!`.
 
 ## Develop

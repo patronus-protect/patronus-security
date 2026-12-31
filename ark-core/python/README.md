@@ -86,6 +86,27 @@ For a text in which `scan` found an attack, `scanner.narrow(text)` returns the t
 attack replaced by `[REMOVED]`, or `None` when it cannot be told apart from the rest; then withhold
 the text. It costs further scans, at most 5 seconds by default (`timeout_ms`).
 
+## Scan a file
+
+`extract_file(file)` returns `(text, note)`. Word, Excel, PowerPoint, PDF and text files give their
+`text` to scan. Damaged or encrypted documents, images, archives and other binary files are not
+checked: they give the `note` to show instead.
+
+```python
+from pathlib import Path
+from patronus_ark_core import extract_file
+
+text, note = extract_file(Path("photo.png").read_bytes())
+print(note)
+```
+
+```text
+Patronus did not check this file (image).
+```
+
+Text inside pictures, and files embedded in a document, are not read. `undecodable_note(text)` gives
+the same note when a tool hands over a binary file as text, and `None` for other text.
+
 ## Normalize text
 
 `normalize_text(text, configs=None)` returns the text normalized for scanning: HTML entities

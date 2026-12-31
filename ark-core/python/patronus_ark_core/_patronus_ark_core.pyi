@@ -67,6 +67,17 @@ def redact(text: str, native: list[NativeResult], categories: list[str] | None, 
     """`text` with the evidence spans of `categories` (the privacy categories when `None`) in `native` replaced; use `patronus_ark_core.redact`."""
     ...
 
+def extract_file(file: bytes) -> tuple[str, None] | tuple[None, str]:
+    """`(text, note)` of a file: the text of a Word, Excel, PowerPoint, PDF or text file, or the
+    note to show in place of a check (damaged and encrypted documents, images, archives and other
+    binary files); the other one is `None`."""
+    ...
+
+def undecodable_note(text: str) -> str | None:
+    """The note of `extract_file` for `text` that a tool made from the bytes of a binary file;
+    `None` for other text, which can be scanned."""
+    ...
+
 def normalize_text(text: str, configs: dict[str, bool] | None = None) -> str:
     """Return `text` normalized for scanning.
 

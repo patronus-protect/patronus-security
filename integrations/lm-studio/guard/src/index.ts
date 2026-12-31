@@ -55,6 +55,11 @@ export const globalConfig = createConfigSchematics()
     displayName: "Long texts in parallel",
     subtitle: "Wolf Defender and Tiger Guard read the windows of a long text side by side, on more cores",
   }, false)
+  .field("maxScans", "numeric", {
+    displayName: "Texts at once",
+    subtitle: "How many texts are checked at the same time; 0: the default, 3 (2 with fewer than 3 CPU cores)",
+    int: true, min: 0,
+  }, 0)
   .field("download", "boolean", {
     displayName: "Download models",
     subtitle: "Off: never download; a missing model is an error",
@@ -131,6 +136,7 @@ export async function main(context: PluginContext): Promise<void> {
       shell: chat.get("shell"), wolf: global.get("wolf"),
       injectionCuts: global.get("injectionCuts") as InjectionCuts, toolResults: global.get("toolResults") as ToolResults, tigerGuard: global.get("tigerGuard"),
       onnxThreads: global.get("onnxThreads") || undefined, parallelWindows: global.get("parallelWindows"),
+      maxScans: global.get("maxScans") || undefined,
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
       privacyCategories: PRIVACY_CATEGORIES.filter((c) => global.get(`privacyCategories.${c}` as const)),
       dynamicLabels: global.get("dynamicLabels"), dynamicExperts: global.get("dynamicExperts"),

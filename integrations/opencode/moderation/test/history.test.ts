@@ -3,11 +3,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, inline } from "../../../common/testing.ts";
+import { ARK_CORE } from "../../../common/testing.ts";
 import { openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
-mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: moderation } = await import("../src/index.ts");
 
 const REQUESTS = ["session.context", "session.compaction", "session.generate", "session.title"];

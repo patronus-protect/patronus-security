@@ -4,7 +4,7 @@
 import { createHash, randomInt } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
-import { DEFAULTS, INJECTION_CUTS, TOOL_RESULTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type Checked, type Guard, type Piece, type Settings } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, TOOL_RESULTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type Checked, type Piece, type Settings, type Verdict } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
 type Content = string | { type: string; text?: string }[];
@@ -30,6 +30,18 @@ export const NOTE = {
 /** The text parts of a message's content, joined. */
 export const textOf = (content: Content): string =>
   typeof content === "string" ? content : content.flatMap((p) => (p.type === "text" && p.text ? [p.text] : [])).join("\n");
+
+/**
+ * The files in a message's content or a tool result, as the agents spell them: Base64 in `data` or
+ * `source.data`, or a `data:` URL in `url` or `uri`.
+ */
+export function filesOf(content: unknown): Buffer[] {
+  if (Array.isArray(content)) return content.flatMap(filesOf);
+  if (!content || typeof content !== "object") return [];
+  const { content: inner, source, data = source?.data, uri, url = uri } = content as Record<string, any>;
+  const base64 = typeof data === "string" ? data : typeof url === "string" ? /^data:[^,]*;base64,(.*)$/s.exec(url)?.[1] : undefined;
+  return [...(base64 ? [Buffer.from(base64, source?.type === "text" ? "utf8" : "base64")] : []), ...filesOf(inner)];
+}
 
 /** `value` with `mask` applied to every string in it, except under the keys `keep`. */
 export const maskStrings = (value: unknown, mask: (text: string) => string, keep?: Set<string>): unknown =>
@@ -81,7 +93,7 @@ export class Masker {
   }
 
   /** `rewrite` applies the mask it gets to every text; `scan` is called once for each new one. */
-  async mask<T>(rewrite: (mask: (text: string) => string) => T, scan: (text: string) => Piece[] | Promise<Piece[]>): Promise<T> {
+  async mask<T>(rewrite: (mask: (text: string) => string) => T, scan: (text: string) => Promise<Piece[]>): Promise<T> {
     const { scanned, restored } = this;
     if (scanned.size >= 10_000) scanned.clear();
     const texts = new Set<string>();
@@ -158,7 +170,7 @@ export function unnumbered(text: string): { plain: string; numbers: { at: number
 }
 
 /** The findings of `scan` in `text` without its line numbers, which are put back; a value over several lines stays one. */
-async function scanLines(text: string, scan: (text: string) => Piece[] | Promise<Piece[]>): Promise<Piece[]> {
+async function scanLines(text: string, scan: (text: string) => Promise<Piece[]>): Promise<Piece[]> {
   const { plain, numbers } = unnumbered(text);
   const out: Piece[] = [];
   let at = 0;
@@ -286,7 +298,7 @@ function dynamicPii({ dynamicLabels, dynamicExperts, dynamicThreshold: threshold
 const EVENTS: Record<string, string> = { load: "load", pieces: "mask", input: "input", toolResult: "tool_result", answer: "answer", command: "tool_call" };
 
 /** The outcome of a guard's call and what it found, for the event log; nothing for `load`. */
-function outcomeOf(answer: Piece[] | Checked | ReturnType<Guard["command"]> | undefined): { outcome?: string; found?: object[] } {
+function outcomeOf(answer: Piece[] | Checked | Verdict | undefined): { outcome?: string; found?: object[] } {
   if (!answer) return {};
   if (Array.isArray(answer)) {
     const labels = new Set(answer.flatMap((piece) => (typeof piece === "string" ? [] : [piece.label])));
@@ -303,7 +315,7 @@ function outcomeOf(answer: Piece[] | Checked | ReturnType<Guard["command"]> | un
  * `guard`, with a line of JSON in the file `path` for each call, for tests and benchmarks. Of a text it holds
  * the length and a hash, and the start only when it was stopped. A line that cannot be written is one warning.
  */
-function logged<G extends object>(guard: G, path: string, check: Check, host: Host): G {
+function logged(guard: Guard, path: string, check: Check, host: Host): Guard {
   let warned = false;
   const write = (event: object) => {
     try {
@@ -317,7 +329,7 @@ function logged<G extends object>(guard: G, path: string, check: Check, host: Ho
     const call: any = Reflect.get(target, name);
     const hook = EVENTS[String(name)];
     if (!hook) return call;
-    return (...args: unknown[]) => {
+    return async (...args: unknown[]) => {
       const ts = new Date().toISOString();
       const start = performance.now();
       const log = (result: { outcome?: string; found?: object[]; error?: string }) => {
@@ -327,41 +339,34 @@ function logged<G extends object>(guard: G, path: string, check: Check, host: Ho
           sha256: createHash("sha256").update(text).digest("hex"),
           ...(result.found && ["block", "narrow", "ask"].includes(result.outcome!) ? { excerpt: text.slice(0, 300) } : {}) } : {}) });
       };
-      const done = (answer: any) => (log(outcomeOf(answer)), answer);
-      // The agent withholds what could not be checked.
-      const failed = (error: unknown) => {
+      try {
+        const answer = await call.apply(target, args);
+        log(outcomeOf(answer));
+        return answer;
+      } catch (error) {
+        // The agent withholds what could not be checked.
         log({ ...(hook === "load" ? {} : { outcome: "block" }), error: error instanceof Error ? error.message : String(error) });
         throw error;
-      };
-      let answer: unknown;
-      try {
-        answer = call.apply(target, args);
-      } catch (error) {
-        return failed(error);
       }
-      return answer instanceof Promise ? answer.then(done, failed) : done(answer);
     };
   } });
 }
 
 /**
- * One check of one package, with a guard built from the user's choices: a `Guard`, or a `WorkerGuard`,
- * whose answers are promises. `run` fails closed: an agent may only log a handler's error and go on,
- * so any error returns `failed` instead.
+ * One check of one package, with a guard built from the user's choices. `run` fails closed: an agent
+ * may only log a handler's error and go on, so any error returns `failed` instead.
  */
-export class Checker<G extends { load(): unknown }> {
-  private guard?: G;
-  private readonly make: (settings: Partial<Settings>) => G;
+export class Checker {
+  private guard?: Guard;
   private readonly check: Check;
   private readonly choices: () => Choices;
   private readonly label: (setting: string) => string;
   readonly name: string;
 
   /** `label`: what the agent calls a setting, for warnings. */
-  constructor(check: Check, choices: () => Choices, make: (settings: Partial<Settings>) => G, label = (setting: string) => setting) {
+  constructor(check: Check, choices: () => Choices, label = (setting: string) => setting) {
     this.check = check;
     this.choices = choices;
-    this.make = make;
     this.label = label;
     this.name = check[0].toUpperCase() + check.slice(1);
   }
@@ -371,46 +376,42 @@ export class Checker<G extends { load(): unknown }> {
     this.guard = undefined;
   }
 
-  /** Loads the models now. A failure is only a warning: the first check tries again and fails closed. */
-  load(host: Host): void {
-    this.attempt(host, (guard) => guard.load(), (error) =>
-      host.notify(`Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning"));
+  /** Loads the models now, in the background. A failure is only a warning: the first check tries again and fails closed. */
+  async load(host: Host): Promise<void> {
+    try {
+      await (this.guard ??= this.build(host)).load();
+    } catch (error) {
+      host.notify(`Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning");
+    }
   }
 
-  run<T>(host: Host, work: (guard: G) => T, failed: (note: string) => Awaited<T>): T {
-    return this.attempt(host, work, (error) => {
+  /** `work`, or what `failed` makes of the note about its error. */
+  async run<T>(host: Host, work: (guard: Guard) => Promise<T>, failed: (note: string) => T): Promise<T> {
+    try {
+      return await work(this.guard ??= this.build(host));
+    } catch (error) {
       const note = NOTE.failed(this.name, error);
       host.notify(note, "error");
       return failed(note);
-    });
-  }
-
-  /** `work`, or what `failed` makes of its error, also when `work` is a promise. */
-  private attempt<T>(host: Host, work: (guard: G) => T, failed: (error: unknown) => Awaited<T>): T {
-    try {
-      const result = work(this.guard ??= this.build(host));
-      return result instanceof Promise ? result.catch(failed) as T : result;
-    } catch (error) {
-      return failed(error) as T;
     }
   }
 
   /**
-   * `PATRONUS_THREADS` (ONNX threads per model run) and `PATRONUS_PARALLEL_WINDOWS=1` (a long text's
-   * windows side by side); unset: Ark Core's defaults. An unusable value gives a warning and the default.
+   * `PATRONUS_THREADS` (ONNX threads per model run), `PATRONUS_MAX_SCANS` (texts scanned at once) and
+   * `PATRONUS_PARALLEL_WINDOWS=1` (a long text's windows side by side); unset: Ark Core's defaults.
+   * An unusable value gives a warning and the default.
    */
-  private speed(host: Host): Pick<Settings, "onnxThreads" | "parallelWindows"> {
-    const { PATRONUS_THREADS: threads, PATRONUS_PARALLEL_WINDOWS: windows } = process.env;
-    const speed: Pick<Settings, "onnxThreads" | "parallelWindows"> = {};
+  private speed(host: Host): Pick<Settings, "onnxThreads" | "maxScans" | "parallelWindows"> {
     const warn = (name: string, value: string, wanted: string) =>
       host.notify(`Patronus ${this.name}: ${name}=${value} is not ${wanted}; using Ark Core's default.`, "warning");
-    if (threads) {
-      if (/^[1-9][0-9]*$/.test(threads)) speed.onnxThreads = Number(threads);
-      else warn("PATRONUS_THREADS", threads, "a positive whole number");
-    }
-    if (windows === "1") speed.parallelWindows = true;
-    else if (windows && windows !== "0") warn("PATRONUS_PARALLEL_WINDOWS", windows, "1 or 0");
-    return speed;
+    const count = (name: string) => {
+      const value = process.env[name];
+      if (!value || /^[1-9][0-9]*$/.test(value)) return value ? Number(value) : undefined;
+      warn(name, value, "a positive whole number");
+    };
+    const { PATRONUS_PARALLEL_WINDOWS: windows } = process.env;
+    if (windows && !["0", "1"].includes(windows)) warn("PATRONUS_PARALLEL_WINDOWS", windows, "1 or 0");
+    return { onnxThreads: count("PATRONUS_THREADS"), maxScans: count("PATRONUS_MAX_SCANS"), parallelWindows: windows === "1" };
   }
 
   /** The chosen one of the `values` of `setting`; an unknown one gives a warning and the default. */
@@ -422,7 +423,7 @@ export class Checker<G extends { load(): unknown }> {
   }
 
   /** A guard with the current settings; an unusable `PATRONUS_SCANNER_CONFIG` gives a warning and is ignored. */
-  private build(host: Host): G {
+  private build(host: Host): Guard {
     const choices = this.choices();
     const { classes, injectionCuts, toolResults, wolf = true, tigerGuard = true } = choices;
     const settings: Partial<Settings> = { ...OFF, [this.check]: true, [LIST[this.check]]: listOf(classes) ?? DEFAULTS[LIST[this.check]],
@@ -434,7 +435,7 @@ export class Checker<G extends { load(): unknown }> {
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };
     const { error } = parseScannerConfig(settings.scannerConfig ?? "");
     if (error) host.notify(`Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${error}.`, "warning");
-    const guard = this.make(settings);
+    const guard = new Guard(settings, (note) => host.notify(note, "warning"));
     const { PATRONUS_EVENT_LOG: path } = process.env;
     return path ? logged(guard, path, this.check, host) : guard;
   }

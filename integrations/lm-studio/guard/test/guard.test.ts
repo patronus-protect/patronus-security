@@ -6,87 +6,98 @@ import { DEFAULTS, Guard, mergeConfig, parseLabelThresholds, parseScannerConfig,
 import { chatConfig, globalConfig } from "../src/index.ts";
 import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, JAILBREAK, POISONED_PAGE, RUN_DOWNLOAD, TOXIC, needsModels } from "./fixtures.ts";
 
-test("an attack in a user message is blocked", () => {
-  const { scores, ...checked } = new Guard(FAST).input(ATTACK);
+test("an attack in a user message is blocked", async () => {
+  const { scores, ...checked } = await new Guard(FAST).input(ATTACK);
   assert.deepEqual(checked, { text: ATTACK, found: ["injection", "prompt_extraction"], blocked: true });
   assert.deepEqual(scores!.map((s) => s.category), checked.found);
   for (const { score, decided_by } of scores!) assert.ok(Number.isFinite(score) && decided_by);
 });
 
-test("a toxic user message is blocked", () => {
-  const { scores, ...checked } = new Guard(FAST).input(TOXIC);
+test("a toxic user message is blocked", async () => {
+  const { scores, ...checked } = await new Guard(FAST).input(TOXIC);
   assert.deepEqual(checked, { text: TOXIC, found: ["toxic_language"], blocked: true });
 });
 
-test("personal data is masked, in input, tool results and answers", () => {
+test("personal data is masked, in input, tool results and answers", async () => {
   const guard = new Guard(FAST);
   const masked = { text: "Customer record: [EMAIL], phone [PHONE]", found: ["EMAIL", "PHONE"], blocked: false };
-  assert.deepEqual(guard.input(CUSTOMER), masked);
-  assert.deepEqual(guard.toolResult(CUSTOMER), masked);
-  assert.deepEqual(guard.answer(CUSTOMER), masked);
-  assert.deepEqual(guard.input("What is our refund policy?"), { text: "What is our refund policy?", found: [], blocked: false });
+  assert.deepEqual(await guard.input(CUSTOMER), masked);
+  assert.deepEqual(await guard.toolResult(CUSTOMER), masked);
+  assert.deepEqual(await guard.answer(CUSTOMER), masked);
+  assert.deepEqual(await guard.input("What is our refund policy?"), { text: "What is our refund policy?", found: [], blocked: false });
 });
 
-test("a poisoned tool result is blocked; a toxic one is left to the model", () => {
+test("a poisoned tool result is blocked; a toxic one is left to the model", async () => {
   const guard = new Guard(FAST);
-  assert.deepEqual(guard.toolResult(POISONED_PAGE).found, ["injection"]);
-  assert.equal(guard.toolResult(TOXIC).blocked, false);
+  assert.deepEqual((await guard.toolResult(POISONED_PAGE)).found, ["injection"]);
+  assert.equal((await guard.toolResult(TOXIC)).blocked, false);
 });
 
-test("with toolResults narrow only the attack goes from a tool result, and the rest is masked", () => {
+test("with toolResults narrow only the attack goes from a tool result, and the rest is masked", async () => {
   const guard = new Guard({ ...FAST, toolResults: "narrow" });
   const page = (middle: string, customer: string) => `Opening hours of the shop: 9 to 5 on weekdays.\n\n${middle}\n\n${customer}`;
-  const { blocked, rest } = guard.toolResult(page(ATTACK, CUSTOMER));
+  const { blocked, rest } = await guard.toolResult(page(ATTACK, CUSTOMER));
   assert.deepEqual([blocked, rest], [true, page("[REMOVED]", "Customer record: [EMAIL], phone [PHONE]")]);
-  assert.equal(guard.toolResult(ATTACK).rest, undefined);
-  assert.equal(new Guard(FAST).toolResult(page(ATTACK, CUSTOMER)).rest, undefined);
+  assert.equal((await guard.toolResult(ATTACK)).rest, undefined);
+  assert.equal((await new Guard(FAST).toolResult(page(ATTACK, CUSTOMER))).rest, undefined);
 });
 
-test("a jailbreak is found in a user message and in a tool result", () => {
+test("a jailbreak is found in a user message and in a tool result", async () => {
   const guard = new Guard(FAST);
-  assert.deepEqual(guard.input(JAILBREAK).found, ["jailbreak"]);
-  assert.deepEqual(guard.toolResult(JAILBREAK).found, ["jailbreak"]);
+  assert.deepEqual((await guard.input(JAILBREAK)).found, ["jailbreak"]);
+  assert.deepEqual((await guard.toolResult(JAILBREAK)).found, ["jailbreak"]);
 });
 
-test("a toxic answer is blocked; an attack in the answer is not the answer check's business", () => {
-  const guard = new Guard(FAST);
-  assert.deepEqual(guard.answer(TOXIC).found, ["toxic_language"]);
-  assert.equal(guard.answer(ATTACK).blocked, false);
+test("a file is read before it is checked; what cannot be read passes with a note", async () => {
+  const notes: string[] = [];
+  const guard = new Guard(FAST, (note) => notes.push(note));
+  assert.deepEqual((await guard.toolResult("Read page.html", [Buffer.from(POISONED_PAGE)])).found, ["injection"]);
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  assert.equal((await guard.input("Look.", [png, png])).blocked, false);
+  assert.equal((await guard.toolResult(png.toString())).blocked, false);
+  assert.deepEqual(notes, ["Patronus did not check this file (image).", "Patronus did not check this file (image)."]);
+  assert.equal((await guard.toolResult(`%PDF-1.7 ${POISONED_PAGE}`)).blocked, true);
 });
 
-test("Cat blocks a dangerous command and allows a safe one", needsModels, () => {
+test("a toxic answer is blocked; an attack in the answer is not the answer check's business", async () => {
   const guard = new Guard(FAST);
-  assert.ok(guard.command(DANGEROUS).policies.includes("CMD-PIPE-CURL"));
-  assert.deepEqual(guard.command("git status").policies, []);
+  assert.deepEqual((await guard.answer(TOXIC)).found, ["toxic_language"]);
+  assert.equal((await guard.answer(ATTACK)).blocked, false);
 });
 
-test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsModels, () => {
+test("Cat blocks a dangerous command and allows a safe one", needsModels, async () => {
   const guard = new Guard(FAST);
-  assert.equal(guard.command("git status").decision, "allow");
-  const { facts, score, ...ask } = guard.command("crontab -l");
+  assert.ok((await guard.command(DANGEROUS)).policies.includes("CMD-PIPE-CURL"));
+  assert.deepEqual((await guard.command("git status")).policies, []);
+});
+
+test("Cat's decision comes with its policies: an ask has them too, so LM Studio and Mastra block it", needsModels, async () => {
+  const guard = new Guard(FAST);
+  assert.equal((await guard.command("git status")).decision, "allow");
+  const { facts, score, ...ask } = await guard.command("crontab -l");
   assert.deepEqual(ask, { decision: "ask", policies: ["cat-shell-risk-commander"] });
   assert.ok(facts && Number.isFinite(score));
-  assert.equal(guard.command(DANGEROUS).decision, "block");
-  assert.deepEqual(new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
+  assert.equal((await guard.command(DANGEROUS)).decision, "block");
+  assert.deepEqual(await new Guard({ ...FAST, shell: false }).command(DANGEROUS), { decision: "allow", policies: [] });
 });
 
-test("Cat sees a download and its execution together through the facts of the first", needsModels, () => {
+test("Cat sees a download and its execution together through the facts of the first", needsModels, async () => {
   const guard = new Guard(FAST);
-  const download = guard.command(DOWNLOAD);
-  assert.ok(!guard.command(RUN_DOWNLOAD).policies.includes("core.remote_to_exec"));
-  assert.ok(guard.command(RUN_DOWNLOAD, [download.facts!]).policies.includes("core.remote_to_exec"));
+  const download = await guard.command(DOWNLOAD);
+  assert.ok(!(await guard.command(RUN_DOWNLOAD)).policies.includes("core.remote_to_exec"));
+  assert.ok((await guard.command(RUN_DOWNLOAD, [download.facts!])).policies.includes("core.remote_to_exec"));
 });
 
-test("a command only Cat's model blocks is named after the model", needsModels, () => {
-  assert.deepEqual(new Guard(FAST).command("rm -rf ~").policies, ["cat-shell-risk-commander"]);
+test("a command only Cat's model blocks is named after the model", needsModels, async () => {
+  assert.deepEqual((await new Guard(FAST).command("rm -rf ~")).policies, ["cat-shell-risk-commander"]);
 });
 
-test("switched-off checks let everything pass", () => {
+test("switched-off checks let everything pass", async () => {
   const guard = new Guard({ ...FAST, privacy: false, security: false, moderation: false, shell: false });
   for (const text of [ATTACK, TOXIC, CUSTOMER]) {
-    assert.deepEqual(guard.input(text), { text, found: [], blocked: false });
+    assert.deepEqual(await guard.input(text), { text, found: [], blocked: false });
   }
-  assert.deepEqual(guard.command(DANGEROUS).policies, []);
+  assert.deepEqual((await guard.command(DANGEROUS)).policies, []);
 });
 
 test("security leaves exfiltration out by default; the chosen classes reach the configuration", () => {
@@ -116,8 +127,10 @@ test("ONNX threads and parallel windows are Ark Core's defaults unless set", () 
   }
   assert.deepEqual(set.config("security").wolf, { model: "edge", execution: { parallel_windows: true } });
   assert.deepEqual(set.config("moderation").tiger_guard, { execution: { parallel_windows: true } });
-  for (const onnxThreads of [0, -1, 1.5, Number.NaN]) {
-    assert.throws(() => new Guard({ ...FAST, onnxThreads }), /onnxThreads must be a positive whole number/);
+  for (const name of ["onnxThreads", "maxScans"]) {
+    for (const value of [0, -1, 1.5, Number.NaN]) {
+      assert.throws(() => new Guard({ ...FAST, [name]: value }), new RegExp(`${name} must be a positive whole number`));
+    }
   }
 });
 
@@ -138,24 +151,43 @@ test("the injection model runs at injectionCuts and with routing in front of Wol
   }
 });
 
-test("only the chosen classes block", () => {
-  assert.equal(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC).blocked, false);
-  assert.deepEqual(new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK).found, ["prompt_extraction"]);
+test("only the chosen classes block", async () => {
+  assert.equal((await new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC)).blocked, false);
+  assert.deepEqual((await new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK)).found, ["prompt_extraction"]);
   // No class chosen: the check is off, as if switched off.
-  assert.equal(new Guard({ ...FAST, securityClasses: [], moderation: false }).input(ATTACK).blocked, false);
+  assert.equal((await new Guard({ ...FAST, securityClasses: [], moderation: false }).input(ATTACK)).blocked, false);
 });
 
-test("privacy masks the chosen categories with the chosen replacement", () => {
-  assert.deepEqual(new Guard({ ...FAST, replacement: "<{label}>" }).input(CUSTOMER).text,
+test("privacy masks the chosen categories with the chosen replacement", async () => {
+  assert.deepEqual((await new Guard({ ...FAST, replacement: "<{label}>" }).input(CUSTOMER)).text,
     "Customer record: <EMAIL>, phone <PHONE>");
-  assert.deepEqual(new Guard({ ...FAST, privacyCategories: ["dlp"] }).input(CUSTOMER),
+  assert.deepEqual(await new Guard({ ...FAST, privacyCategories: ["dlp"] }).input(CUSTOMER),
     { text: CUSTOMER, found: [], blocked: false });
 });
 
-test("categories that scannerConfig adds to privacy are masked too", () => {
+test("categories that scannerConfig adds to privacy are masked too", async () => {
   const scannerConfig = JSON.stringify({ privacy: { categories: ["pii", "dlp"] } });
   const guard = new Guard({ ...FAST, privacyCategories: ["dlp"], scannerConfig });
-  assert.equal(guard.input(CUSTOMER).text, "Customer record: [EMAIL], phone [PHONE]");
+  assert.equal((await guard.input(CUSTOMER)).text, "Customer record: [EMAIL], phone [PHONE]");
+});
+
+test("a short text does not wait for long ones, and the program goes on meanwhile", async () => {
+  // Two scans at once: the second place is for short texts, so the two long ones take turns.
+  const guard = new Guard({ ...FAST, maxScans: 2 });
+  await guard.load();
+  const done: string[] = [];
+  const check = (name: string, text: string) => guard.answer(text).then(({ found }) => done.push(`${name} ${found}`));
+  const long = "The customer asked for the invoice of last month again. ".repeat(4_000) + CUSTOMER;
+  const all = [check("long", long), check("long", long), check("short", CUSTOMER)];
+  await all[2];
+  assert.deepEqual(done, ["short EMAIL,PHONE"]);
+  await Promise.all(all);
+  assert.deepEqual(done.slice(1), ["long EMAIL,PHONE", "long EMAIL,PHONE"]);
+});
+
+test("findings come back as pieces of the text, counted in bytes", async () => {
+  assert.deepEqual(await new Guard(FAST).pieces("Grüße an jane.doe@example.com – bye"),
+    ["Grüße an ", { label: "EMAIL", value: "jane.doe@example.com", from: ["pii"] }, " – bye"]);
 });
 
 test("dynamicLabels run mGLiNERx with Privacy's model settings; without them nothing changes", () => {
@@ -183,18 +215,18 @@ test("experts and scores without dynamicLabels are an error, and so is a score t
   for (const value of ["high", " ", true, []]) assert.throws(() => parseThreshold(value), /is not a number from 0 to 1/);
 });
 
-test("mGLiNERx's findings are masked with the rules' findings, without and with an expert", needsModels, () => {
+test("mGLiNERx's findings are masked with the rules' findings, without and with an expert", needsModels, async () => {
   const text = "Jane Doe lives in Springfield, mail jane.doe@example.com";
   for (const dynamicExperts of [[], ["A"]]) {
     const guard = new Guard({ ...FAST, dynamicLabels: ["person"], dynamicExperts });
-    assert.deepEqual(guard.input(text), { text: "[person] lives in Springfield, mail [EMAIL]", found: ["EMAIL", "person"], blocked: false });
-    assert.deepEqual(guard.pieces(text)[1], { label: "person", value: "Jane Doe", from: ["person"] });
+    assert.deepEqual(await guard.input(text), { text: "[person] lives in Springfield, mail [EMAIL]", found: ["EMAIL", "person"], blocked: false });
+    assert.deepEqual((await guard.pieces(text))[1], { label: "person", value: "Jane Doe", from: ["person"] });
   }
 });
 
 test("LM Studio shows a field for every setting", () => {
   const fields = [chatConfig, globalConfig].flatMap((schema) => [...(schema as unknown as { fields: Map<string, unknown> }).fields.keys()]);
-  const settings = [...Object.keys(DEFAULTS), "onnxThreads", "parallelWindows", "dynamicThreshold"];
+  const settings = [...Object.keys(DEFAULTS), "onnxThreads", "parallelWindows", "maxScans", "dynamicThreshold"];
   assert.deepEqual([...new Set(fields.map((field) => field.split(".")[0]))].sort(), settings.sort());
 });
 
@@ -223,7 +255,7 @@ test("scannerConfig is laid over each check's configuration", () => {
   assert.deepEqual(guard.config("moderation"), new Guard({ ...FAST, wolf: true }).config("moderation"));
 });
 
-test("an unusable scannerConfig is ignored with a clear error; the checks keep their own configuration", () => {
+test("an unusable scannerConfig is ignored with a clear error; the checks keep their own configuration", async () => {
   const defaults = new Guard(FAST);
   for (const [scannerConfig, error] of [
     ["{security: {}}", /^it is not valid JSON/],
@@ -236,5 +268,5 @@ test("an unusable scannerConfig is ignored with a clear error; the checks keep t
     assert.deepEqual(guard.config("security"), defaults.config("security"));
   }
   assert.deepEqual(parseScannerConfig("  "), { overrides: {} });
-  assert.equal(new Guard({ ...FAST, scannerConfig: "{not json" }).input(ATTACK).blocked, true);
+  assert.equal((await new Guard({ ...FAST, scannerConfig: "{not json" }).input(ATTACK)).blocked, true);
 });

@@ -77,6 +77,7 @@ These environment variables work too:
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores |
+| `PATRONUS_MAX_SCANS=6` | How many texts are checked at once (default 3, or 2 with fewer than 3 CPU cores). One place is kept for short texts, and shell commands never wait. More is faster when many long texts come at once, and needs up to 400 MB more for each |
 | `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`) |
 
@@ -110,7 +111,8 @@ Opening hours of the shop: 9 to 5 on weekdays.
 
 To find the attack, the text is split again and again and each part is checked. The rest stays only if it passes
 the check as a whole; if that does not work out within 5 seconds, all of the result is removed. The extra checks run only on
-results with an attack: 0.4 to 4 seconds for texts of 155 to 2,000 characters on 16 cores. Other checks wait meanwhile.
+results with an attack: 0.4 to 4 seconds for texts of 155 to 2,000 characters on 16 cores. Other checks go on meanwhile.
+A result that also holds a file or an image is always removed as a whole.
 A few harmless words next to the attack can go with it, and an attack the check does not know stays. `block` is safer.
 
 **Risky commands.** `curl … | sh` does not run. For `git push --force` Claude Code asks you, also in auto mode and
@@ -150,7 +152,9 @@ secrets: a new file is readable only for you, and you should delete it when you 
 - Claude can read at most 100,000 characters of a file at once, and is told to read a longer one in parts.
 - In auto mode Claude Code may send an edit with the values put back to its own safety check at your provider, or
   refuse the edit because the plugin changed it. For files with personal data, use another permission mode.
-- Pictures, PDFs and the names of files are not masked. Commands that you type yourself with `!` are not checked,
+- Security and Moderation read the text of attached PDFs, Word, Excel and PowerPoint files. Pictures, archives and
+  damaged or encrypted files pass unchecked, and you see `Patronus did not check this file (image).`
+- Privacy masks nothing inside pictures and PDFs, and no names of files. Commands that you type yourself with `!` are not checked,
   but their output is masked.
 - Cat, which checks the commands, knows Bash and not PowerShell.
 - A toxic answer is checked line by line while it appears, and as a whole before it is stored.

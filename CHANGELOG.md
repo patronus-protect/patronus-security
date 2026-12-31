@@ -11,6 +11,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- **Text of files (Ark Core):** `extract_file` (Node: `extractFile`) reads the text of Word, Excel,
+  PowerPoint, PDF and text files for a scan. For files that are not checked (damaged or encrypted
+  documents, images, archives, other binary files) it gives a note to show to the user.
 - **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
   finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
   the experts you load are read; without any, the shared span head scores every label. Each label
