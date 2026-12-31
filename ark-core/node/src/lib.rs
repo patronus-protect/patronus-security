@@ -6,7 +6,7 @@ use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
-    parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
+    narrowing, parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
     SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
@@ -92,6 +92,15 @@ pub struct RedactOptions {
     pub replacement: Option<String>,
 }
 
+/// Options of `Scanner.narrow`.
+#[napi(object)]
+pub struct NarrowOptions {
+    /// What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text.
+    pub replacement: Option<String>,
+    /// After this many milliseconds the parts not yet narrowed stay masked. Default 5000.
+    pub timeout_ms: Option<u32>,
+}
+
 /// A Core scanner. Building it loads the rules and models of its configuration (downloading
 /// missing models when the configuration allows it); build one per configuration and reuse it.
 #[napi]
@@ -156,6 +165,29 @@ impl Scanner {
             )
             .map_err(scan_error)?;
         serde_json::to_value(&report).map_err(|error| Error::from_reason(error.to_string()))
+    }
+
+    /// `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
+    /// checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
+    /// `null` when they cannot be told apart from the rest, or not in time: withhold the text.
+    #[napi(
+        ts_return_type = "{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null"
+    )]
+    pub fn narrow(&self, text: String, options: Option<NarrowOptions>) -> Result<Value> {
+        let mut narrow = narrowing::NarrowOptions::default();
+        if let Some(options) = options {
+            if let Some(replacement) = options.replacement {
+                narrow.replacement = replacement;
+            }
+            if let Some(ms) = options.timeout_ms {
+                narrow.timeout = Duration::from_millis(ms.into());
+            }
+        }
+        let narrowed = self
+            .lock()?
+            .narrow_attacks(&text, &narrow)
+            .map_err(scan_error)?;
+        serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
     }
 
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.

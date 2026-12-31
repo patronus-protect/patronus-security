@@ -28,6 +28,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `scan_with_dynamic_pii` in Rust, `scan(text, dynamic_pii=...)` in Python and
   `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
   `experts`, `threshold` and `label_thresholds`.
+- **Remove only the attack from a text (Ark Core):** `Scanner::narrow_attacks` in Rust, `Scanner.narrow`
+  in Python and Node. For a text a scan flagged, it returns the text with only the attack replaced by
+  `[REMOVED]`. It splits the text again and again and scans the parts, L1 to L3, and gives a part back
+  only once the whole remaining text scans clean. When that is not possible, or not in time, there is
+  no result, and the caller withholds the text. It costs further scans, at most 96 per text and 5
+  seconds by default; scans without it cost nothing more.
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
