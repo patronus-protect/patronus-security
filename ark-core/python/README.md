@@ -455,10 +455,8 @@ timed out: scan deadline exceeded
   `GatedOffError`. Never a partial report. `max_findings` limits evidence spans the same way.
 - The first scan in a new process prepares shared rule tables and takes longer; give it a
   generous budget.
-- Calls release the GIL and run on the calling thread. One scanner serves one call at a time;
-  simultaneous calls wait their turn. A `ScanControl` is checked before that wait and again when
-  the scan starts, not during the wait: a deadline that passes while a call waits raises
-  `DeadlineExceededError` once the scanner is free. Use a pool of scanners for parallel work.
+- Calls release the GIL and run on the calling thread. Threads can use one scanner at once; only
+  `reload_shell` and `reload_tool` wait for the running calls and hold new ones back.
 - A `Scanner` pickles as its config, for `multiprocessing` and the like: unpickling builds a new
   scanner from that config, loading its models again.
 - `ScannerConfig`, `WolfConfig`, `ShellConfig`, `ShellVerdict`, `ToolConfig`, `ToolCall`,

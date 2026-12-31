@@ -97,7 +97,7 @@ fn main() -> Result<(), String> {
         serde_json::from_value(scanner_config).map_err(|e| e.to_string())?;
     config.categories = modules();
     let gates = config.gates.clone();
-    let mut scanner = Scanner::new(config).map_err(|e| e.to_string())?;
+    let scanner = Scanner::new(config).map_err(|e| e.to_string())?;
     let modules = modules();
     let engine = NativeEngine::new(&modules);
     engine.prepare(&gates);

@@ -310,7 +310,8 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { Scanner, redact } = nativeBinding
+const { Scanner, setMaxConcurrentScans, redact } = nativeBinding
 
 module.exports.Scanner = Scanner
+module.exports.setMaxConcurrentScans = setMaxConcurrentScans
 module.exports.redact = redact

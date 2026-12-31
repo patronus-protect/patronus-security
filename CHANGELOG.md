@@ -32,8 +32,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
 
+- **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
+  run on threads of their own, so the event loop goes on and several texts are scanned at once.
+  `setMaxConcurrentScans` limits how many; one place is kept for short texts.
+
 ### Changed
 
+- **Parallel scans with one scanner (Ark Core):** `Scanner::scan` and its variants take `&self`, and
+  the Python and Node scanners no longer run one call at a time. Threads scan with one scanner at
+  once, so a long text no longer holds up a short one or a shell command.
 - **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
