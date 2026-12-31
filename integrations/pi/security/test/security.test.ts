@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, eventLog, hold, limits } from "../../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, hold, limits } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -35,6 +35,17 @@ test("a model that fails to load is logged; the first check tries again and with
   await emit("session_start");
   assert.equal((await emit("tool_result", result("README"))).isError, true);
   assert.ok(notes[0].includes("could not load its models yet (model missing)"), notes[0]);
+});
+
+test("an image passes with a note; a binary file read as text and a file with an attack do not pass as fine", async () => {
+  const { emit, notes } = setup();
+  const image = (text: string) => ({ type: "image", data: base64(text), mimeType: "image/png" });
+  const read = (...content: object[]) => emit("tool_result", { toolName: "read", content });
+  assert.equal(await read(image("PNG")), undefined);
+  assert.equal(await read({ type: "text", text: "PNG ATTACK" }), undefined);
+  assert.deepEqual(notes, [IMAGE_NOTE, IMAGE_NOTE]);
+  assert.match(JSON.stringify(await read(image("ATTACK"))), /removed this tool result/);
+  assert.equal((await emit("input", { text: "Look.", images: [image("ATTACK")] })).action, "handled");
 });
 
 test("a shell command and a short text do not wait for the check of a long tool result", async () => {

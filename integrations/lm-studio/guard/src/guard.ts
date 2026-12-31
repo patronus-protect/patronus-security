@@ -2,7 +2,7 @@
 // What Patronus Guard checks, without LM Studio: one scanner per check, built once per configuration.
 import { availableParallelism } from "node:os";
 
-import { Scanner, redact, setMaxConcurrentScans } from "@patronus-protect/ark-core";
+import { Scanner, extractFile, redact, setMaxConcurrentScans, undecodableNote } from "@patronus-protect/ark-core";
 
 export interface Settings {
   privacy: boolean;
@@ -178,8 +178,11 @@ export class Guard {
   /** Why the `scannerConfig` setting is ignored; unset when it is used. */
   readonly configError?: string;
   private readonly overrides: Partial<Record<Check, Config>>;
+  private readonly notify: (note: string) => void;
 
-  constructor(settings: Partial<Settings> = {}) {
+  /** `notify` gets a sentence for the user about each file that passes unchecked, such as an image. */
+  constructor(settings: Partial<Settings> = {}, notify: (note: string) => void = console.warn) {
+    this.notify = notify;
     this.settings = { ...DEFAULTS, ...settings };
     for (const name of ["onnxThreads", "maxScans"] as const) {
       const value = this.settings[name];
@@ -294,13 +297,17 @@ export class Guard {
     return { text: found.length ? redact(text, report, options) : text, found, blocked: false };
   }
 
-  /** Withhold the text if a check finds something, else mask its personal data and secrets. */
-  private async check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Promise<Checked> {
-    for (const name of checks) {
-      if (!this.on(name)) continue;
-      const scores = await this.detected(name, text);
-      if (scores.length) return { text, found: scores.map((s) => s.category), blocked: true, scores };
+  /** Withhold the text if a check finds something in it or in its files, else mask its personal data and secrets. */
+  private async check(text: string, checks: ("security" | "moderation")[], privacy: boolean, files: Buffer[] = []): Promise<Checked> {
+    const on = checks.filter((name) => this.on(name));
+    const garbled = on.length ? undecodableNote(text) : null;
+    const read = [garbled ? { note: garbled } : { text }, ...(on.length ? await Promise.all(files.map((file) => extractFile(file))) : [])];
+    const texts = read.flatMap((file) => file.text || []);
+    for (const name of on) {
+      const scores = (await Promise.all(texts.map((part) => this.detected(name, part)))).flat();
+      if (scores.length) return { text, found: [...new Set(scores.map((s) => s.category))], blocked: true, scores };
     }
+    for (const note of new Set(read.flatMap((file) => file.note ?? []))) this.notify(note);
     return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
   }
 
@@ -329,14 +336,14 @@ export class Guard {
     return [...pieces, bytes.toString("utf8", end)];
   }
 
-  /** A user message, before the model reads it. */
-  input(text: string): Promise<Checked> {
-    return this.check(text, ["security", "moderation"], true);
+  /** A user message, before the model reads it, with the files attached to it. Privacy cannot mask inside a file. */
+  input(text: string, files?: Buffer[]): Promise<Checked> {
+    return this.check(text, ["security", "moderation"], true, files);
   }
 
-  /** A tool result, before the model reads it. Moderation is for what people write, not for tools. */
-  toolResult(text: string): Promise<Checked> {
-    return this.check(text, ["security"], true);
+  /** A tool result, before the model reads it, with its files. Moderation is for what people write, not for tools. */
+  toolResult(text: string, files?: Buffer[]): Promise<Checked> {
+    return this.check(text, ["security"], true, files);
   }
 
   /** The model's answer, before the user reads it. */

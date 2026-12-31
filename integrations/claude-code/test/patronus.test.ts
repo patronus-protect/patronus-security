@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, eventLog, same } from "../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 const { optionName, patronus } = await import("../src/patronus.ts");
@@ -91,6 +91,22 @@ test("an attack in a tool result or an attached file is replaced", async () => {
   assert.match((await row("attachment", text("ATTACK"), { name: "file" }))[0].text, NOTE);
   // Skills and CLAUDE.md are instructions on purpose.
   assert.deepEqual(await row("attachment", text("ATTACK"), { name: "instructions" }), text("ATTACK"));
+});
+
+test("a file is checked for attacks, and an image passes with a note", async () => {
+  const file = (data: string, type = "document") => ({ type, source: { type: "base64", data: base64(data) } });
+  for (const [door, withheld] of [["prompt", /blocked this message \(injection\)/], ["tool-result", /removed this tool result/]] as const) {
+    const { row, toasts } = claudeCode();
+    const content = (block: object) => (door === "prompt" ? [...text("Look."), block] : result([...text("page 1"), block]));
+    assert.deepEqual(await row(door, content(file("fine"))), content(file("fine")));
+    assert.deepEqual(toasts, []);
+    assert.deepEqual(await row(door, content(file("PNG", "image"))), content(file("PNG", "image")));
+    assert.deepEqual(toasts, [IMAGE_NOTE]);
+    const blocked = await row(door, content(file("ATTACK")));
+    assert.match(blocked[0].text ?? blocked[0].content, withheld);
+    assert.ok(!JSON.stringify(blocked).includes(base64("ATTACK")));
+  }
+  assert.match((await claudeCode().row("prompt", [file("TOXIC")]))[0].text, /Moderation blocked this message/);
 });
 
 test("a toxic answer is replaced in the conversation and on the screen; tool calls stay", async () => {

@@ -63,7 +63,9 @@ Each package has its options in its README. These environment variables apply to
 
 List Security and Moderation before Privacy, as above: they then check your text before it is masked.
 
-Attached text files are checked in both. Images and other files are not read.
+Attached text files are checked in both. Security and Moderation also read the text of attached PDFs, Word, Excel
+and PowerPoint files. Images, archives and damaged or encrypted files pass unchecked, and you see
+`Patronus did not check this file (image).` Privacy masks nothing inside such files.
 
 ## Compared with other plugins
 

@@ -2,7 +2,7 @@
 // What the three Patronus Pi packages share beyond ../../common/agent.ts: flags, session start and messages.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { Checker, NOTE, OPTIONS, type Check, type Choices, type Host } from "./agent.ts";
+import { Checker, NOTE, OPTIONS, filesOf, type Check, type Choices, type Host } from "./agent.ts";
 import type { Guard } from "./guard.ts";
 
 const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
@@ -44,7 +44,7 @@ export class Patronus {
   /** Blocks a user message the check finds something in; Pi then never sends it. */
   guardInput(): void {
     this.pi.on("input", (event, ctx) => this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
-      const checked = await guard.input(event.text);
+      const checked = await guard.input(event.text, filesOf(event.images));
       if (!checked.blocked) return { action: "continue" };
       hostOf(ctx).notify(NOTE.input(this.checker.name, checked.found), "warning");
       return { action: "handled" };

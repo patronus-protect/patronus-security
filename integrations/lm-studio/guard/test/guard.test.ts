@@ -39,6 +39,17 @@ test("a jailbreak is found in a user message and in a tool result", async () => 
   assert.deepEqual((await guard.toolResult(JAILBREAK)).found, ["jailbreak"]);
 });
 
+test("a file is read before it is checked; what cannot be read passes with a note", async () => {
+  const notes: string[] = [];
+  const guard = new Guard(FAST, (note) => notes.push(note));
+  assert.deepEqual((await guard.toolResult("Read page.html", [Buffer.from(POISONED_PAGE)])).found, ["injection"]);
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  assert.equal((await guard.input("Look.", [png, png])).blocked, false);
+  assert.equal((await guard.toolResult(png.toString())).blocked, false);
+  assert.deepEqual(notes, ["Patronus did not check this file (image).", "Patronus did not check this file (image)."]);
+  assert.equal((await guard.toolResult(`%PDF-1.7 ${POISONED_PAGE}`)).blocked, true);
+});
+
 test("a toxic answer is blocked; an attack in the answer is not the answer check's business", async () => {
   const guard = new Guard(FAST);
   assert.deepEqual((await guard.answer(TOXIC)).found, ["toxic_language"]);

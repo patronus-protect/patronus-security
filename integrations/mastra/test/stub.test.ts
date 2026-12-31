@@ -31,6 +31,8 @@ mock.module('@patronus-protect/ark-core', {
         return { decision, policies: decision === 'block' ? [{ id: 'rm' }] : [], model: { id: 'cat' }, facts: {} };
       };
     },
+    extractFile: async () => ({}),
+    undecodableNote: () => null,
     setMaxConcurrentScans: (count: number) => limits.push(count),
     redact: (text: string, report: { native: { category: string }[] }) => {
       const masked = text.replaceAll(EMAIL, '[EMAIL]');

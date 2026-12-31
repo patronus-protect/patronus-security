@@ -30,6 +30,18 @@ export const NOTE = {
 export const textOf = (content: Content): string =>
   typeof content === "string" ? content : content.flatMap((p) => (p.type === "text" && p.text ? [p.text] : [])).join("\n");
 
+/**
+ * The files in a message's content or a tool result, as the agents spell them: Base64 in `data` or
+ * `source.data`, or a `data:` URL in `url` or `uri`.
+ */
+export function filesOf(content: unknown): Buffer[] {
+  if (Array.isArray(content)) return content.flatMap(filesOf);
+  if (!content || typeof content !== "object") return [];
+  const { content: inner, source, data = source?.data, uri, url = uri } = content as Record<string, any>;
+  const base64 = typeof data === "string" ? data : typeof url === "string" ? /^data:[^,]*;base64,(.*)$/s.exec(url)?.[1] : undefined;
+  return [...(base64 ? [Buffer.from(base64, source?.type === "text" ? "utf8" : "base64")] : []), ...filesOf(inner)];
+}
+
 /** `value` with `mask` applied to every string in it, except under the keys `keep`. */
 export const maskStrings = (value: unknown, mask: (text: string) => string, keep?: Set<string>): unknown =>
   typeof value === "string" ? mask(value)
@@ -419,7 +431,7 @@ export class Checker {
       download: process.env.PATRONUS_OFFLINE !== "1", ...this.speed(host) };
     const { error } = parseScannerConfig(settings.scannerConfig ?? "");
     if (error) host.notify(`Patronus ${this.name} ignores PATRONUS_SCANNER_CONFIG: ${error}.`, "warning");
-    const guard = new Guard(settings);
+    const guard = new Guard(settings, (note) => host.notify(note, "warning"));
     const { PATRONUS_EVENT_LOG: path } = process.env;
     return path ? logged(guard, path, this.check, host) : guard;
   }
