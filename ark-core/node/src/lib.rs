@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Node binding of Patronus Ark Core, with the API of the Python binding: a `Scanner` with `scan`,
 //! `shellVerdict` and `toolVerdict`, and `redact`. Reports and verdicts are plain objects.
-use napi::bindgen_prelude::*;
+mod lanes;
+
+use napi::{bindgen_prelude::*, JsObject};
 use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
@@ -10,7 +12,7 @@ use patronus_ark_core::{
     SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 fn invalid(message: impl std::fmt::Display) -> Error {
     Error::new(Status::InvalidArg, message.to_string())
@@ -89,53 +91,58 @@ pub struct RedactOptions {
     pub replacement: Option<String>,
 }
 
+/// A text up to this many bytes, about one window of the models, counts as short.
+const SHORT_BYTES: usize = 2048;
+
 /// A Core scanner. Building it loads the rules and models of its configuration (downloading
 /// missing models when the configuration allows it); build one per configuration and reuse it.
 #[napi]
 pub struct Scanner {
-    inner: CoreScanner,
+    inner: Arc<CoreScanner>,
 }
 
-#[napi]
 impl Scanner {
-    /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
-    #[napi(constructor)]
-    pub fn new(config: Option<Value>) -> Result<Self> {
+    fn build(config: Option<Value>) -> Result<Self> {
         let config = match config {
             Some(config) => serde_json::from_value(config).map_err(invalid)?,
             None => Default::default(),
         };
         Ok(Self {
-            inner: CoreScanner::warmup(config).map_err(scan_error)?,
+            inner: Arc::new(CoreScanner::warmup(config).map_err(scan_error)?),
         })
     }
+}
 
-    /// The scan report of `text`.
-    #[napi]
-    pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
-        let options = options.unwrap_or(ScanOptions {
-            categories: None,
-            timeout_ms: None,
-            metadata: None,
-            dynamic_pii: None,
-        });
-        let dynamic_pii: Option<DynamicPiiRequestConfig> = options
-            .dynamic_pii
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(invalid)?;
-        let categories: Option<Vec<SecurityCategory>> = options
-            .categories
-            .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
-            .transpose()?;
-        let control = match options.timeout_ms {
-            Some(ms) => {
-                ScanControl::with_timeout(Duration::from_millis(ms.into())).map_err(scan_error)?
-            }
-            None => ScanControl::default(),
-        };
-        let report = self
-            .inner
+/// The scan of `text`, ready to run; its time limit counts from now.
+fn scan_of(
+    scanner: &Arc<CoreScanner>,
+    text: String,
+    options: Option<ScanOptions>,
+) -> Result<impl FnOnce() -> Result<Value> + Send + 'static> {
+    let options = options.unwrap_or(ScanOptions {
+        categories: None,
+        timeout_ms: None,
+        metadata: None,
+        dynamic_pii: None,
+    });
+    let dynamic_pii: Option<DynamicPiiRequestConfig> = options
+        .dynamic_pii
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(invalid)?;
+    let categories: Option<Vec<SecurityCategory>> = options
+        .categories
+        .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
+        .transpose()?;
+    let control = match options.timeout_ms {
+        Some(ms) => {
+            ScanControl::with_timeout(Duration::from_millis(ms.into())).map_err(scan_error)?
+        }
+        None => ScanControl::default(),
+    };
+    let scanner = Arc::clone(scanner);
+    Ok(move || {
+        let report = scanner
             .scan_with_dynamic_pii(
                 &text,
                 categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
@@ -145,6 +152,48 @@ impl Scanner {
             )
             .map_err(scan_error)?;
         serde_json::to_value(&report).map_err(|error| Error::from_reason(error.to_string()))
+    })
+}
+
+/// How many async calls (`Scanner.load`, `scanAsync`) run at once in this process; the others
+/// wait, oldest first. Default: one per CPU core, at least 2. From 2 on, one place is kept for
+/// texts of up to 2,048 bytes.
+#[napi]
+pub fn set_max_concurrent_scans(count: u32) {
+    lanes::set_limit(count as usize);
+}
+
+#[napi]
+impl Scanner {
+    /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
+    #[napi(constructor)]
+    pub fn new(config: Option<Value>) -> Result<Self> {
+        Self::build(config)
+    }
+
+    /// `new Scanner(config)` on a thread of its own: the event loop goes on while models load.
+    #[napi(ts_return_type = "Promise<Scanner>")]
+    pub fn load(env: Env, config: Option<Value>) -> Result<JsObject> {
+        lanes::run(&env, true, || Self::build(config))
+    }
+
+    /// The scan report of `text`.
+    #[napi]
+    pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
+        scan_of(&self.inner, text, options)?()
+    }
+
+    /// `scan` on a thread of its own: several texts are scanned at once, and the event loop goes
+    /// on. `timeoutMs` includes the wait for a free place.
+    #[napi(ts_return_type = "Promise<any>")]
+    pub fn scan_async(
+        &self,
+        env: Env,
+        text: String,
+        options: Option<ScanOptions>,
+    ) -> Result<JsObject> {
+        let long = text.len() > SHORT_BYTES;
+        lanes::run(&env, long, scan_of(&self.inner, text, options)?)
     }
 
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.

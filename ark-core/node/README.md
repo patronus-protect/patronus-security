@@ -60,9 +60,11 @@ once per model folder (`cache_root`).
 |---|---|
 | `new Scanner(config?)` | builds a scanner from a Core configuration (the Python package's `ScannerConfig`); loads rules and models once, so build one per configuration and reuse it |
 | `scanner.scan(text, { categories?, timeoutMs?, metadata? })` | the scan report; `metadata` is read by the conditional gates |
+| `Scanner.load(config?)`, `scanner.scanAsync(text, options?)` | promises of the same, on threads of their own: the event loop goes on, and several texts are scanned at once |
+| `setMaxConcurrentScans(count)` | how many of these run at once in the process; default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048 bytes, so they do not wait for documents |
 | `scanner.shellVerdict(command, { cwd?, home?, repoRoot?, dialect?, priorFacts?, withFacts? })` | Cat's verdict: `allow`, `ask` or `block`, with the policies |
 | `scanner.toolVerdict(call, { prior?, knownTargets? })` | Husky's verdict on a tool call |
 | `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default; `pii`, `dlp` and `dynamic_pii` unless `categories` names others (`dynamic_pii` and `dynamic-pii` both work) |
 
-All calls are synchronous and run on the calling thread. A bad configuration or option throws an
+All other calls are synchronous and run on the calling thread. A bad configuration or option throws an
 error with `code` `"InvalidArg"`.

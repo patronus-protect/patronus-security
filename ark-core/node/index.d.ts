@@ -45,6 +45,12 @@ export interface RedactOptions {
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */
   replacement?: string
 }
+/**
+ * How many async calls (`Scanner.load`, `scanAsync`) run at once in this process; the others
+ * wait, oldest first. Default: one per CPU core, at least 2. From 2 on, one place is kept for
+ * texts of up to 2,048 bytes.
+ */
+export declare function setMaxConcurrentScans(count: number): void
 /** `text` with the findings of `report` (from scanning exactly `text`) replaced. */
 export declare function redact(text: string, report: any, options?: RedactOptions | undefined | null): string
 /**
@@ -54,8 +60,15 @@ export declare function redact(text: string, report: any, options?: RedactOption
 export declare class Scanner {
   /** `config` is a Core scanner configuration, as in Python; unset: the defaults. */
   constructor(config?: any | undefined | null)
+  /** `new Scanner(config)` on a thread of its own: the event loop goes on while models load. */
+  static load(config?: any | undefined | null): Promise<Scanner>
   /** The scan report of `text`. */
   scan(text: string, options?: ScanOptions | undefined | null): any
+  /**
+   * `scan` on a thread of its own: several texts are scanned at once, and the event loop goes
+   * on. `timeoutMs` includes the wait for a free place.
+   */
+  scanAsync(text: string, options?: ScanOptions | undefined | null): Promise<any>
   /** Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`. */
   shellVerdict(command: string, options?: ShellOptions | undefined | null): any
   /**

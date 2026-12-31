@@ -32,6 +32,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
 
+- **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
+  run on threads of their own, so the event loop goes on and several texts are scanned at once.
+  `setMaxConcurrentScans` limits how many; one place is kept for short texts.
+
 ### Changed
 
 - **Parallel scans with one scanner (Ark Core):** `Scanner::scan` and its variants take `&self`, and
