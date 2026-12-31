@@ -113,12 +113,12 @@ impl Scanner {
     }
 }
 
-/// The scan of `text`, ready to run; its time limit counts from now.
+/// The scan of `text`, ready to run, and what stops it; its time limit counts from now.
 fn scan_of(
     scanner: &Arc<CoreScanner>,
     text: String,
     options: Option<ScanOptions>,
-) -> Result<impl FnOnce() -> Result<Value> + Send + 'static> {
+) -> Result<(ScanControl, impl FnOnce() -> Result<Value> + Send + 'static)> {
     let options = options.unwrap_or(ScanOptions {
         categories: None,
         timeout_ms: None,
@@ -141,7 +141,8 @@ fn scan_of(
         None => ScanControl::default(),
     };
     let scanner = Arc::clone(scanner);
-    Ok(move || {
+    let stop = control.clone();
+    let scan = move || {
         let report = scanner
             .scan_with_dynamic_pii(
                 &text,
@@ -152,7 +153,8 @@ fn scan_of(
             )
             .map_err(scan_error)?;
         serde_json::to_value(&report).map_err(|error| Error::from_reason(error.to_string()))
-    })
+    };
+    Ok((stop, scan))
 }
 
 /// How many async calls (`Scanner.load`, `scanAsync`) run at once in this process; the others
@@ -174,13 +176,14 @@ impl Scanner {
     /// `new Scanner(config)` on a thread of its own: the event loop goes on while models load.
     #[napi(ts_return_type = "Promise<Scanner>")]
     pub fn load(env: Env, config: Option<Value>) -> Result<JsObject> {
-        lanes::run(&env, true, || Self::build(config))
+        lanes::run(&env, true, ScanControl::default(), || Self::build(config))
     }
 
     /// The scan report of `text`.
     #[napi]
     pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
-        scan_of(&self.inner, text, options)?()
+        let (_, scan) = scan_of(&self.inner, text, options)?;
+        scan()
     }
 
     /// `scan` on a thread of its own: several texts are scanned at once, and the event loop goes
@@ -193,7 +196,8 @@ impl Scanner {
         options: Option<ScanOptions>,
     ) -> Result<JsObject> {
         let long = text.len() > SHORT_BYTES;
-        lanes::run(&env, long, scan_of(&self.inner, text, options)?)
+        let (control, scan) = scan_of(&self.inner, text, options)?;
+        lanes::run(&env, long, control, scan)
     }
 
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
