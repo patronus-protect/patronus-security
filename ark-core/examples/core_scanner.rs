@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // 2. Build once: downloads missing assets, verifies them, loads Wolf and Cat.
-    let mut scanner = Scanner::warmup(ScannerConfig {
+    let scanner = Scanner::warmup(ScannerConfig {
         download: DownloadPolicy::Missing,
         ..config
     })?;

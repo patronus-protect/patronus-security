@@ -10,10 +10,7 @@ use patronus_ark_core::{
     SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
-use std::{
-    sync::{Mutex, MutexGuard},
-    time::Duration,
-};
+use std::time::Duration;
 
 fn invalid(message: impl std::fmt::Display) -> Error {
     Error::new(Status::InvalidArg, message.to_string())
@@ -96,15 +93,7 @@ pub struct RedactOptions {
 /// missing models when the configuration allows it); build one per configuration and reuse it.
 #[napi]
 pub struct Scanner {
-    inner: Mutex<CoreScanner>,
-}
-
-impl Scanner {
-    fn lock(&self) -> Result<MutexGuard<'_, CoreScanner>> {
-        self.inner
-            .lock()
-            .map_err(|_| Error::from_reason("scanner is unusable: an earlier call panicked"))
-    }
+    inner: CoreScanner,
 }
 
 #[napi]
@@ -117,7 +106,7 @@ impl Scanner {
             None => Default::default(),
         };
         Ok(Self {
-            inner: Mutex::new(CoreScanner::warmup(config).map_err(scan_error)?),
+            inner: CoreScanner::warmup(config).map_err(scan_error)?,
         })
     }
 
@@ -146,7 +135,7 @@ impl Scanner {
             None => ScanControl::default(),
         };
         let report = self
-            .lock()?
+            .inner
             .scan_with_dynamic_pii(
                 &text,
                 categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
@@ -183,8 +172,7 @@ impl Scanner {
             dialect: options.dialect,
         };
         let verdict = self
-            .lock()
-            .map_err(coded)?
+            .inner
             .shell_verdict(&command, Some(&context), &prior)
             .map_err(verdict_error)?;
         serde_json::from_str(&verdict.to_json_string(options.with_facts.unwrap_or(false)))
@@ -206,8 +194,7 @@ impl Scanner {
         let prior = parse_each(&prior_facts, "prior", ToolFacts::from_json)
             .map_err(|error| coded(invalid(error)))?;
         let assessment = self
-            .lock()
-            .map_err(coded)?
+            .inner
             .tool_verdict(&call, &prior, &options.known_targets.unwrap_or_default())
             .map_err(verdict_error)?;
         Ok(assessment.to_json())

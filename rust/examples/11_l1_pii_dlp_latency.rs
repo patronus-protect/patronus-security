@@ -146,7 +146,7 @@ fn round() -> Result<BTreeMap<String, Vec<f64>>, Box<dyn std::error::Error>> {
             "categories": categories,
             "max_level": "L1",
         }))?;
-        let mut scanner = Scanner::new(config)?;
+        let scanner = Scanner::new(config)?;
         for (size_name, size, samples) in SIZES {
             let input = text(group, size);
             for _ in 0..5 {
