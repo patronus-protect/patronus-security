@@ -19,24 +19,11 @@ const MIN_WORDS: usize = 8;
 /// on each side: what an instruction asks for often looks harmless alone.
 const SENTENCE_WORDS: usize = 32;
 
-/// How [`crate::Scanner::narrow_attacks`] masks, and how long it may take.
-#[derive(Debug, Clone)]
-pub struct NarrowOptions {
-    /// What stands in place of a masked part. It is scanned with the text, so
-    /// it must not look like an attack itself.
-    pub replacement: String,
-    /// When it is over, the parts not yet narrowed stay masked.
-    pub timeout: Duration,
-}
-
-impl Default for NarrowOptions {
-    fn default() -> Self {
-        Self {
-            replacement: "[REMOVED]".into(),
-            timeout: Duration::from_secs(5),
-        }
-    }
-}
+/// What stands in place of an attack unless the caller names something else.
+/// It is scanned with the text, so it must not look like an attack itself.
+pub const REPLACEMENT: &str = "[REMOVED]";
+/// How long narrowing one text may take unless the caller sets a limit.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A text without its attacks.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

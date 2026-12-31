@@ -3,7 +3,7 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
-    narrowing::NarrowOptions,
+    narrowing,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
     Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
@@ -15,13 +15,13 @@ use pyo3::{
 };
 use serde::de::DeserializeOwned;
 use std::{
-    sync::{Mutex, MutexGuard},
+    sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::Duration,
 };
 
 /// `error` as the class `patronus_ark_core.errors` maps its `kind` to, the
 /// mapping Ark's bindings raise through as well. It takes the GIL itself, so
-/// it also runs inside `allow_threads`: every `Scanner::lock` waits with the
+/// it also runs inside `allow_threads`: every wait for a `Scanner` runs with the
 /// GIL released, so no GIL holder waits for a lock held here.
 fn scan_error(error: ScanError) -> PyErr {
     Python::with_gil(|py| {
@@ -102,19 +102,26 @@ impl ScanControl {
 
 #[pyclass(module = "patronus_ark_core")]
 struct Scanner {
-    inner: Mutex<CoreScanner>,
+    inner: RwLock<CoreScanner>,
     /// The config the scanner was built from, as JSON; `__reduce__` pickles it.
     config: Option<String>,
 }
 
 impl Scanner {
-    /// Wait until no other call uses the scanner: simultaneous calls queue up
-    /// (the GIL is released while they wait) instead of failing.
-    fn lock(&self) -> PyResult<MutexGuard<'_, CoreScanner>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyRuntimeError::new_err("scanner is unusable: an earlier call panicked"))
+    /// The scanner for a call; calls run at once, except during a reload. The
+    /// GIL must be released: see [`scan_error`].
+    fn read(&self) -> PyResult<RwLockReadGuard<'_, CoreScanner>> {
+        self.inner.read().map_err(|_| unusable())
     }
+
+    /// The scanner for a reload, once no call uses it.
+    fn write(&self) -> PyResult<RwLockWriteGuard<'_, CoreScanner>> {
+        self.inner.write().map_err(|_| unusable())
+    }
+}
+
+fn unusable() -> PyErr {
+    PyRuntimeError::new_err("scanner is unusable: an earlier reload panicked")
 }
 
 #[pymethods]
@@ -128,7 +135,7 @@ impl Scanner {
             .allow_threads(move || CoreScanner::warmup(config))
             .map_err(scan_error)?;
         Ok(Self {
-            inner: Mutex::new(scanner),
+            inner: RwLock::new(scanner),
             config: text,
         })
     }
@@ -173,7 +180,7 @@ impl Scanner {
         let control = control.map(|c| c.inner.clone()).unwrap_or_default();
         let output = py.allow_threads(move || {
             control.check().map_err(scan_error)?;
-            let mut scanner = self.lock()?;
+            let scanner = self.read()?;
             let report = scanner
                 .scan_with_dynamic_pii(
                     &text,
@@ -200,18 +207,11 @@ impl Scanner {
         replacement: Option<String>,
         timeout_ms: Option<u64>,
     ) -> PyResult<PyObject> {
-        let mut options = NarrowOptions::default();
-        if let Some(replacement) = replacement {
-            options.replacement = replacement;
-        }
-        if let Some(ms) = timeout_ms {
-            options.timeout = Duration::from_millis(ms);
-        }
+        let timeout = timeout_ms.map_or(narrowing::TIMEOUT, Duration::from_millis);
+        let control = Control::with_timeout(timeout).map_err(scan_error)?;
         let output = py.allow_threads(move || {
-            let narrowed = self
-                .lock()?
-                .narrow_attacks(&text, &options)
-                .map_err(scan_error)?;
+            let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
+            let narrowed = self.read()?.narrow_attacks(&text, replacement, &control);
             serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
         })?;
         Ok(py
@@ -225,7 +225,7 @@ impl Scanner {
     /// a refused `shell` leaves the scanner unchanged.
     fn reload_shell(&self, py: Python<'_>, shell: &Bound<'_, PyDict>) -> PyResult<()> {
         let shell: ShellConfig = self::config(py, Some(shell.as_any()))?;
-        py.allow_threads(|| self.lock()?.reload_shell(shell).map_err(scan_error))
+        py.allow_threads(|| self.write()?.reload_shell(shell).map_err(scan_error))
     }
 
     /// Replace Husky's user policies at runtime with those of `tool`, a
@@ -233,7 +233,7 @@ impl Scanner {
     /// `tool` leaves the scanner unchanged.
     fn reload_tool(&self, py: Python<'_>, tool: &Bound<'_, PyDict>) -> PyResult<()> {
         let tool: ToolConfig = self::config(py, Some(tool.as_any()))?;
-        py.allow_threads(|| self.lock()?.reload_tool(tool).map_err(scan_error))
+        py.allow_threads(|| self.write()?.reload_tool(tool).map_err(scan_error))
     }
 
     #[pyo3(signature = (command, *, cwd=None, home=None, repo_root=None, dialect=None, prior_facts=None, with_facts=false))]
@@ -259,7 +259,7 @@ impl Scanner {
         let output = py.allow_threads(move || {
             let prior_facts = parse_each(&prior, "prior_facts", Facts::from_json)
                 .map_err(PyValueError::new_err)?;
-            let scanner = self.lock()?;
+            let scanner = self.read()?;
             let verdict = scanner
                 .shell_verdict(&command, Some(&context), &prior_facts)
                 .map_err(scan_error)?;
@@ -308,7 +308,7 @@ impl Scanner {
                 .map_err(|error| PyValueError::new_err(format!("call: {error}")))?;
             let prior_facts = parse_each(&prior, "prior_facts", ToolFacts::from_json)
                 .map_err(PyValueError::new_err)?;
-            let scanner = self.lock()?;
+            let scanner = self.read()?;
             let assessment = scanner
                 .tool_verdict(&call, &prior_facts, &known_targets)
                 .map_err(scan_error)?;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Node binding of Patronus Ark Core, with the API of the Python binding: a `Scanner` with `scan`,
 //! `shellVerdict` and `toolVerdict`, and `redact`. Reports and verdicts are plain objects.
-use napi::bindgen_prelude::*;
+mod lanes;
+
+use napi::{bindgen_prelude::*, JsObject};
 use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
@@ -10,10 +12,7 @@ use patronus_ark_core::{
     SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
-use std::{
-    sync::{Mutex, MutexGuard},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 fn invalid(message: impl std::fmt::Display) -> Error {
     Error::new(Status::InvalidArg, message.to_string())
@@ -100,62 +99,59 @@ pub struct NarrowOptions {
     /// After this many milliseconds the parts not yet narrowed stay masked. Default 5000.
     pub timeout_ms: Option<u32>,
 }
+/// A text up to this many bytes, about one window of the models, counts as short.
+const SHORT_BYTES: usize = 2048;
 
 /// A Core scanner. Building it loads the rules and models of its configuration (downloading
 /// missing models when the configuration allows it); build one per configuration and reuse it.
 #[napi]
 pub struct Scanner {
-    inner: Mutex<CoreScanner>,
+    inner: Arc<CoreScanner>,
 }
 
 impl Scanner {
-    fn lock(&self) -> Result<MutexGuard<'_, CoreScanner>> {
-        self.inner
-            .lock()
-            .map_err(|_| Error::from_reason("scanner is unusable: an earlier call panicked"))
-    }
-}
-
-#[napi]
-impl Scanner {
-    /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
-    #[napi(constructor)]
-    pub fn new(config: Option<Value>) -> Result<Self> {
+    fn build(config: Option<Value>) -> Result<Self> {
         let config = match config {
             Some(config) => serde_json::from_value(config).map_err(invalid)?,
             None => Default::default(),
         };
         Ok(Self {
-            inner: Mutex::new(CoreScanner::warmup(config).map_err(scan_error)?),
+            inner: Arc::new(CoreScanner::warmup(config).map_err(scan_error)?),
         })
     }
+}
 
-    /// The scan report of `text`.
-    #[napi]
-    pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
-        let options = options.unwrap_or(ScanOptions {
-            categories: None,
-            timeout_ms: None,
-            metadata: None,
-            dynamic_pii: None,
-        });
-        let dynamic_pii: Option<DynamicPiiRequestConfig> = options
-            .dynamic_pii
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(invalid)?;
-        let categories: Option<Vec<SecurityCategory>> = options
-            .categories
-            .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
-            .transpose()?;
-        let control = match options.timeout_ms {
-            Some(ms) => {
-                ScanControl::with_timeout(Duration::from_millis(ms.into())).map_err(scan_error)?
-            }
-            None => ScanControl::default(),
-        };
-        let report = self
-            .lock()?
+/// The scan of `text`, ready to run, and what stops it; its time limit counts from now.
+fn scan_of(
+    scanner: &Arc<CoreScanner>,
+    text: String,
+    options: Option<ScanOptions>,
+) -> Result<(ScanControl, impl FnOnce() -> Result<Value> + Send + 'static)> {
+    let options = options.unwrap_or(ScanOptions {
+        categories: None,
+        timeout_ms: None,
+        metadata: None,
+        dynamic_pii: None,
+    });
+    let dynamic_pii: Option<DynamicPiiRequestConfig> = options
+        .dynamic_pii
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(invalid)?;
+    let categories: Option<Vec<SecurityCategory>> = options
+        .categories
+        .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
+        .transpose()?;
+    let control = match options.timeout_ms {
+        Some(ms) => {
+            ScanControl::with_timeout(Duration::from_millis(ms.into())).map_err(scan_error)?
+        }
+        None => ScanControl::default(),
+    };
+    let scanner = Arc::clone(scanner);
+    let stop = control.clone();
+    let scan = move || {
+        let report = scanner
             .scan_with_dynamic_pii(
                 &text,
                 categories.as_deref().unwrap_or(&TEXT_CATEGORIES),
@@ -165,29 +161,77 @@ impl Scanner {
             )
             .map_err(scan_error)?;
         serde_json::to_value(&report).map_err(|error| Error::from_reason(error.to_string()))
+    };
+    Ok((stop, scan))
+}
+
+/// How many async calls (`Scanner.load`, `scanAsync`) run at once in this process; the others
+/// wait, oldest first. Default: one per CPU core, at least 2. From 2 on, one place is kept for
+/// texts of up to 2,048 bytes.
+#[napi]
+pub fn set_max_concurrent_scans(count: u32) {
+    lanes::set_limit(count as usize);
+}
+
+#[napi]
+impl Scanner {
+    /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
+    #[napi(constructor)]
+    pub fn new(config: Option<Value>) -> Result<Self> {
+        Self::build(config)
+    }
+
+    /// `new Scanner(config)` on a thread of its own: the event loop goes on while models load.
+    #[napi(ts_return_type = "Promise<Scanner>")]
+    pub fn load(env: Env, config: Option<Value>) -> Result<JsObject> {
+        lanes::run(&env, true, ScanControl::default(), || Self::build(config))
+    }
+
+    /// The scan report of `text`.
+    #[napi]
+    pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
+        let (_, scan) = scan_of(&self.inner, text, options)?;
+        scan()
+    }
+
+    /// `scan` on a thread of its own: several texts are scanned at once, and the event loop goes
+    /// on. `timeoutMs` includes the wait for a free place.
+    #[napi(ts_return_type = "Promise<any>")]
+    pub fn scan_async(
+        &self,
+        env: Env,
+        text: String,
+        options: Option<ScanOptions>,
+    ) -> Result<JsObject> {
+        let long = text.len() > SHORT_BYTES;
+        let (control, scan) = scan_of(&self.inner, text, options)?;
+        lanes::run(&env, long, control, scan)
     }
 
     /// `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
     /// checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
     /// `null` when they cannot be told apart from the rest, or not in time: withhold the text.
+    /// It runs on a thread of its own, like `scanAsync`.
     #[napi(
-        ts_return_type = "{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null"
+        ts_return_type = "Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>"
     )]
-    pub fn narrow(&self, text: String, options: Option<NarrowOptions>) -> Result<Value> {
-        let mut narrow = narrowing::NarrowOptions::default();
-        if let Some(options) = options {
-            if let Some(replacement) = options.replacement {
-                narrow.replacement = replacement;
-            }
-            if let Some(ms) = options.timeout_ms {
-                narrow.timeout = Duration::from_millis(ms.into());
-            }
-        }
-        let narrowed = self
-            .lock()?
-            .narrow_attacks(&text, &narrow)
-            .map_err(scan_error)?;
-        serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
+    pub fn narrow(
+        &self,
+        env: Env,
+        text: String,
+        options: Option<NarrowOptions>,
+    ) -> Result<JsObject> {
+        let (replacement, timeout_ms) = options.map_or((None, None), |options| {
+            (options.replacement, options.timeout_ms)
+        });
+        let timeout = timeout_ms.map_or(narrowing::TIMEOUT, |ms| Duration::from_millis(ms.into()));
+        let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
+        let (scanner, stop) = (Arc::clone(&self.inner), control.clone());
+        lanes::run(&env, true, stop, move || {
+            let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
+            let narrowed = scanner.narrow_attacks(&text, replacement, &control);
+            serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
+        })
     }
 
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
@@ -215,8 +259,7 @@ impl Scanner {
             dialect: options.dialect,
         };
         let verdict = self
-            .lock()
-            .map_err(coded)?
+            .inner
             .shell_verdict(&command, Some(&context), &prior)
             .map_err(verdict_error)?;
         serde_json::from_str(&verdict.to_json_string(options.with_facts.unwrap_or(false)))
@@ -238,8 +281,7 @@ impl Scanner {
         let prior = parse_each(&prior_facts, "prior", ToolFacts::from_json)
             .map_err(|error| coded(invalid(error)))?;
         let assessment = self
-            .lock()
-            .map_err(coded)?
+            .inner
             .tool_verdict(&call, &prior, &options.known_targets.unwrap_or_default())
             .map_err(verdict_error)?;
         Ok(assessment.to_json())

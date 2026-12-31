@@ -29,7 +29,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `scan(text, { dynamicPii })` in Node. The Python preset `privacy_config()` takes `labels`,
   `experts`, `threshold` and `label_thresholds`.
 - **Remove only the attack from a text (Ark Core):** `Scanner::narrow_attacks` in Rust, `Scanner.narrow`
-  in Python and Node. For a text a scan flagged, it returns the text with only the attack replaced by
+  in Python and Node (a promise there). For a text a scan flagged, it returns the text with only the attack replaced by
   `[REMOVED]`. It splits the text again and again and scans the parts, L1 to L3, and gives a part back
   only once the whole remaining text scans clean. When that is not possible, or not in time, there is
   no result, and the caller withholds the text. It costs further scans, at most 96 per text and 5
@@ -38,8 +38,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
 
+- **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
+  run on threads of their own, so the event loop goes on and several texts are scanned at once.
+  `setMaxConcurrentScans` limits how many; one place is kept for short texts.
+
 ### Changed
 
+- **Parallel scans with one scanner (Ark Core):** `Scanner::scan` and its variants take `&self`, and
+  the Python and Node scanners no longer run one call at a time. Threads scan with one scanner at
+  once, so a long text no longer holds up a short one or a shell command.
 - **One L3 pool for Wolf, Tiger Guard and mGLiNERx (Ark Core):** in process on the CPU the L3
   models share one budget of places, the CPU cores divided by `onnx_runtime.intra_threads`, instead
   of a session limit per model. A model running alone gets every place; several models running at
