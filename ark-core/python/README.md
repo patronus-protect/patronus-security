@@ -82,6 +82,10 @@ Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
 Spans are replaced back to front so earlier offsets stay valid. `redact` also takes the reports
 of Ark's `SecurityGateway`: they carry the same `native` results.
 
+For a text in which `scan` found an attack, `scanner.narrow(text)` returns the text with only the
+attack replaced by `[REMOVED]`, or `None` when it cannot be told apart from the rest; then withhold
+the text. It costs further scans, at most 5 seconds by default (`timeout_ms`).
+
 ## Normalize text
 
 `normalize_text(text, configs=None)` returns the text normalized for scanning: HTML entities

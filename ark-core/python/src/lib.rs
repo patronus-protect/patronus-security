@@ -3,6 +3,7 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
+    narrowing::NarrowOptions,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
     Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
@@ -187,6 +188,36 @@ impl Scanner {
         let report = py.import_bound("json")?.call_method1("loads", (output,))?;
         report.call_method1("setdefault", ("wolf", py.None()))?;
         Ok(report.unbind())
+    }
+
+    /// `text`, in which `scan` found an attack, with only the attacks
+    /// replaced (`Scanner::narrow_attacks`).
+    #[pyo3(signature = (text, *, replacement=None, timeout_ms=None))]
+    fn narrow(
+        &self,
+        py: Python<'_>,
+        text: String,
+        replacement: Option<String>,
+        timeout_ms: Option<u64>,
+    ) -> PyResult<PyObject> {
+        let mut options = NarrowOptions::default();
+        if let Some(replacement) = replacement {
+            options.replacement = replacement;
+        }
+        if let Some(ms) = timeout_ms {
+            options.timeout = Duration::from_millis(ms);
+        }
+        let output = py.allow_threads(move || {
+            let narrowed = self
+                .lock()?
+                .narrow_attacks(&text, &options)
+                .map_err(scan_error)?;
+            serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+        })?;
+        Ok(py
+            .import_bound("json")?
+            .call_method1("loads", (output,))?
+            .unbind())
     }
 
     /// Replace Cat's user policies and allowlist at runtime with those of

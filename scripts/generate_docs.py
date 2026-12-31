@@ -1391,6 +1391,7 @@ def generate_rust_api_doc() -> str:
         ("ScanReport", f"{core}/struct.ScanReport.html", "patronus-ark-core", "read the decision and the per-category results"),
         ("NativeResult", f"{core}/struct.NativeResult.html", "patronus-ark-core", "read the L1 findings and spans of a scan"),
         ("redaction::redact", f"{core}/redaction/fn.redact.html", "patronus-ark-core", "mask the PII, DLP and dynamic PII spans of a scan"),
+        ("narrowing::Narrowed", f"{core}/narrowing/struct.Narrowed.html", "patronus-ark-core", "read a text without its attacks, from `Scanner::narrow_attacks`"),
         ("cascade::ScanGateMatrix", f"{core}/cascade/struct.ScanGateMatrix.html", "patronus-ark-core", "set which layers run for which category"),
         ("cascade::ExternalL1Detector", f"{core}/cascade/trait.ExternalL1Detector.html", "patronus-ark-core", "plug your own L1 signal into the cascade"),
         ("detectors::tool::ToolAssessor", f"{core}/detectors/tool/struct.ToolAssessor.html", "patronus-ark-core", "check agent tool calls"),

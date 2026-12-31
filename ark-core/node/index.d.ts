@@ -45,6 +45,13 @@ export interface RedactOptions {
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */
   replacement?: string
 }
+/** Options of `Scanner.narrow`. */
+export interface NarrowOptions {
+  /** What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text. */
+  replacement?: string
+  /** After this many milliseconds the parts not yet narrowed stay masked. Default 5000. */
+  timeoutMs?: number
+}
 /** `text` with the findings of `report` (from scanning exactly `text`) replaced. */
 export declare function redact(text: string, report: any, options?: RedactOptions | undefined | null): string
 /**
@@ -56,6 +63,12 @@ export declare class Scanner {
   constructor(config?: any | undefined | null)
   /** The scan report of `text`. */
   scan(text: string, options?: ScanOptions | undefined | null): any
+  /**
+   * `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
+   * checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
+   * `null` when they cannot be told apart from the rest, or not in time: withhold the text.
+   */
+  narrow(text: string, options?: NarrowOptions | undefined | null): { text: string; masked: Array<{ start: number; end: number }>; checks: number } | null
   /** Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`. */
   shellVerdict(command: string, options?: ShellOptions | undefined | null): any
   /**
