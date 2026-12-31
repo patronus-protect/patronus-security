@@ -82,6 +82,27 @@ Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
 Spans are replaced back to front so earlier offsets stay valid. `redact` also takes the reports
 of Ark's `SecurityGateway`: they carry the same `native` results.
 
+## Scan a file
+
+`extract_file(file)` returns `(text, note)`. Word, Excel, PowerPoint, PDF and text files give their
+`text` to scan. Damaged or encrypted documents, images, archives and other binary files are not
+checked: they give the `note` to show instead.
+
+```python
+from pathlib import Path
+from patronus_ark_core import extract_file
+
+text, note = extract_file(Path("photo.png").read_bytes())
+print(note)
+```
+
+```text
+Patronus did not check this file (image).
+```
+
+Text inside pictures, and files embedded in a document, are not read. `undecodable_note(text)` gives
+the same note when a tool hands over a binary file as text, and `None` for other text.
+
 ## Normalize text
 
 `normalize_text(text, configs=None)` returns the text normalized for scanning: HTML entities

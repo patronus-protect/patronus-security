@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const { Scanner, redact, setMaxConcurrentScans } = createRequire(import.meta.url)("../index.js");
+const { Scanner, extractFile, redact, setMaxConcurrentScans, undecodableNote } = createRequire(import.meta.url)("../index.js");
 // The folder for downloaded models. Without it the tests that need one are skipped, as on pull requests.
 const models = process.env.PATRONUS_TEST_MODELS;
 const needsModels = { skip: !models && "downloads models: set PATRONUS_TEST_MODELS" };
@@ -200,4 +200,13 @@ test("toolVerdict needs Husky's block in the configuration", () => {
   const scanner = new Scanner();
   assert.throws(() => scanner.toolVerdict({ tool: "send", arguments: {} }), /tool is not configured/);
   assert.throws(() => scanner.toolVerdict({ arguments: {} }), /call/);
+});
+
+test("extractFile gives the text of a file or the note for one that is not checked", async () => {
+  assert.deepEqual(await extractFile(Buffer.from("%PDF- is only text here")), { text: "%PDF- is only text here" });
+  const image = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(64, 0xff)]);
+  const note = "Patronus did not check this file (image).";
+  assert.deepEqual(await extractFile(image), { note });
+  assert.equal(undecodableNote(image.toString()), note);
+  assert.equal(undecodableNote("plain text"), null);
 });

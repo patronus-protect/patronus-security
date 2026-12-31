@@ -53,6 +53,22 @@ export interface RedactOptions {
 export declare function setMaxConcurrentScans(count: number): void
 /** `text` with the findings of `report` (from scanning exactly `text`) replaced. */
 export declare function redact(text: string, report: any, options?: RedactOptions | undefined | null): string
+/** What `extractFile` found: the `text` to scan, or the `note` to show in place of a check. */
+export interface ExtractedFile {
+  text?: string
+  note?: string
+}
+/**
+ * The text of a Word, Excel, PowerPoint, PDF or text file, read beside the calling thread.
+ * Damaged and encrypted documents, images, archives and other binary files give a `note`
+ * instead: they are not checked.
+ */
+export declare function extractFile(file: Buffer): Promise<ExtractedFile>
+/**
+ * The note of `extractFile` for `text` that a tool made from the bytes of a binary file;
+ * `null` for other text, which can be scanned.
+ */
+export declare function undecodableNote(text: string): string | null
 /**
  * A Core scanner. Building it loads the rules and models of its configuration (downloading
  * missing models when the configuration allows it); build one per configuration and reuse it.

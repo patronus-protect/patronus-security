@@ -65,6 +65,8 @@ once per model folder (`cache_root`).
 | `scanner.shellVerdict(command, { cwd?, home?, repoRoot?, dialect?, priorFacts?, withFacts? })` | Cat's verdict: `allow`, `ask` or `block`, with the policies |
 | `scanner.toolVerdict(call, { prior?, knownTargets? })` | Husky's verdict on a tool call |
 | `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default; `pii`, `dlp` and `dynamic_pii` unless `categories` names others (`dynamic_pii` and `dynamic-pii` both work) |
+| `await extractFile(buffer)` | `{ text }` of a Word, Excel, PowerPoint, PDF or text file, or `{ note }`: what to show for a file that is not checked (damaged or encrypted documents, images, archives, other binary files) |
+| `undecodableNote(text)` | the same note when a tool hands over a binary file as text; `null` for other text |
 
 All other calls are synchronous and run on the calling thread. A bad configuration or option throws an
 error with `code` `"InvalidArg"`.
