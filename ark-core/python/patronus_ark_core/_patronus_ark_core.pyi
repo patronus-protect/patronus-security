@@ -28,10 +28,12 @@ class Scanner:
         and experts, replacing the config's."""
         ...
     def narrow(
-        self, text: str, *, replacement: str | None = None, timeout_ms: int | None = None,
+        self, text: str, *, replacement: str | None = None,
+        classes: list[NativeCategory] | None = None, timeout_ms: int | None = None,
     ) -> Narrowed | None:
         """`text`, in which `scan` found an attack, with only the attacks replaced (by
-        `[REMOVED]`). It costs further scans, at most `timeout_ms` (5000). `None` when the
+        `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. It costs about
+        two further scans of the text, at most `timeout_ms` (1500). `None` when the
         attacks cannot be told apart from the rest, or not in time: withhold the text."""
         ...
     def shell_verdict(

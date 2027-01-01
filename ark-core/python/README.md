@@ -84,7 +84,8 @@ of Ark's `SecurityGateway`: they carry the same `native` results.
 
 For a text in which `scan` found an attack, `scanner.narrow(text)` returns the text with only the
 attack replaced by `[REMOVED]`, or `None` when it cannot be told apart from the rest; then withhold
-the text. It costs further scans, at most 5 seconds by default (`timeout_ms`).
+the text. It costs about two further scans of the text, at most 1.5 seconds by default (`timeout_ms`).
+`classes` names the attack classes `scan` found, so that only these are searched for.
 
 ## Scan a file
 

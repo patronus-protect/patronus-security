@@ -200,19 +200,23 @@ impl Scanner {
 
     /// `text`, in which `scan` found an attack, with only the attacks
     /// replaced (`Scanner::narrow_attacks`).
-    #[pyo3(signature = (text, *, replacement=None, timeout_ms=None))]
+    #[pyo3(signature = (text, *, replacement=None, classes=None, timeout_ms=None))]
     fn narrow(
         &self,
         py: Python<'_>,
         text: String,
         replacement: Option<String>,
+        classes: Option<&Bound<'_, PyAny>>,
         timeout_ms: Option<u64>,
     ) -> PyResult<PyObject> {
+        let classes: Vec<SecurityCategory> = self::config(py, classes)?;
         let timeout = timeout_ms.map_or(narrowing::TIMEOUT, Duration::from_millis);
         let control = Control::with_timeout(timeout).map_err(scan_error)?;
         let output = py.allow_threads(move || {
             let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
-            let narrowed = self.read()?.narrow_attacks(&text, replacement, &control);
+            let narrowed = self
+                .read()?
+                .narrow_attacks(&text, replacement, &classes, &control);
             serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
         })?;
         Ok(py

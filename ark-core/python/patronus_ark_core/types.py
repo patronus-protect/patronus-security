@@ -164,7 +164,7 @@ class ByteRange(TypedDict):
 
 class Narrowed(TypedDict):
     text: str
-    """The text with its attacks replaced; exactly this text scanned clean."""
+    """The text with its attacks replaced; this text scanned clean."""
     masked: list[ByteRange]
     """What was replaced, as bytes of the original text."""
     checks: int

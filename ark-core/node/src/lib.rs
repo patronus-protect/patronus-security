@@ -98,7 +98,10 @@ pub struct RedactOptions {
 pub struct NarrowOptions {
     /// What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text.
     pub replacement: Option<String>,
-    /// After this many milliseconds the parts not yet narrowed stay masked. Default 5000.
+    /// The attack classes `scan` found, which are searched for. Default: all of them. The rest
+    /// of the text is scanned for all attack classes in any case.
+    pub classes: Option<Vec<String>>,
+    /// How long it may take, in milliseconds. Default 1500.
     pub timeout_ms: Option<u32>,
 }
 /// A text up to this many bytes, about one window of the models, counts as short.
@@ -223,15 +226,17 @@ impl Scanner {
         text: String,
         options: Option<NarrowOptions>,
     ) -> Result<JsObject> {
-        let (replacement, timeout_ms) = options.map_or((None, None), |options| {
-            (options.replacement, options.timeout_ms)
+        let (replacement, classes, timeout_ms) = options.map_or((None, None, None), |options| {
+            (options.replacement, options.classes, options.timeout_ms)
         });
+        let classes: Vec<SecurityCategory> =
+            serde_json::from_value(Value::from(classes.unwrap_or_default())).map_err(invalid)?;
         let timeout = timeout_ms.map_or(narrowing::TIMEOUT, |ms| Duration::from_millis(ms.into()));
         let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
         let (scanner, stop) = (Arc::clone(&self.inner), control.clone());
         lanes::run(&env, true, stop, move || {
             let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
-            let narrowed = scanner.narrow_attacks(&text, replacement, &control);
+            let narrowed = scanner.narrow_attacks(&text, replacement, &classes, &control);
             serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
         })
     }
