@@ -122,12 +122,14 @@ test('Wolf Edge after routing and the fast L1 cuts, and Tiger Guard, are on by d
 test('ONNX threads, parallel windows and scans at once are Ark Core defaults unless set', () => {
   const config = (p: object, check = 'security') => (p as any).guard.config(check);
   const set = new PatronusSecurityProcessor({ threads: 2, parallelWindows: true, maxScans: 3 });
-  assert.deepEqual(limits.slice(1), [3]);  // the first is the default
+  assert.deepEqual(limits, [2, 3]);  // the first is the default, set once for the process
   assert.deepEqual(config(set).onnx_runtime, { intra_threads: 2 });
   assert.deepEqual(config(set).wolf.execution, { parallel_windows: true });
   assert.deepEqual(config(new PatronusModerationProcessor({ threads: 3 }), 'moderation').onnx_runtime, { intra_threads: 3 });
   assert.equal('onnx_runtime' in config(new PatronusSecurityProcessor()), false);
   assert.throws(() => new PatronusSecurityProcessor({ threads: 0 }), /onnxThreads must be a positive whole number/);
+  assert.throws(() => new PatronusSecurityProcessor({ maxScans: 0 }), /maxScans must be a positive whole number/);
+  assert.equal(limits.length, 2);  // a refused value changes nothing
 });
 
 test('modelDir and scannerConfig reach the scanner', () => {

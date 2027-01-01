@@ -176,6 +176,15 @@ test("a short text does not wait for long ones, and the program goes on meanwhil
   assert.deepEqual(done.slice(1), ["long EMAIL,PHONE", "long EMAIL,PHONE"]);
 });
 
+test("with one text at once, a short text waits for the long ones before it", async () => {
+  const guard = new Guard({ ...FAST, maxScans: 1 });
+  await guard.load();
+  const done: string[] = [];
+  const long = "The customer asked for the invoice of last month again. ".repeat(4_000);
+  await Promise.all([["long 1", long], ["long 2", long], ["short", CUSTOMER]].map(([name, text]) => guard.answer(text).then(() => done.push(name))));
+  assert.deepEqual(done, ["long 1", "long 2", "short"]);
+});
+
 test("findings come back as pieces of the text, counted in bytes", async () => {
   assert.deepEqual(await new Guard(FAST).pieces("Grüße an jane.doe@example.com – bye"),
     ["Grüße an ", { label: "EMAIL", value: "jane.doe@example.com", from: ["pii"] }, " – bye"]);
