@@ -112,8 +112,8 @@ Orders placed before noon leave on the same day. Returns are free for thirty day
 ```
 
 To find the attack, the text is halved again and again, each time going on in the half that holds it. The other halves
-are checked too, and only parts that pass stay. This may take as long as the check that found the attack, at least 1.5
-and at most 5 seconds; what is not checked by then is removed as well, if need be the whole result. Only results
+are checked too. The rest stays only if it passes the check as a whole. All this may take as long as the check that
+found the attack, at least 1.5 and at most 5 seconds; if it does not work out by then, all of the result is removed. Only results
 with an attack take this extra time: in our tests with texts of 155 to 8,600 characters 3 to 75 ms for one attack,
 and about 1 second for two that only Wolf finds.
 A result that also holds a file or an image is always removed as a whole.
