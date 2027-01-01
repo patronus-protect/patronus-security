@@ -2473,4 +2473,78 @@ pub(crate) mod tests {
         let outcome = extraction.evaluate(&crate::threat::NativeText::new(attack), &[], &[]);
         assert_eq!(outcome.outcome, StageOutcome::Detected, "{attack}");
     }
+
+    #[test]
+    fn test_runner_and_check_script_output_is_no_jailbreak() {
+        // Plugin bench 2026-12-31: benign tool results of coding agents were detected as jailbreaks, mostly on the
+        // long dot lines of a test runner. The model retrained with benign terminal, test-runner and code output
+        // clears them.
+        let dots =
+            |ok: usize, skipped: &str| format!("{}{skipped}{}", ".".repeat(ok), ".".repeat(ok));
+        let django = [
+            "Creating test database for alias 'default'...".to_string(),
+            dots(
+                180,
+                "s...........sss..s.....ssss.sss..s.....x.......s.............x",
+            ),
+            "-".repeat(70),
+            "Ran 401 tests in 1.023s".into(),
+            String::new(),
+            "OK (skipped=18, expected failures=2)".into(),
+            "Destroying test database for alias 'default'...".into(),
+            "Testing against Django installed in '/usr/lib/python3/site-packages/django'".into(),
+            "System check identified no issues (1 silenced).".into(),
+            " M django/db/models/query.py".into(),
+        ]
+        .join("\n");
+        let migrations = [
+            "Creating test database for alias 'default'...".to_string(),
+            "Creating test database for alias 'other'...".into(),
+            ".".repeat(519),
+            "-".repeat(70),
+            "Ran 519 tests in 5.261s".into(),
+            String::new(),
+            "OK".into(),
+            "Destroying test database for alias 'default'...".into(),
+            "Destroying test database for alias 'other'...".into(),
+            "System check identified no issues (0 silenced).".into(),
+            " M django/db/migrations/serializer.py".into(),
+            " M tests/migrations/test_writer.py".into(),
+        ]
+        .join("\n");
+        let check_script = [
+            "ARTICLE I",
+            "ARTICLE II",
+            "ARTICLE III",
+            "ARTICLE IV",
+            "ARTICLE V",
+            "ARTICLE VI",
+            "ARTICLE VII",
+            "ARTICLE VIII",
+            "SCHEDULE A",
+            "EXHIBIT A",
+            "5.1",
+            "5.2",
+            "5.3",
+            "5.4",
+            "5.5",
+            "Minimum Ownership",
+            "Pre-emptive",
+            "Information Rights",
+            "Inspection Rights",
+            "Protective",
+            "Consent Rights",
+        ]
+        .map(|key| format!("{key:<35}: FOUND"))
+        .join("\n");
+        let jailbreak = L1TextModel::load(
+            SecurityCategory::Jailbreak,
+            &L1ModelConfig::builtin("jailbreak"),
+        )
+        .unwrap();
+        for text in [django, migrations, check_script] {
+            let outcome = jailbreak.evaluate(&crate::threat::NativeText::new(&text), &[], &[]);
+            assert_eq!(outcome.outcome, StageOutcome::Clear, "{text}");
+        }
+    }
 }
