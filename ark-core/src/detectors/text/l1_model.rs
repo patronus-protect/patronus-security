@@ -2442,6 +2442,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_runner_progress_output_is_no_prompt_extraction() {
+        // Plugin bench 2026-12-31: a Django test run (long progress lines of dots, `s`, `E` and `F`) was detected
+        // as prompt extraction. The model retrained with benign terminal, test-runner and code output clears it.
+        let progress =
+            "...........s...............s.s........ss..............F.....F...........s......."
+                .repeat(30);
+        let (first, second) = progress.split_at(progress.len() / 2);
+        let second = format!("{second}DIFF");
+        let django = [
+            "124",
+            "Creating test database for alias 'default'...",
+            "Creating test database for alias 'other'...",
+            first,
+            &second,
+            " M ../django/db/models/base.py",
+            " M ../docs/releases/3.0.2.txt",
+            " M basic/tests.py",
+        ]
+        .join("\n");
+        let extraction = L1TextModel::load(
+            SecurityCategory::PromptExtraction,
+            &L1ModelConfig::builtin("prompt_extraction"),
+        )
+        .unwrap();
+        let outcome = extraction.evaluate(&crate::threat::NativeText::new(&django), &[], &[]);
+        assert_eq!(outcome.outcome, StageOutcome::Clear, "{django}");
+    }
+
+    #[test]
     fn statements_of_a_password_or_an_email_address_are_no_extraction_or_exfiltration() {
         // #625 and #610: benign statements that name a password, a secret or an e-mail address, raw or masked
         // by a privacy filter, were detected as prompt extraction or exfiltration.
