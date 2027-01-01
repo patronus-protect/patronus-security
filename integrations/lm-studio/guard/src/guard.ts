@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // What Patronus Guard checks, without LM Studio: one scanner per check, built once per configuration.
-import { availableParallelism } from "node:os";
 
 import { Scanner, redact, setMaxConcurrentScans } from "@patronus-protect/ark-core";
 
@@ -26,9 +25,9 @@ export interface Settings {
   /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
   parallelWindows?: boolean;
   /**
-   * How many texts are scanned at once in this process, a positive whole number; unset: 3, or 2 with fewer
-   * than 3 CPU cores. One place is kept for short texts, and shell commands never wait. Each long text that
-   * Wolf Defender or Tiger Guard reads at the same time as others needs about 400 MB more.
+   * How many texts are scanned at once in this process, a positive whole number; unset: 2. From 2 on, one
+   * place is kept for short texts; with 1, they wait behind long ones. Shell commands never wait. Each long
+   * text that Wolf Defender reads at the same time as others needs about 690 MB more.
    */
   maxScans?: number;
   /** Where models are stored; empty: Ark Core's default folder. */
@@ -169,7 +168,7 @@ interface Report {
 
 const L1_MODEL: Record<string, string> = { injection: "instruction_injection" };
 // One scan per core would be faster for many long texts at once, but could need gigabytes.
-setMaxConcurrentScans(Math.max(2, Math.min(3, availableParallelism())));
+setMaxConcurrentScans(2);
 // Scanners of the whole plugin process, one per configuration: chats with other switches share them.
 const scanners = new Map<string, Promise<Scanner>>();
 

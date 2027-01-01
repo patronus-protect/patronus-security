@@ -52,7 +52,7 @@ export const globalConfig = createConfigSchematics()
   }, false)
   .field("maxScans", "numeric", {
     displayName: "Texts at once",
-    subtitle: "How many texts are checked at the same time; 0: the default, 3 (2 with fewer than 3 CPU cores)",
+    subtitle: "How many texts are checked at the same time; 0: the default, 2",
     int: true, min: 0,
   }, 0)
   .field("download", "boolean", {

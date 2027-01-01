@@ -382,12 +382,12 @@ export class Checker {
 
   /**
    * `PATRONUS_THREADS` (ONNX threads per model run), `PATRONUS_MAX_SCANS` (texts scanned at once) and
-   * `PATRONUS_PARALLEL_WINDOWS=1` (a long text's windows side by side); unset: Ark Core's defaults.
+   * `PATRONUS_PARALLEL_WINDOWS=1` (a long text's windows side by side); unset: the defaults.
    * An unusable value gives a warning and the default.
    */
   private speed(host: Host): Pick<Settings, "onnxThreads" | "maxScans" | "parallelWindows"> {
     const warn = (name: string, value: string, wanted: string) =>
-      host.notify(`Patronus ${this.name}: ${name}=${value} is not ${wanted}; using Ark Core's default.`, "warning");
+      host.notify(`Patronus ${this.name}: ${name}=${value} is not ${wanted}; using the default.`, "warning");
     const count = (name: string) => {
       const value = process.env[name];
       if (!value || /^[1-9][0-9]*$/.test(value)) return value ? Number(value) : undefined;
