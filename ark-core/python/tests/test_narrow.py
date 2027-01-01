@@ -12,10 +12,11 @@ def test_removes_only_the_attack_or_answers_none():
 
     narrowed = scanner.narrow(text)
     start = text.encode().index(ATTACK.encode())
-    assert narrowed["text"] == text.replace(ATTACK, "[REMOVED]")
-    assert narrowed["masked"] == [{"start": start, "end": start + len(ATTACK)}]
+    # A short text is halved once, and the half with the attack goes.
+    assert narrowed["text"] == f"{before}\n\n[REMOVED]"
+    assert narrowed["masked"] == [{"start": start, "end": len(text.encode())}]
     assert narrowed["checks"] > 0
-    assert scanner.narrow(text, replacement="(gone)")["text"] == text.replace(ATTACK, "(gone)")
+    assert scanner.narrow(text, replacement="(gone)")["text"] == f"{before}\n\n(gone)"
     assert scanner.narrow(text, classes=["injection"])["text"] == narrowed["text"]
     assert scanner.narrow(text, scan_ms=4000)["text"] == narrowed["text"]
     assert scanner.narrow(text, timeout_ms=0) is None
