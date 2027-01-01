@@ -102,6 +102,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   prepares only the chosen experts' files.
 ### Fixed
 
+- **Jailbreak false alarms on test and tool output (Ark Core):** the built-in L1 `jailbreak` model
+  flagged ordinary tool results of coding agents, such as a Django test run ("Ran 401 tests … OK",
+  "System check identified no issues") or a check script's "key : FOUND" lines. It is retrained
+  with benign terminal, test-runner and code output and clears them. Detection on the measured
+  German and English sets is unchanged; a few borderline jailbreaks hidden in short terminal
+  output are no longer caught by the model alone (9 of 700 in our test). Same model size, same L1
+  cost.
 - **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
   request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
   grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request
