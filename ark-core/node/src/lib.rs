@@ -159,9 +159,9 @@ fn scan_of(
     Ok((stop, scan))
 }
 
-/// How many async calls (`Scanner.load`, `scanAsync`) run at once in this process; the others
-/// wait, oldest first. Default: one per CPU core, at least 2. From 2 on, one place is kept for
-/// texts of up to 2,048 bytes.
+/// How many `scanAsync` calls run at once in this process; the others wait, oldest first.
+/// Default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048
+/// bytes. `Scanner.load` does not count.
 #[napi]
 pub fn set_max_concurrent_scans(count: u32) {
     lanes::set_limit(count as usize);
@@ -178,7 +178,7 @@ impl Scanner {
     /// `new Scanner(config)` on a thread of its own: the event loop goes on while models load.
     #[napi(ts_return_type = "Promise<Scanner>")]
     pub fn load(env: Env, config: Option<Value>) -> Result<JsObject> {
-        lanes::run(&env, true, ScanControl::default(), || Self::build(config))
+        lanes::load(&env, || Self::build(config))
     }
 
     /// The scan report of `text`.
