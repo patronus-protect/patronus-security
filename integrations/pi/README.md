@@ -215,7 +215,8 @@ reach Wolf, so this happens less often, but it can happen.
 ## Limits
 
 - Moderation replaces an answer after it streamed: you have already seen it on the screen.
-- Images, archives and damaged or encrypted files pass unchecked, and you see
+- Any file that is readable text is checked, also of an unknown type. Images, archives, damaged or encrypted files
+  and other files without readable text pass unchecked, and you see
   `Patronus did not check this file (image).` Pi reads PDFs, Word and Excel files as if they were text: a PDF
   whose text is compressed and an Office file pass with the same note. Privacy masks nothing inside images.
 - Cat checks Pi's `bash` tool, not commands you run yourself with `!`.

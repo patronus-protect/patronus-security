@@ -155,8 +155,9 @@ secrets: a new file is readable only for you, and you should delete it when you 
 - Claude can read at most 100,000 characters of a file at once, and is told to read a longer one in parts.
 - In auto mode Claude Code may send an edit with the values put back to its own safety check at your provider, or
   refuse the edit because the plugin changed it. For files with personal data, use another permission mode.
-- Security and Moderation read the text of attached PDFs, Word, Excel and PowerPoint files. Pictures, archives and
-  damaged or encrypted files pass unchecked, and you see `Patronus did not check this file (image).`
+- Security and Moderation read the text of attached PDFs, Word, Excel and PowerPoint files, and any other file that
+  is readable text, also of an unknown type. Pictures, archives, damaged or encrypted files and other files without
+  readable text pass unchecked, and you see `Patronus did not check this file (image).`
 - Privacy masks nothing inside pictures and PDFs, and no names of files. Commands that you type yourself with `!` are not checked,
   but their output is masked.
 - Cat, which checks the commands, knows Bash and not PowerShell.
