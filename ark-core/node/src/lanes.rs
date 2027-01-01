@@ -66,11 +66,17 @@ impl Lanes {
         })
     }
 
+    /// Whether a place may go to a scan, `long` or not.
+    fn may_run(&self, long: bool) -> bool {
+        !long || self.running_long < (self.limit() - 1).max(1)
+    }
+
     /// The oldest call that may run now.
     fn next(&mut self) -> Option<Call> {
-        let long_places = (self.limit() - 1).max(1);
-        let free = self.running_long < long_places;
-        let index = self.waiting.iter().position(|call| free || !call.long)?;
+        let index = self
+            .waiting
+            .iter()
+            .position(|call| self.may_run(call.long))?;
         let next = self.waiting.remove(index)?;
         self.running_long += usize::from(next.long);
         Some(next)
@@ -100,6 +106,30 @@ fn work() {
         let mut state = lanes();
         state.running_long -= usize::from(long);
         state.controls.remove(&id);
+    }
+}
+
+/// A free place, held for a scan that a running call does on a thread of its own.
+pub struct Place {
+    long: bool,
+}
+
+/// A place for one more scan, `long` or not, if one is free and no call waits for it.
+pub fn spare(long: bool) -> Option<Place> {
+    let mut state = lanes();
+    let free = state.waiting.is_empty() && state.threads < state.limit() && state.may_run(long);
+    free.then(|| {
+        state.threads += 1;
+        state.running_long += usize::from(long);
+        Place { long }
+    })
+}
+
+impl Drop for Place {
+    /// Leaves the place to the calls that came meanwhile.
+    fn drop(&mut self) {
+        lanes().running_long -= usize::from(self.long);
+        spawn(work);
     }
 }
 

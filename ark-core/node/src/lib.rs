@@ -96,12 +96,15 @@ pub struct RedactOptions {
 /// Options of `Scanner.narrow`.
 #[napi(object)]
 pub struct NarrowOptions {
-    /// What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text.
+    /// What stands in place of an attack. Default `"[REMOVED]"`.
     pub replacement: Option<String>,
-    /// The attack classes `scan` found, which are searched for. Default: all of them. The rest
-    /// of the text is scanned for all attack classes in any case.
+    /// The attack classes `scan` found, which the search starts with. Default: all of them. No
+    /// part with an attack of another class stays.
     pub classes: Option<Vec<String>>,
-    /// How long it may take, in milliseconds. Default 1500.
+    /// How long the scan that found the attack took, in milliseconds: the time limit then, but at
+    /// least 1500 and at most 5000. Default 1500.
+    pub scan_ms: Option<u32>,
+    /// The time limit in milliseconds, instead of the one from `scanMs`.
     pub timeout_ms: Option<u32>,
 }
 /// A text up to this many bytes, about one window of the models, counts as short.
@@ -215,8 +218,8 @@ impl Scanner {
 
     /// `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
     /// checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
-    /// `null` when they cannot be told apart from the rest, or not in time: withhold the text.
-    /// It runs on a thread of its own, like `scanAsync`.
+    /// What is not scanned in time is replaced too. `null` when that is the whole text: withhold
+    /// it. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
     #[napi(
         ts_return_type = "Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>"
     )]
@@ -226,17 +229,25 @@ impl Scanner {
         text: String,
         options: Option<NarrowOptions>,
     ) -> Result<JsObject> {
-        let (replacement, classes, timeout_ms) = options.map_or((None, None, None), |options| {
-            (options.replacement, options.classes, options.timeout_ms)
+        let options = options.unwrap_or(NarrowOptions {
+            replacement: None,
+            classes: None,
+            scan_ms: None,
+            timeout_ms: None,
         });
         let classes: Vec<SecurityCategory> =
-            serde_json::from_value(Value::from(classes.unwrap_or_default())).map_err(invalid)?;
-        let timeout = timeout_ms.map_or(narrowing::TIMEOUT, |ms| Duration::from_millis(ms.into()));
+            serde_json::from_value(Value::from(options.classes.unwrap_or_default()))
+                .map_err(invalid)?;
+        let millis = |ms: u32| Duration::from_millis(ms.into());
+        let timeout = options.timeout_ms.map(millis);
+        let timeout = timeout.unwrap_or_else(|| narrowing::timeout(options.scan_ms.map(millis)));
         let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
         let (scanner, stop) = (Arc::clone(&self.inner), control.clone());
         lanes::run(&env, true, stop, move || {
-            let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
-            let narrowed = scanner.narrow_attacks(&text, replacement, &classes, &control);
+            let replacement = options.replacement.as_deref();
+            let replacement = replacement.unwrap_or(narrowing::REPLACEMENT);
+            let spare = |bytes| lanes::spare(bytes > SHORT_BYTES);
+            let narrowed = scanner.narrow_attacks(&text, replacement, &classes, &control, spare);
             serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
         })
     }

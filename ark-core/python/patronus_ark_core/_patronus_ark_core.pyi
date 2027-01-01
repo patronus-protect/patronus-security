@@ -29,12 +29,14 @@ class Scanner:
         ...
     def narrow(
         self, text: str, *, replacement: str | None = None,
-        classes: list[NativeCategory] | None = None, timeout_ms: int | None = None,
+        classes: list[NativeCategory] | None = None, scan_ms: int | None = None,
+        timeout_ms: int | None = None,
     ) -> Narrowed | None:
         """`text`, in which `scan` found an attack, with only the attacks replaced (by
-        `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. It costs about
-        two further scans of the text, at most `timeout_ms` (1500). `None` when the
-        attacks cannot be told apart from the rest, or not in time: withhold the text."""
+        `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. `scan_ms`:
+        how long that scan took, which is the time limit then, but at least 1500 and at most 5000
+        (default 1500); `timeout_ms` sets another one. What is not scanned in time is replaced
+        too. `None` when that is the whole text: withhold it."""
         ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,

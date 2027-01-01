@@ -33,10 +33,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `experts`, `threshold` and `label_thresholds`.
 - **Remove only the attack from a text (Ark Core):** `Scanner::narrow_attacks` in Rust, `Scanner.narrow`
   in Python and Node (a promise there). For a text a scan flagged, it returns the text with only the attack replaced by
-  `[REMOVED]`. It halves the text again and again, each time scans only the half L1 finds more
-  suspicious, and gives the text back only once it scans clean without the attack. When that is not
-  possible, or not in time, there is no result, and the caller withholds the text. It costs about two
-  further scans of the text, at most 1.5 seconds by default; scans without it cost nothing more.
+  `[REMOVED]`. It halves the text again and again and goes into the half with the attack; the other
+  halves are scanned as well, in Node beside the search while places are free. Only parts that were found clean
+  stay: what could not be scanned in time is replaced too, and when that is the whole text, there is
+  no result, and the caller withholds it. It may take as long as the scan before it (`scanMs`,
+  `scan_ms`), at least 1.5 and at most 5 seconds; scans without it cost nothing more.
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.

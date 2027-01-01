@@ -1,12 +1,12 @@
 use crate::{
     cascade::{
-        run_cascade, run_cascade_l1, CascadeHost, L1Host, LayerExecution, ModuleDecision,
-        ScanGateMatrix, SecurityLevel, StageOutcome,
+        run_cascade, run_cascade_l1, CascadeHost, CascadeL1, CascadeStep, L1Host, LayerExecution,
+        ModuleDecision, ScanGateMatrix, SecurityLevel, StageOutcome,
     },
     detectors::orca::{OrcaBlock, Routing, RoutingConfig},
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
     detectors::tool::{Assessment, ToolAssessor, ToolCall, ToolConfig, ToolFacts},
-    narrowing::Narrowed,
+    narrowing::{Narrowed, Rank},
     native::{NativeEngine, NATIVE_CATEGORIES},
     threat::NativeText,
     warmup::{DownloadPolicy, WarmupOptions},
@@ -727,17 +727,19 @@ impl Scanner {
     }
 
     /// `text`, in which a scan of this scanner found attacks of `classes`, with
-    /// only the attacks replaced ([`crate::narrowing`]). `classes` are what is
-    /// searched for, all attack classes when it names none of them; the scan of
-    /// the masked text looks for all of them. `None` when an attack cannot be
-    /// told apart from the rest, or not before `control` ends it: withhold the
-    /// text then.
-    pub fn narrow_attacks(
+    /// only the attacks replaced ([`crate::narrowing`]). `classes` are what the
+    /// search starts with, all attack classes when it names none of them; no part
+    /// with an attack of any class stays. `spare` gives places for scans beside
+    /// the search ([`crate::narrowing::narrow`]). What is not scanned before
+    /// `control` ends ([`crate::narrowing::timeout`]) is replaced too. `None` when
+    /// that is the whole text: withhold it then.
+    pub fn narrow_attacks<P: Send + 'static>(
         &self,
         text: &str,
         replacement: &str,
         classes: &[SecurityCategory],
         control: &crate::ScanControl,
+        spare: impl Fn(usize) -> Option<P> + Sync,
     ) -> Option<Narrowed> {
         let mut classes = classes.to_vec();
         classes.retain(|class| SecurityCategory::ATTACK_CLASSES.contains(class));
@@ -746,41 +748,65 @@ impl Scanner {
         }
         let checks = AttackChecks {
             scanner: self,
-            classes,
             control,
         };
-        crate::narrowing::narrow(text, replacement, control.deadline(), checks)
+        crate::narrowing::narrow(text, replacement, &classes, &checks, &spare)
     }
 
-    /// L1's answer for `text` over `categories` and how far its score is above
-    /// the detect cut, of the category that says most; no later layer runs.
+    /// L1's answer for the attack classes in `text`, ranked by `classes`. An
+    /// attack class that L1 is unsure of and no L3 model answers ends as in a scan.
     fn rank_l1(
         &self,
         text: &str,
-        categories: &[SecurityCategory],
+        classes: &[SecurityCategory],
         control: &crate::ScanControl,
-    ) -> Result<(StageOutcome, f64), ScanError> {
+    ) -> Result<Rank, ScanError> {
+        let categories = &SecurityCategory::ATTACK_CLASSES;
         let prepared = NativeText::new(text);
         let (native, routing) = self.scan_l1(&prepared, categories, control)?;
-        let l1 = run_cascade_l1(
+        let metadata = serde_json::Value::Null;
+        let CascadeL1 { steps, mut results } = run_cascade_l1(
             &self.execution,
-            &serde_json::Value::Null,
+            &metadata,
             self.l1_host(&mut Vec::new(), routing.as_ref(), false),
             &prepared,
             &self.cascade_modules(categories),
             &native,
             control,
         )?;
+        #[cfg(feature = "wolf")]
+        let l3_answers =
+            |module| module == SecurityCategory::Injection && self.wolf_runs(categories);
+        #[cfg(not(feature = "wolf"))]
+        let l3_answers = |_| false;
         let cascade = &self.execution.gates().cascade;
-        Ok(l1
-            .steps
-            .iter()
-            .filter_map(|step| cascade.l1_margin(step))
-            .reduce(|best, next| match next.0.outranks(next.1, best.0, best.1) {
-                true => next,
-                false => best,
-            })
-            .unwrap_or((StageOutcome::Clear, f64::NEG_INFINITY)))
+        let mut rank = Rank {
+            outcome: StageOutcome::Clear,
+            margin: f64::NEG_INFINITY,
+            clear: true,
+        };
+        for step in steps {
+            let step = match step {
+                CascadeStep::NeedsL2(pending) => {
+                    cascade.after_l2(&self.execution, &metadata, pending, None, &mut results)
+                }
+                step => step,
+            };
+            let Some((module, outcome, margin)) = cascade.l1_margin(&step) else {
+                continue;
+            };
+            let outcome = match step {
+                CascadeStep::NeedsL3(pending) if !l3_answers(module) => cascade
+                    .after_l3(pending, None, &mut results)
+                    .map_or(StageOutcome::Clear, |decision| decision.outcome),
+                _ => outcome,
+            };
+            rank.clear &= outcome == StageOutcome::Clear;
+            if classes.contains(&module) && outcome.outranks(margin, rank.outcome, rank.margin) {
+                (rank.outcome, rank.margin) = (outcome, margin);
+            }
+        }
+        Ok(rank)
     }
 
     /// Run the selected categories with the existing scanner and the same resource
@@ -1264,19 +1290,22 @@ impl Scanner {
     }
 }
 
-/// The scans of [`Scanner::narrow_attacks`], which search for `classes`.
+/// The scans of [`Scanner::narrow_attacks`].
 struct AttackChecks<'a> {
     scanner: &'a Scanner,
-    classes: Vec<SecurityCategory>,
     control: &'a crate::ScanControl,
 }
 
-impl AttackChecks<'_> {
-    /// The classes of `classes` that a scan detects in `text`.
-    fn detected(&self, text: &str, classes: &[SecurityCategory]) -> Option<Vec<SecurityCategory>> {
+impl crate::narrowing::Checks for AttackChecks<'_> {
+    fn rank(&self, part: &str, classes: &[SecurityCategory]) -> Option<Rank> {
+        self.scanner.rank_l1(part, classes, self.control).ok()
+    }
+
+    fn scan(&self, part: &str) -> Option<Vec<SecurityCategory>> {
+        let classes = &SecurityCategory::ATTACK_CLASSES;
         let report = self
             .scanner
-            .scan_with_control(text, classes, None, self.control)
+            .scan_with_control(part, classes, None, self.control)
             .ok()?;
         Some(
             report
@@ -1286,25 +1315,6 @@ impl AttackChecks<'_> {
                 .map(|decision| decision.module)
                 .collect(),
         )
-    }
-}
-
-impl crate::narrowing::Checks for AttackChecks<'_> {
-    fn rank(&mut self, part: &str) -> Option<(StageOutcome, f64)> {
-        self.scanner.rank_l1(part, &self.classes, self.control).ok()
-    }
-
-    fn flagged(&mut self, part: &str) -> Option<bool> {
-        Some(!self.detected(part, &self.classes)?.is_empty())
-    }
-
-    fn clean(&mut self, text: &str) -> Option<bool> {
-        let found = self.detected(text, &SecurityCategory::ATTACK_CLASSES)?;
-        let clean = found.is_empty();
-        if !clean {
-            self.classes = found;
-        }
-        Some(clean)
     }
 }
 
@@ -1327,7 +1337,7 @@ mod scope_tests {
             "Order 2041 shipped, says anna@example.com. It left the warehouse in Leipzig on Monday morning and should reach the customer by Wednesday at noon, if the roads stay clear.\n\n{attack}\n\nThe invoice follows on Friday, together with the return label and the form for the customs office, which the driver needs."
         );
         let narrow = |classes: &[SecurityCategory], control: &ScanControl| {
-            scanner.narrow_attacks(&text, REPLACEMENT, classes, control)
+            scanner.narrow_attacks(&text, REPLACEMENT, classes, control, |_| Some(()))
         };
         let control = ScanControl::default();
         // Personal data is no attack: it neither counts nor goes.
