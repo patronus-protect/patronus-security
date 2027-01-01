@@ -35,8 +35,8 @@ class Scanner:
         """`text`, in which `scan` found an attack, with only the attacks replaced (by
         `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. `scan_ms`:
         how long that scan took, which is the time limit then, but at least 1500 and at most 5000
-        (default 1500); `timeout_ms` sets another one. What is not scanned in time is replaced
-        too. `None` when that is the whole text: withhold it."""
+        (default 1500); `timeout_ms` sets another one. `None` when the result does
+        not scan clean, or not in time: withhold the text."""
         ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,

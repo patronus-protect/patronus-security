@@ -21,8 +21,8 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   their text or are not analysed, never a panic.
 - `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
   bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
-- `narrowing`: narrowing any text to its attacks never panics; no kept part holds an attack or was left
-  unscanned, and only the masked bytes change.
+- `narrowing`: narrowing any text to its attacks never panics; the result holds no attack and changes only
+  the masked bytes.
 
 The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
