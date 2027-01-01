@@ -1676,7 +1676,8 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert_eq!(lines.join("\n"), PINNED.trim_end());
+        // Line by line: a checkout may end the file's lines with \r\n.
+        assert_eq!(lines, PINNED.lines().collect::<Vec<_>>());
     }
 
     #[test]
