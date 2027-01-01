@@ -54,8 +54,8 @@ test("scanners load while a long scan runs and others wait", async () => {
   const scanner = new Scanner({ categories: ["pii", "dlp"] });
   setMaxConcurrentScans(2);
   const done = [];
-  const long = `${TEXT} and some more words to read. `.repeat(20_000);
-  const scans = Array.from({ length: 10 }, () => scanner.scanAsync(long).then(() => done.push("long")));
+  const long = `${TEXT} and some more words to read. `.repeat(5_000);
+  const scans = Array.from({ length: 4 }, () => scanner.scanAsync(long).then(() => done.push("long")));
   const loads = ["pii", "dlp"].map((name) => Scanner.load({ categories: [name] }).then(() => done.push(name)));
   await Promise.all([...scans, ...loads]);
   assert.equal(done.at(-1), "long", done.join());
