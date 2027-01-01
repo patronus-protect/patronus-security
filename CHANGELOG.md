@@ -17,6 +17,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   that size at its own cuts: the highest window score decides detection, and the windows' line
   scores decide clearing. A few attack lines inside long tool output are then found, not averaged
   away. The injection modules answer exactly as before.
+- **Jailbreak modules for terminal output, code and web pages (Ark Core):** with routing on, the
+  jailbreak model now scores terminal output, code and web pages with a module of its own for each
+  kind. Each module reads the text in 300-byte windows at its own cuts, so a jailbreak hidden in
+  long tool output, source code or a web page is found about twice to four times as often, while
+  false alarms on plain text stay as before. The three modules add about 0.8 MB of memory.
 - **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
   finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
   the experts you load are read; without any, the shared span head scores every label. Each label

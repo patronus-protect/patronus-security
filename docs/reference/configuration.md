@@ -208,9 +208,15 @@ module without a `window` does not run without Wolf, as before.
 
 **Built-in modules.** A built-in model loads the modules that ship with Core for it: always in
 front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), and at its own cuts only those with their own
-`window`. Each module it loads comes with a default L1 profile gate for its text kind. Today the
-`instruction_injection` model has modules; they have no `window`, so they run only in front of
-Wolf. For the terminal module it is:
+`window`. Each module it loads comes with a default L1 profile gate for its text kind. Two
+built-in models have modules, one each for terminal output, code and web pages:
+
+| Model | Window | Runs |
+|---|---|---|
+| `instruction_injection` | none | only in front of Wolf, on Wolf's chunks, at its cut set for the model's `cuts` |
+| `jailbreak` | 300 bytes | at its own cuts, in windows (nothing runs behind the jailbreak model) |
+
+Each built-in module holds 256 KiB of values. For the injection terminal module the gate is:
 
 ```json
 {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
@@ -221,7 +227,7 @@ With `routing.enabled`, these gates make each module score the texts of its kind
 The default gates apply before the `conditional` gates you configure, so your profile gates apply
 over them (a gate's cuts over the module's; a gate's `"module"` replaces it). A module you
 configure under the same name replaces the shipped file. The `models` gate `l1_module:injection`
-off keeps the model on its own table. With routing off, or where the model loads none of its
+(or `l1_module:jailbreak`) off keeps the model on its own table. With routing off, or where the model loads none of its
 modules, nothing changes.
 
 Terminal output, code and web pages each have their own module (`terminal`, `code`, `web`), and
