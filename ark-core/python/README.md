@@ -83,9 +83,10 @@ Spans are replaced back to front so earlier offsets stay valid. `redact` also ta
 of Ark's `SecurityGateway`: they carry the same `native` results.
 
 For a text in which `scan` found an attack, `scanner.narrow(text)` returns the text with only the
-attack replaced by `[REMOVED]`, or `None` when it cannot be told apart from the rest; then withhold
-the text. It costs about two further scans of the text, at most 1.5 seconds by default (`timeout_ms`).
-`classes` names the attack classes `scan` found, so that only these are searched for.
+attack replaced by `[REMOVED]`, or `None` when nothing but the whole text could be replaced; then
+withhold the text. `classes` names the attack classes `scan` found, which the search starts with.
+`scan_ms` is how long that scan took: narrowing may take as long, at least 1.5 and at most 5 seconds
+(1.5 without it; `timeout_ms` sets another limit). Parts it could not scan in time are replaced too.
 
 ## Normalize text
 

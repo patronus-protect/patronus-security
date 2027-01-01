@@ -949,12 +949,15 @@ impl Cascade {
         }
     }
 
-    /// L1's answer in `step`, a module's first ([`Self::start`]), and how far
+    /// The module of `step`, its first, and L1's answer ([`Self::start`]), and how far
     /// its score is above the detect cut, in log odds, so that modules compare:
     /// the L1 model's own scale, and that of the heuristic's probability, whose
     /// cut is an even chance unless the module sets one. `None` when L1 did not
     /// run.
-    pub(crate) fn l1_margin(&self, step: &CascadeStep) -> Option<(StageOutcome, f64)> {
+    pub(crate) fn l1_margin(
+        &self,
+        step: &CascadeStep,
+    ) -> Option<(SecurityCategory, StageOutcome, f64)> {
         let (module, outcome, score, layers) = match step {
             CascadeStep::Done(decision) => {
                 let decision = decision.as_ref()?;
@@ -986,7 +989,7 @@ impl Cascade {
                 log_odds(score) - log_odds(cut)
             }
         };
-        Some((outcome, margin))
+        Some((module, outcome, margin))
     }
 
     /// The step after L2 answered `pending` with `output` (`None`: no L2

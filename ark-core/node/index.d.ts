@@ -47,14 +47,19 @@ export interface RedactOptions {
 }
 /** Options of `Scanner.narrow`. */
 export interface NarrowOptions {
-  /** What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text. */
+  /** What stands in place of an attack. Default `"[REMOVED]"`. */
   replacement?: string
   /**
-   * The attack classes `scan` found, which are searched for. Default: all of them. The rest
-   * of the text is scanned for all attack classes in any case.
+   * The attack classes `scan` found, which the search starts with. Default: all of them. No
+   * part with an attack of another class stays.
    */
   classes?: Array<string>
-  /** How long it may take, in milliseconds. Default 1500. */
+  /**
+   * How long the scan that found the attack took, in milliseconds: the time limit then, but at
+   * least 1500 and at most 5000. Default 1500.
+   */
+  scanMs?: number
+  /** The time limit in milliseconds, instead of the one from `scanMs`. */
   timeoutMs?: number
 }
 /**
@@ -84,8 +89,8 @@ export declare class Scanner {
   /**
    * `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
    * checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
-   * `null` when they cannot be told apart from the rest, or not in time: withhold the text.
-   * It runs on a thread of its own, like `scanAsync`.
+   * What is not scanned in time is replaced too. `null` when that is the whole text: withhold
+   * it. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
    */
   narrow(text: string, options?: NarrowOptions | undefined | null): Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>
   /** Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`. */
