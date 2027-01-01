@@ -18,7 +18,8 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   char boundaries, windows cover every word, decoded spans stay inside the window and merged mentions
   never overlap.
 - `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
-  bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
+  bytes are parsed or refused at load, never a panic; a module the model accepts scores without one,
+  in its own windows too, and the windows of any text score finite.
 
 The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`

@@ -11,6 +11,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- **L1 modules for any built-in model (Ark Core):** a module for one text kind (terminal output,
+  code, web pages) now works for any built-in L1 model, with or without Wolf behind it. A module
+  file can carry its own window size. Without Wolf, such a module reads the text in windows of
+  that size at its own cuts: the highest window score decides detection, and the windows' line
+  scores decide clearing. A few attack lines inside long tool output are then found, not averaged
+  away. The injection modules answer exactly as before.
 - **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
   finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
   the experts you load are read; without any, the shared span head scores every label. Each label
