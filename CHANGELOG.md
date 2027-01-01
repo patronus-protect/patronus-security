@@ -34,7 +34,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 - **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
   run on threads of their own, so the event loop goes on and several texts are scanned at once.
-  `setMaxConcurrentScans` limits how many; one place is kept for short texts.
+  `setMaxConcurrentScans` limits how many texts at once; one place is kept for short ones, and loading does not count.
 
 ### Changed
 
