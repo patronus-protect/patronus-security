@@ -107,18 +107,17 @@ Patronus Security removed a part of this tool result because it contained a prom
 Opening hours of the shop: 9 to 5 on weekdays and 10 to 2 on Saturdays, closed on public holidays. The entrance is next to the bakery, and parking is free for the first hour.
 
 [REMOVED]
-
-Orders placed before noon leave on the same day. Returns are free for thirty days if the label from the parcel is still on the box.
 ```
 
 To find the attack, the text is halved again and again, each time going on in the half that holds it. The other halves
 are checked too. The rest stays only if it passes the check as a whole. All this may take as long as the check that
 found the attack, at least 1.5 and at most 5 seconds; if it does not work out by then, all of the result is removed. Only results
-with an attack take this extra time: in our tests with texts of 155 to 8,600 characters 3 to 75 ms for one attack,
-and about 1 second for two that only Wolf finds.
+with an attack take this extra time: in our tests with texts of 155 to 8,600 characters 3 to 510 ms for one attack,
+and 1.1 to 1.5 seconds for two that only Wolf finds.
 A result that also holds a file or an image is always removed as a whole.
-Harmless sentences next to the attack can go with it, in short results most of the text, and an attack the check
-does not know stays. `block` is safer.
+Up to about 128 words go with the attack, so that what it asks for goes too, though that is not certain. Of a short result about half
+goes, often all of it: of 143 tool results with an attack from the AgentDojo benchmark, most of them under 200 words,
+29 kept their harmless part and 114 were removed as a whole. An attack the check does not know stays. `block` is safer.
 
 **Risky commands.** `curl … | sh` does not run. For `git push --force` Claude Code asks you, also in auto mode and
 when you skip permissions; where nobody can answer, as in `claude -p`, it does not run.
