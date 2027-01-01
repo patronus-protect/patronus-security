@@ -10,8 +10,9 @@
 //! of one place per model: it runs one batch at a time anyway.
 //!
 //! A session keeps the working memory of the longest text it has read, hundreds of megabytes. On
-//! the CPU a model that has not run for [`IDLE_RELEASE`] gives it back: a new session, which
-//! shares the weights, takes the place of all it has loaded.
+//! the CPU a model that has not run for [`IDLE_RELEASE`] gives it back, unless
+//! [`OnnxRuntimeOptions::release_idle_memory`] is off: a new session, which shares the weights,
+//! takes the place of all it has loaded.
 use crate::{OnnxRuntimeOptions, ScanControl, ScanError};
 use std::{
     collections::HashMap,
@@ -37,11 +38,15 @@ pub fn cpu_places(options: OnnxRuntimeOptions) -> usize {
         .map_or(1, |threads| (cores / threads.max(1)).max(1))
 }
 
+/// When a model on `execution_provider` gives its working memory back; `None`: never. On an
+/// accelerator a session takes long to load.
+pub fn idle_release(execution_provider: &str, options: OnnxRuntimeOptions) -> Option<Duration> {
+    (options.release_idle_memory && execution_provider == "cpu").then_some(IDLE_RELEASE)
+}
+
 /// The places concurrent L3 runs share; see the module docs.
 pub struct L3Pool {
     places: usize,
-    /// How long a model does not run before it gives its working memory back; unset: never.
-    idle_release: Option<Duration>,
     state: Mutex<PoolState>,
     changed: Condvar,
 }
@@ -83,11 +88,10 @@ impl PoolState {
 }
 
 impl L3Pool {
-    /// A pool of `places` places (at least one), whose models keep what they have loaded.
+    /// A pool of `places` places (at least one).
     pub fn new(places: usize) -> Self {
         Self {
             places: places.max(1),
-            idle_release: None,
             state: Mutex::default(),
             changed: Condvar::new(),
         }
@@ -95,8 +99,7 @@ impl L3Pool {
 
     /// The pool of an L3 model on `execution_provider`: on the CPU the process-wide one of
     /// [`cpu_places`] places, which every model loaded with the same thread count shares while
-    /// one holds it, and where an idle model gives its working memory back ([`IDLE_RELEASE`]); on
-    /// an accelerator, where a session takes long to load, one place of the model's own. Models call this while
+    /// one holds it; on an accelerator one place of the model's own. Models call this while
     /// they load under [`crate::shared_models`]' lock, so the pools keep a registry of their own.
     pub fn for_provider(execution_provider: &str, options: OnnxRuntimeOptions) -> Arc<Self> {
         static POOLS: LazyLock<Mutex<HashMap<usize, Weak<L3Pool>>>> =
@@ -110,10 +113,7 @@ impl L3Pool {
             return pool;
         }
         pools.retain(|_, pool| pool.strong_count() > 0);
-        let pool = Arc::new(Self {
-            idle_release: Some(IDLE_RELEASE),
-            ..Self::new(places)
-        });
+        let pool = Arc::new(Self::new(places));
         pools.insert(places, Arc::downgrade(&pool));
         pool
     }
@@ -230,12 +230,14 @@ impl L3Pool {
 /// `&mut self`, so concurrent runs each need a session of their own. The model starts with one
 /// session and loads another when a run holds a place and every loaded session is busy, up to
 /// its cap; a failed load lowers the cap to the sessions it has. After a pause one new session
-/// replaces them all, if the pool says so.
+/// replaces them all, if the model has an `idle_release`.
 pub struct L3Sessions<S: Send + 'static>(Arc<Model<S>>);
 
 struct Model<S> {
     pool: Arc<L3Pool>,
     id: u64,
+    /// How long the model does not run before it gives its working memory back; unset: never.
+    idle_release: Option<Duration>,
     sessions: Mutex<Loaded<S>>,
     /// Signalled when the model is dropped.
     closed: Condvar,
@@ -256,17 +258,19 @@ struct Loaded<S> {
 
 impl<S: Send + 'static> L3Sessions<S> {
     /// The sessions of a model in `pool`: `first`, and at most `cap` (unset: as many as the pool
-    /// has places) loaded by `load`.
+    /// has places) loaded by `load`. After a pause of `idle_release` it gives its working memory back.
     pub fn new(
         pool: Arc<L3Pool>,
         first: S,
         cap: Option<NonZeroUsize>,
+        idle_release: Option<Duration>,
         load: LoadSession<S>,
     ) -> Self {
         let id = pool.register(cap.map_or(usize::MAX, NonZeroUsize::get));
         Self(Arc::new(Model {
             pool,
             id,
+            idle_release,
             sessions: Mutex::new(Loaded {
                 idle: vec![first],
                 loaded: 1,
@@ -429,7 +433,7 @@ impl<S: Send + 'static> Drop for Lease<'_, S> {
         let Some(session) = self.session.take() else {
             return;
         };
-        let pause = self.model.pool.idle_release.filter(|_| self.ran);
+        let pause = self.model.idle_release.filter(|_| self.ran);
         let mut sessions = self.model.lock();
         sessions.idle.push(session);
         sessions.last_run = Instant::now();
@@ -586,6 +590,7 @@ mod tests {
             Arc::clone(pool),
             0,
             cap.and_then(NonZeroUsize::new),
+            None,
             Box::new(move || Ok(loads.fetch_add(1, Ordering::SeqCst))),
         ))
     }
@@ -764,6 +769,7 @@ mod tests {
             Arc::clone(&pool),
             0_usize,
             None,
+            None,
             Box::new(move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Err(ScanError::Inference("out of memory".into()))
@@ -842,19 +848,16 @@ mod tests {
     /// Sessions numbered in load order in a pool of two places whose models give their memory
     /// back after `pause`; `load` runs before each load. With the numbers of dropped sessions.
     fn releasing(
-        pause: Duration,
+        pause: Option<Duration>,
         load: impl Fn() -> Result<(), ScanError> + Send + Sync + 'static,
     ) -> (L3Sessions<Reporting>, std::sync::mpsc::Receiver<usize>) {
         let (dropped, drops) = std::sync::mpsc::channel();
-        let pool = Arc::new(L3Pool {
-            idle_release: Some(pause),
-            ..L3Pool::new(2)
-        });
         let (first, loads) = (Reporting(0, dropped.clone()), AtomicUsize::new(1));
         let sessions = L3Sessions::new(
-            pool,
+            Arc::new(L3Pool::new(2)),
             first,
             None,
+            pause,
             Box::new(move || {
                 let number = loads.fetch_add(1, Ordering::SeqCst);
                 load().map(|()| Reporting(number, dropped.clone()))
@@ -872,7 +875,7 @@ mod tests {
 
     #[test]
     fn after_a_pause_one_new_session_replaces_all() {
-        let (sessions, drops) = releasing(Duration::from_millis(20), || Ok(()));
+        let (sessions, drops) = releasing(Some(Duration::from_millis(20)), || Ok(()));
         let (first, second) = (run(&sessions), run(&sessions));
         assert_eq!(sessions.loaded(), 2);
         drop((first, second));
@@ -886,7 +889,7 @@ mod tests {
     #[test]
     fn continuous_load_never_drops_a_session() {
         let pause = Duration::from_millis(20);
-        let (sessions, drops) = releasing(pause, || Ok(()));
+        let (sessions, drops) = releasing(Some(pause), || Ok(()));
         let begin = Instant::now();
         let mut lease = run(&sessions);
         while begin.elapsed() < pause * 10 {
@@ -903,7 +906,7 @@ mod tests {
         let (begun, begins) = std::sync::mpsc::channel();
         let (go, goes) = std::sync::mpsc::channel::<()>();
         let goes = Mutex::new(goes);
-        let (sessions, drops) = releasing(Duration::from_millis(20), move || {
+        let (sessions, drops) = releasing(Some(Duration::from_millis(20)), move || {
             let _ = begun.send(());
             let _ = goes.lock().unwrap().recv();
             Ok(())
@@ -920,7 +923,7 @@ mod tests {
     #[test]
     fn a_failed_load_after_a_pause_keeps_one_session() {
         let failing = AtomicUsize::new(0);
-        let (sessions, drops) = releasing(Duration::from_millis(20), move || {
+        let (sessions, drops) = releasing(Some(Duration::from_millis(20)), move || {
             match failing.fetch_add(1, Ordering::SeqCst) {
                 0 => Ok(()),
                 _ => Err(ScanError::Inference("out of memory".into())),
@@ -935,9 +938,26 @@ mod tests {
 
     #[test]
     fn a_session_that_was_only_looked_at_stays() {
-        let (sessions, _drops) = releasing(Duration::ZERO, || Ok(()));
+        let (sessions, _drops) = releasing(Some(Duration::ZERO), || Ok(()));
         assert_eq!(sessions.checkout(&ScanControl::default()).unwrap().0, 0);
         assert!(!sessions.0.lock().waits_for_pause);
+    }
+
+    #[test]
+    fn without_the_option_or_on_an_accelerator_no_session_is_replaced() {
+        let on = OnnxRuntimeOptions::default();
+        let off = OnnxRuntimeOptions {
+            release_idle_memory: false,
+            ..on
+        };
+        assert_eq!(idle_release("cpu", on), Some(IDLE_RELEASE));
+        assert_eq!(idle_release("cuda", on), None);
+        assert_eq!(idle_release("cpu", off), None);
+        let (sessions, drops) = releasing(idle_release("cpu", off), || Ok(()));
+        drop((run(&sessions), run(&sessions)));
+        assert!(!sessions.0.lock().waits_for_pause);
+        assert!(drops.try_recv().is_err());
+        assert_eq!(sessions.loaded(), 2);
     }
 
     proptest! {

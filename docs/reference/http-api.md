@@ -291,7 +291,7 @@ required; everything else has the library defaults. Commonly used:
 | `l3_categories` | Categories allowed to escalate to L3. |
 | `queue_workers` | L1/L2 queue workers of the container: unset, one per CPU core it may use (at most 16). |
 | `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |
-| `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`); unset `intra_threads` is `2` in a worker. See [Tune performance & memory](../how-to/tune-performance.md). |
+| `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`); unset `intra_threads` is `2` in a worker. `release_idle_memory: true` gives the working memory of long texts back after ten seconds without a scan; off by default in a worker. See [Tune performance & memory](../how-to/tune-performance.md). |
 | `l1`, `l2`, `l3` | Switch whole levels on or off. |
 | `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`; a category's L1 model as `l1_model:<category>`. |
 | `rules` | Switch single L1 rules on or off by id. |
