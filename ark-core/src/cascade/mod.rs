@@ -949,6 +949,46 @@ impl Cascade {
         }
     }
 
+    /// L1's answer in `step`, a module's first ([`Self::start`]), and how far
+    /// its score is above the detect cut, in log odds, so that modules compare:
+    /// the L1 model's own scale, and that of the heuristic's probability, whose
+    /// cut is an even chance unless the module sets one. `None` when L1 did not
+    /// run.
+    pub(crate) fn l1_margin(&self, step: &CascadeStep) -> Option<(StageOutcome, f64)> {
+        let (module, outcome, score, layers) = match step {
+            CascadeStep::Done(decision) => {
+                let decision = decision.as_ref()?;
+                (
+                    decision.module,
+                    decision.outcome,
+                    decision.score,
+                    &decision.layers,
+                )
+            }
+            CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending) => {
+                let state = &pending.state;
+                (state.module, state.outcome, state.score, &state.layers)
+            }
+        };
+        let margin = match layers
+            .last()
+            .and_then(|layer| layer.thresholds.get("detect"))
+        {
+            Some(detect) => score - detect,
+            None => {
+                let cut = self
+                    .config
+                    .modules
+                    .get(&module)
+                    .and_then(|config| config.detect_threshold)
+                    .unwrap_or(0.5);
+                let log_odds = |p: f64| (p / (1.0 - p)).ln();
+                log_odds(score) - log_odds(cut)
+            }
+        };
+        Some((outcome, margin))
+    }
+
     /// The step after L2 answered `pending` with `output` (`None`: no L2
     /// model for the module, the escalation passes on): Done when L2
     /// answered, else L3 when it runs for the escalation (see

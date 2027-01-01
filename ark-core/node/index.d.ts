@@ -49,7 +49,12 @@ export interface RedactOptions {
 export interface NarrowOptions {
   /** What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text. */
   replacement?: string
-  /** After this many milliseconds the parts not yet narrowed stay masked. Default 5000. */
+  /**
+   * The attack classes `scan` found, which are searched for. Default: all of them. The rest
+   * of the text is scanned for all attack classes in any case.
+   */
+  classes?: Array<string>
+  /** How long it may take, in milliseconds. Default 1500. */
   timeoutMs?: number
 }
 /**
