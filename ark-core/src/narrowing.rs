@@ -739,7 +739,7 @@ mod tests {
         /// a result scanned clean, and outside the masked parts it is the original.
         #[test]
         fn the_result_scans_clean_and_nothing_else_changes(
-            text in "([a-zß😀.!?<>-]{1,6}[ \n\u{2003}]{1,2}){0,60}",
+            text in "([a-zß😀.!?<>-]{1,6}[ \n\u{2003}]{1,2}){0,600}",
             attack in "[a-z.]{1,2}( [a-z])?",
             helpful in any::<bool>(),
             parallel in any::<bool>(),
