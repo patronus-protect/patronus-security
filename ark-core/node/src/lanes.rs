@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Where the async calls run: on threads of their own, as Node's pool has only four, which also
-//! read files. At most [`set_limit`] calls run at once, and long ones never take the last place,
-//! so a short text does not wait for a document.
+//! read files. At most [`set_limit`] scans run at once, and long ones never take the last place,
+//! so a short text does not wait for a document. Scanners load outside that limit.
 use napi::{bindgen_prelude::*, JsDeferred, JsFunction, JsObject};
 use napi_derive::module_exports;
 use patronus_ark_core::ScanControl;
@@ -34,8 +34,12 @@ struct Lanes {
     /// What stops the running calls.
     controls: BTreeMap<u64, ScanControl>,
     calls: u64,
-    /// The calls that wait, oldest first.
+    /// The scans that wait, oldest first.
     waiting: VecDeque<Call>,
+    /// The threads that load a scanner.
+    loading: usize,
+    /// The loads whose thread has not begun.
+    loads: VecDeque<Job>,
 }
 
 static LANES: Mutex<Lanes> = Mutex::new(Lanes {
@@ -45,6 +49,8 @@ static LANES: Mutex<Lanes> = Mutex::new(Lanes {
     controls: BTreeMap::new(),
     calls: 0,
     waiting: VecDeque::new(),
+    loading: 0,
+    loads: VecDeque::new(),
 });
 /// Signalled when a thread ends.
 static THREAD_ENDED: Condvar = Condvar::new();
@@ -97,15 +103,27 @@ fn work() {
     }
 }
 
-/// Stops the calls and waits for them: the process crashes if ONNX Runtime still runs while the
-/// process frees its data.
+/// One thread that loads one scanner.
+fn work_load() {
+    let job = lanes().loads.pop_front();
+    if let Some(job) = job {
+        job();
+    }
+    lanes().loading -= 1;
+    THREAD_ENDED.notify_all();
+}
+
+/// Stops the scans and waits for them and for scanners that load: the process crashes if ONNX
+/// Runtime still runs while the process frees its data.
 fn end() {
     let mut state = lanes();
     state.waiting.clear();
+    state.loads.clear();
     let controls: Vec<ScanControl> = state.controls.values().cloned().collect();
     drop(state);
     controls.iter().for_each(ScanControl::cancel);
-    let _ = THREAD_ENDED.wait_timeout_while(lanes(), END_WAIT, |state| state.threads > 0);
+    let _ = THREAD_ENDED
+        .wait_timeout_while(lanes(), END_WAIT, |state| state.threads + state.loading > 0);
 }
 
 /// Runs [`end`] at `process.exit()` and when a worker thread of Node that uses the addon ends.
@@ -128,14 +146,11 @@ fn init(_exports: JsObject, mut env: Env) -> Result<()> {
     Ok(())
 }
 
-/// A promise of what `call` returns, which runs in a lane; `long`: it may take long; `control`
-/// stops it.
-pub fn run<T: ToNapiValue + Send + 'static>(
+/// A promise of what `call` returns, and the job that runs it.
+fn promise<T: ToNapiValue + Send + 'static>(
     env: &Env,
-    long: bool,
-    control: ScanControl,
     call: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Result<JsObject> {
+) -> Result<(Job, JsObject)> {
     let (deferred, promise): (JsDeferred<T, Resolver<T>>, _) = env.create_deferred()?;
     let job: Job = Box::new(move || {
         match catch_unwind(AssertUnwindSafe(call))
@@ -145,15 +160,45 @@ pub fn run<T: ToNapiValue + Send + 'static>(
             Err(error) => deferred.reject(error),
         }
     });
+    Ok((job, promise))
+}
+
+/// Runs `work` on a thread of its own; without a new thread it runs here: late, but it runs.
+fn spawn(work: fn()) {
+    if thread::Builder::new().spawn(work).is_err() {
+        work();
+    }
+}
+
+/// A promise of what `call` returns, which loads a scanner.
+pub fn load<T: ToNapiValue + Send + 'static>(
+    env: &Env,
+    call: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<JsObject> {
+    let (job, promise) = promise(env, call)?;
+    let mut state = lanes();
+    state.loads.push_back(job);
+    state.loading += 1;
+    drop(state);
+    spawn(work_load);
+    Ok(promise)
+}
+
+/// A promise of what `call` returns, a scan that runs in a lane; `long`: it may take long;
+/// `control` stops it.
+pub fn run<T: ToNapiValue + Send + 'static>(
+    env: &Env,
+    long: bool,
+    control: ScanControl,
+    call: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<JsObject> {
+    let (job, promise) = promise(env, call)?;
     let mut state = lanes();
     state.waiting.push_back(Call { long, control, job });
     if state.threads < state.limit() {
         state.threads += 1;
         drop(state);
-        // Without a new thread the call runs here: late, but it runs.
-        if thread::Builder::new().spawn(work).is_err() {
-            work();
-        }
+        spawn(work);
     }
     Ok(promise)
 }
