@@ -108,9 +108,10 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
 - `threads`, `parallelWindows` (only Security and Moderation): ONNX threads per model run and whether Wolf
   Defender and Tiger Guard read the windows of a long text side by side. Unset: Ark Core's defaults, one
   thread and one window after the other. `{ threads: 2, parallelWindows: true }` is what ark-api runs.
-- `maxScans`: how many texts all processors of the app check at once. Unset: 3, or 2 with
-  fewer than 3 CPU cores. One place is kept for short texts. A server with many users and enough memory can set
-  more: up to 400 MB for each long text at the same time.
+- `maxScans`: how many texts all processors of the app check at once. Unset: 2, a long text
+  and a short one; with all checks on, that needs up to about 760 MB. A server with many long documents and enough
+  memory can set more: about 690 MB for each further long text that Wolf Defender reads at the same time. With 1, a
+  short text waits behind a long one; that keeps fewer CPU cores busy but saves hardly any memory.
 - `getShellCommand` (Security): the command of a tool call. A command Cat would ask about counts as blocked.
 
 Checks run synchronously. With `stream()`, the answer is checked after its text has streamed.
