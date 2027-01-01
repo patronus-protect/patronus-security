@@ -351,11 +351,13 @@ export class Guard {
 
   /** A tool result, before the model reads it, with its files. Moderation is for what people write, not for tools. */
   async toolResult(text: string, files: Buffer[] = []): Promise<Checked> {
+    const start = performance.now();
     const checked = await this.check(text, ["security"], true, files);
+    const scanMs = Math.round(performance.now() - start);
     // Only attacks can be cut out, not what `scannerConfig` has Security look for as well, and only from text.
     if (this.settings.toolResults === "block" || !checked.blocked || files.length ||
       !checked.found.every((c) => (SECURITY_CLASSES as readonly string[]).includes(c))) return checked;
-    const rest = (await (await this.scanner("security")).narrow(text, { classes: checked.found }))?.text;
+    const rest = (await (await this.scanner("security")).narrow(text, { classes: checked.found, scanMs }))?.text;
     return rest === undefined ? checked : { ...checked, rest: this.on("privacy") ? (await this.masked(rest)).text : rest };
   }
 

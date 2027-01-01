@@ -111,9 +111,11 @@ Opening hours of the shop: 9 to 5 on weekdays and 10 to 2 on Saturdays, closed o
 Orders placed before noon leave on the same day. Returns are free for thirty days if the label from the parcel is still on the box.
 ```
 
-To find the attack, the text is halved again and again, each time going on in the half that holds it. The rest stays
-only if it passes the check as a whole; if that does not work out within 1.5 seconds, all of the result is removed. Only results
-with an attack take this extra time: 3 to 75 ms in our tests with texts of 155 to 8,500 characters, on one core each.
+To find the attack, the text is halved again and again, each time going on in the half that holds it. The other halves
+are checked too, and only parts that pass stay. This may take as long as the check that found the attack, at least 1.5
+and at most 5 seconds; what is not checked by then is removed as well, if need be the whole result. Only results
+with an attack take this extra time: in our tests with texts of 155 to 8,600 characters 3 to 75 ms for one attack,
+and about 1 second for two that only Wolf finds.
 A result that also holds a file or an image is always removed as a whole.
 Harmless sentences next to the attack can go with it, in short results most of the text, and an attack the check
 does not know stays. `block` is safer.

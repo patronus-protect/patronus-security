@@ -51,8 +51,8 @@ class Scanner {
     };
   }
   /** Without the attack; `null` when there is nothing else, as in Ark Core. */
-  async narrow(text: string, { classes }: { classes: string[] }) {
-    if (!classes.length) throw new Error("the classes that were found are missing");
+  async narrow(text: string, { classes, scanMs }: { classes: string[]; scanMs: number }) {
+    if (!classes.length || !(scanMs >= 0)) throw new Error("the classes that were found or the time of the scan are missing");
     return text === "ATTACK" ? null : { text: text.replaceAll("ATTACK", "[REMOVED]") };
   }
   shellVerdict(command: string, options: { priorFacts: object[] }) {
