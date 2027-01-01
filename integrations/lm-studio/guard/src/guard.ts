@@ -355,7 +355,7 @@ export class Guard {
     // Only attacks can be cut out, not what `scannerConfig` has Security look for as well, and only from text.
     if (this.settings.toolResults === "block" || !checked.blocked || files.length ||
       !checked.found.every((c) => (SECURITY_CLASSES as readonly string[]).includes(c))) return checked;
-    const rest = (await (await this.scanner("security")).narrow(text))?.text;
+    const rest = (await (await this.scanner("security")).narrow(text, { classes: checked.found }))?.text;
     return rest === undefined ? checked : { ...checked, rest: this.on("privacy") ? (await this.masked(rest)).text : rest };
   }
 
