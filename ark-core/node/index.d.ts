@@ -47,11 +47,11 @@ export interface RedactOptions {
 }
 /** Options of `Scanner.narrow`. */
 export interface NarrowOptions {
-  /** What stands in place of an attack. Default `"[REMOVED]"`. */
+  /** What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text. */
   replacement?: string
   /**
-   * The attack classes `scan` found, which the search starts with. Default: all of them. No
-   * part with an attack of another class stays.
+   * The attack classes `scan` found, which the search starts with. Default: all of them.
+   * The result is scanned for all attack classes in any case.
    */
   classes?: Array<string>
   /**
@@ -89,8 +89,7 @@ export declare class Scanner {
   /**
    * `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
    * checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
-   * What is not scanned in time is replaced too. `null` when that is the whole text: withhold
-   * it. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
+   * `null` when the result does not scan clean, or not in time: withhold the text. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
    */
   narrow(text: string, options?: NarrowOptions | undefined | null): Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>
   /** Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`. */

@@ -728,11 +728,11 @@ impl Scanner {
 
     /// `text`, in which a scan of this scanner found attacks of `classes`, with
     /// only the attacks replaced ([`crate::narrowing`]). `classes` are what the
-    /// search starts with, all attack classes when it names none of them; no part
-    /// with an attack of any class stays. `spare` gives places for scans beside
-    /// the search ([`crate::narrowing::narrow`]). What is not scanned before
-    /// `control` ends ([`crate::narrowing::timeout`]) is replaced too. `None` when
-    /// that is the whole text: withhold it then.
+    /// search starts with, all attack classes when it names none of them; the
+    /// result is scanned for all of them. `spare` gives places for scans beside
+    /// the search ([`crate::narrowing::narrow`]). `None` when the result does not
+    /// scan clean, or not before `control` ends ([`crate::narrowing::timeout`]):
+    /// withhold the text then.
     pub fn narrow_attacks<P: Send + 'static>(
         &self,
         text: &str,
