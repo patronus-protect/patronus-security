@@ -783,7 +783,7 @@ mod tests {
     }
     #[test]
     fn native_warmup_needs_no_assets_or_downloads() {
-        let mut scanner = Scanner::warmup(ScannerConfig {
+        let scanner = Scanner::warmup(ScannerConfig {
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
         })

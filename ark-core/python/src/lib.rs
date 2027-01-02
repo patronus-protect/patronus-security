@@ -3,6 +3,8 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
+    files::{self, FileText},
+    narrowing,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
     Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
@@ -14,13 +16,13 @@ use pyo3::{
 };
 use serde::de::DeserializeOwned;
 use std::{
-    sync::{Mutex, MutexGuard},
+    sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::Duration,
 };
 
 /// `error` as the class `patronus_ark_core.errors` maps its `kind` to, the
 /// mapping Ark's bindings raise through as well. It takes the GIL itself, so
-/// it also runs inside `allow_threads`: every `Scanner::lock` waits with the
+/// it also runs inside `allow_threads`: every wait for a `Scanner` runs with the
 /// GIL released, so no GIL holder waits for a lock held here.
 fn scan_error(error: ScanError) -> PyErr {
     Python::with_gil(|py| {
@@ -101,19 +103,26 @@ impl ScanControl {
 
 #[pyclass(module = "patronus_ark_core")]
 struct Scanner {
-    inner: Mutex<CoreScanner>,
+    inner: RwLock<CoreScanner>,
     /// The config the scanner was built from, as JSON; `__reduce__` pickles it.
     config: Option<String>,
 }
 
 impl Scanner {
-    /// Wait until no other call uses the scanner: simultaneous calls queue up
-    /// (the GIL is released while they wait) instead of failing.
-    fn lock(&self) -> PyResult<MutexGuard<'_, CoreScanner>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyRuntimeError::new_err("scanner is unusable: an earlier call panicked"))
+    /// The scanner for a call; calls run at once, except during a reload. The
+    /// GIL must be released: see [`scan_error`].
+    fn read(&self) -> PyResult<RwLockReadGuard<'_, CoreScanner>> {
+        self.inner.read().map_err(|_| unusable())
     }
+
+    /// The scanner for a reload, once no call uses it.
+    fn write(&self) -> PyResult<RwLockWriteGuard<'_, CoreScanner>> {
+        self.inner.write().map_err(|_| unusable())
+    }
+}
+
+fn unusable() -> PyErr {
+    PyRuntimeError::new_err("scanner is unusable: an earlier reload panicked")
 }
 
 #[pymethods]
@@ -127,7 +136,7 @@ impl Scanner {
             .allow_threads(move || CoreScanner::warmup(config))
             .map_err(scan_error)?;
         Ok(Self {
-            inner: Mutex::new(scanner),
+            inner: RwLock::new(scanner),
             config: text,
         })
     }
@@ -172,7 +181,7 @@ impl Scanner {
         let control = control.map(|c| c.inner.clone()).unwrap_or_default();
         let output = py.allow_threads(move || {
             control.check().map_err(scan_error)?;
-            let mut scanner = self.lock()?;
+            let scanner = self.read()?;
             let report = scanner
                 .scan_with_dynamic_pii(
                     &text,
@@ -189,12 +198,50 @@ impl Scanner {
         Ok(report.unbind())
     }
 
+    /// `text`, in which `scan` found an attack, with only the attacks
+    /// replaced (`Scanner::narrow_attacks`).
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (text, *, replacement=None, classes=None, scan_ms=None, timeout_ms=None, metadata=None))]
+    fn narrow(
+        &self,
+        py: Python<'_>,
+        text: String,
+        replacement: Option<String>,
+        classes: Option<&Bound<'_, PyAny>>,
+        scan_ms: Option<u64>,
+        timeout_ms: Option<u64>,
+        metadata: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyObject> {
+        let classes: Vec<SecurityCategory> = self::config(py, classes)?;
+        let metadata: Option<serde_json::Value> = metadata
+            .map(|metadata| self::config(py, Some(metadata.as_any())))
+            .transpose()?;
+        let timeout = timeout_ms.map(Duration::from_millis);
+        let timeout =
+            timeout.unwrap_or_else(|| narrowing::timeout(scan_ms.map(Duration::from_millis)));
+        let control = Control::with_timeout(timeout).map_err(scan_error)?;
+        let output = py.allow_threads(move || {
+            let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
+            // The calling thread does all scans: Python has no limit for more to keep to.
+            let alone = |_| None::<()>;
+            let scanner = self.read()?;
+            let metadata = metadata.as_ref();
+            let narrowed =
+                scanner.narrow_attacks(&text, replacement, &classes, metadata, &control, alone);
+            serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+        })?;
+        Ok(py
+            .import_bound("json")?
+            .call_method1("loads", (output,))?
+            .unbind())
+    }
+
     /// Replace Cat's user policies and allowlist at runtime with those of
     /// `shell`, a `shell` config for the same block (`Scanner::reload_shell`);
     /// a refused `shell` leaves the scanner unchanged.
     fn reload_shell(&self, py: Python<'_>, shell: &Bound<'_, PyDict>) -> PyResult<()> {
         let shell: ShellConfig = self::config(py, Some(shell.as_any()))?;
-        py.allow_threads(|| self.lock()?.reload_shell(shell).map_err(scan_error))
+        py.allow_threads(|| self.write()?.reload_shell(shell).map_err(scan_error))
     }
 
     /// Replace Husky's user policies at runtime with those of `tool`, a
@@ -202,7 +249,7 @@ impl Scanner {
     /// `tool` leaves the scanner unchanged.
     fn reload_tool(&self, py: Python<'_>, tool: &Bound<'_, PyDict>) -> PyResult<()> {
         let tool: ToolConfig = self::config(py, Some(tool.as_any()))?;
-        py.allow_threads(|| self.lock()?.reload_tool(tool).map_err(scan_error))
+        py.allow_threads(|| self.write()?.reload_tool(tool).map_err(scan_error))
     }
 
     #[pyo3(signature = (command, *, cwd=None, home=None, repo_root=None, dialect=None, prior_facts=None, with_facts=false))]
@@ -228,7 +275,7 @@ impl Scanner {
         let output = py.allow_threads(move || {
             let prior_facts = parse_each(&prior, "prior_facts", Facts::from_json)
                 .map_err(PyValueError::new_err)?;
-            let scanner = self.lock()?;
+            let scanner = self.read()?;
             let verdict = scanner
                 .shell_verdict(&command, Some(&context), &prior_facts)
                 .map_err(scan_error)?;
@@ -277,7 +324,7 @@ impl Scanner {
                 .map_err(|error| PyValueError::new_err(format!("call: {error}")))?;
             let prior_facts = parse_each(&prior, "prior_facts", ToolFacts::from_json)
                 .map_err(PyValueError::new_err)?;
-            let scanner = self.lock()?;
+            let scanner = self.read()?;
             let assessment = scanner
                 .tool_verdict(&call, &prior_facts, &known_targets)
                 .map_err(scan_error)?;
@@ -479,6 +526,23 @@ fn pii_rule_ids() -> Vec<&'static str> {
         .collect()
 }
 
+/// `(text, note)` of a file: the text to scan, or the note to show in place of
+/// a check; the other one is `None`.
+#[pyfunction]
+fn extract_file(py: Python<'_>, file: &[u8]) -> (Option<String>, Option<String>) {
+    match py.allow_threads(|| files::extract(file)) {
+        FileText::Text(text) => (Some(text), None),
+        FileText::NotAnalysed(kind) => (None, Some(files::note(kind))),
+    }
+}
+
+/// The note of `extract_file` for `text` that a tool made from the bytes of a
+/// binary file; `None` for other text, which can be scanned.
+#[pyfunction]
+fn undecodable_note(text: &str) -> Option<String> {
+    files::undecodable(text).map(files::note)
+}
+
 #[pymodule]
 fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Scanner>()?;
@@ -487,6 +551,8 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_text, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_file, m)?)?;
+    m.add_function(wrap_pyfunction!(undecodable_note, m)?)?;
     m.add_function(wrap_pyfunction!(prepare_assets, m)?)?;
     m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;

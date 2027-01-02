@@ -47,6 +47,11 @@ copy of its weights. Clean mapped pages do not count towards the process footpri
 operating system can drop and re-read them under memory pressure. The cache needs about as much
 space as before; keep both files together when you copy a cache.
 
+A session keeps the working memory of the longest text it has read. On the CPU, Wolf, Tiger Guard and
+mGLiNERx give it back when the model has not run for ten seconds: one new session, loaded in the
+background, replaces all the model has loaded. `onnx_runtime.release_idle_memory` switches this off, as the
+HTTP API does by default.
+
 ## Repeats: the model-output cache
 
 The optional [model-output cache](architecture.md#the-model-output-cache) is the largest latency
@@ -62,11 +67,11 @@ The ONNX execution provider is configured with the
 Threading and spin-wait behaviour are configured with the `onnx_runtime` key. Defaults target
 constrained CPU execution.
 
-**Ark Core scanners and threads.** A scanner holds one loaded session and serves one call at a
-time. In Python, a second simultaneous call on the same scanner waits until the first one is
-done; calls release the GIL while they wait and while they scan, so async hosts run them on a
-worker thread. In Rust, `scan` takes `&mut self`. For parallel scans, keep a pool of scanners
-(one per worker). `shell_verdict` and `tool_verdict` take `&self` in Rust.
+**Ark Core scanners and threads.** Threads can scan with one scanner at once: `scan`,
+`shell_verdict` and `tool_verdict` take `&self` in Rust, and in Python they release the GIL, so
+async hosts run them on a worker thread. The model runs of all scans share
+[the L3 pool](../reference/configuration.md#the-l3-pool), which loads another session of a model
+only when two runs need it at the same time.
 
 No threads per call: ONNX deadlines share one process-wide timer thread. Hosts with their own
 levels and queues (like full Ark) can drive the detectors through `native::NativeEngine` with the

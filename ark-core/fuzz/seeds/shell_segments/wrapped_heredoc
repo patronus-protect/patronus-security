@@ -1,0 +1,6 @@
+rm -f a \
+  b
+cat << EOF
+x \
+EOF
+id

@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let before = rss_kib();
     let start = Instant::now();
-    let mut scanner = Scanner::new(ScannerConfig {
+    let scanner = Scanner::new(ScannerConfig {
         wolf: Some(WolfConfig {
             execution,
             ..WolfConfig::new(bundle, threshold)

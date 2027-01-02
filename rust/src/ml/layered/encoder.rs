@@ -356,6 +356,7 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
         intra_threads: Some(intra_threads),
         inter_threads: Some(1),
         spinning: None,
+        ..OnnxRuntimeOptions::default()
     })?;
     crate::ml::onnx::commit_session(builder, path)
         .map_err(|error| ntdb_error(format!("failed to load {}: {error}", path.display())))
