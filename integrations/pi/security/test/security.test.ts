@@ -37,6 +37,32 @@ test("a model that fails to load is logged; the first check tries again and with
   assert.ok(notes[0].includes("could not load its models yet (model missing)"), notes[0]);
 });
 
+test("a failed download is told in plain words, and to nobody once the session has ended", async () => {
+  const { pi, emit, notes } = fakePi({ "patronus-security": "OFFLINE" });
+  security(pi);
+  // Ended while the models still load.
+  await Promise.all([emit("session_start"), emit("session_shutdown")]);
+  await new Promise(setImmediate);
+  assert.deepEqual(notes, []);
+  const text = async () => (await emit("tool_result", result("README"))).content[0].text;
+  assert.equal(await text(), "Patronus Security could not check this (the download from huggingface.co failed; " +
+    "check the internet connection or the proxy, then try again), so it was withheld.");
+  process.env.PATRONUS_OFFLINE = "1";
+  try {
+    assert.match(await text(), /PATRONUS_OFFLINE=1 forbids the download of a model/);
+  } finally {
+    delete process.env.PATRONUS_OFFLINE;
+  }
+});
+
+test("a message stays on the screen while it waits for the models, and only then", async () => {
+  const { emit, widgets } = setup();
+  await emit("input", { text: "Hello\nthere" });
+  assert.deepEqual(widgets, [["> Hello", "Patronus is loading its models. Your message is sent once it is checked."], undefined]);
+  await emit("input", { text: "Hello again" });
+  assert.deepEqual(widgets.slice(2), [undefined]);
+});
+
 test("an image passes with a note; a binary file read as text and a file with an attack do not pass as fine", async () => {
   const { emit, notes } = setup();
   const image = (text: string) => ({ type: "image", data: base64(text), mimeType: "image/png" });

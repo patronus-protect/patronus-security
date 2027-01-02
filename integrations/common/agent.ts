@@ -12,6 +12,17 @@ type Content = string | { type: string; text?: string }[];
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
 const LIST = { privacy: "privacyCategories", security: "securityClasses", moderation: "moderationClasses" } as const;
 
+/** Why a check could not run, in words for the user; the event log keeps the error itself. */
+function reasonOf(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!message.startsWith("asset error: ")) return message;
+  if (process.env.PATRONUS_OFFLINE === "1") {
+    return "PATRONUS_OFFLINE=1 forbids the download of a model that is not on this computer; start once without it";
+  }
+  const host = /https:\/\/([^/]+)/.exec(message)?.[1];
+  return host ? `the download from ${host} failed; check the internet connection or the proxy, then try again` : message;
+}
+
 export const NOTE = {
   input: (name: string, found: string[]) => `Patronus ${name} blocked this message (${found.join(", ")}). It was not sent to the model.`,
   /** With what is left of the tool result, if only the attack was removed. */
@@ -24,7 +35,7 @@ export const NOTE = {
     `Patronus Privacy does not know the original of ${placeholder} any more, so the tool did not run. Read the text it is from again and use the new placeholder.`,
   answer: (found: string[]) => `Patronus Moderation removed this answer (${found.join(", ")}).`,
   failed: (name: string, error: unknown) =>
-    `Patronus ${name} could not check this (${error instanceof Error ? error.message : String(error)}), so it was withheld.`,
+    `Patronus ${name} could not check this (${reasonOf(error)}), so it was withheld.`,
 };
 
 /** The text parts of a message's content, joined. */
@@ -360,6 +371,8 @@ function logged(guard: Guard, path: string, check: Check, host: Host): Guard {
  */
 export class Checker {
   private guard?: Guard;
+  /** Whether a check can run without waiting for the models. */
+  ready = false;
   private readonly check: Check;
   private readonly choices: () => Choices;
   private readonly label: (setting: string) => string;
@@ -376,21 +389,30 @@ export class Checker {
   /** The next check builds a new guard, with the settings of then. */
   reset(): void {
     this.guard = undefined;
+    this.ready = false;
   }
 
-  /** Loads the models now, in the background. A failure is only a warning: the first check tries again and fails closed. */
+  /**
+   * Loads the models now, in the background. A failure is only a warning: the first check tries again and fails
+   * closed. After `reset` nobody is told: the session it was for has ended.
+   */
   async load(host: Host): Promise<void> {
+    let guard: Guard | undefined;
     try {
-      await (this.guard ??= this.build(host)).load();
+      guard = this.guard ??= this.build(host);
+      await guard.load();
+      this.ready = true;
     } catch (error) {
-      host.notify(`Patronus ${this.name} could not load its models yet (${error instanceof Error ? error.message : String(error)}).`, "warning");
+      if (this.guard === guard) host.notify(`Patronus ${this.name} could not load its models yet (${reasonOf(error)}).`, "warning");
     }
   }
 
   /** `work`, or what `failed` makes of the note about its error. */
   async run<T>(host: Host, work: (guard: Guard) => Promise<T>, failed: (note: string) => T): Promise<T> {
     try {
-      return await work(this.guard ??= this.build(host));
+      const result = await work(this.guard ??= this.build(host));
+      this.ready = true;
+      return result;
     } catch (error) {
       const note = NOTE.failed(this.name, error);
       host.notify(note, "error");

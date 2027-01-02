@@ -35,6 +35,8 @@ export class Patronus {
       this.checker.reset();
       void this.checker.load(hostOf(ctx));
     });
+    // Pi throws when a session's context is used after its end.
+    pi.on("session_shutdown", () => this.checker.reset());
   }
 
   run<T>(ctx: ExtensionContext, work: (guard: Guard) => Promise<T>, failed: (note: string) => T): Promise<T> {
@@ -43,11 +45,20 @@ export class Patronus {
 
   /** Blocks a user message the check finds something in; Pi then never sends it. */
   guardInput(): void {
-    this.pi.on("input", (event, ctx) => this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
-      const checked = await guard.input(event.text, filesOf(event.images));
-      if (!checked.blocked) return { action: "continue" };
-      hostOf(ctx).notify(NOTE.input(this.checker.name, checked.found), "warning");
-      return { action: "handled" };
-    }, () => ({ action: "handled" })));
+    this.pi.on("input", async (event, ctx) => {
+      const { ui } = ctx;
+      // Pi has emptied the prompt by now, and shows the message only after the check.
+      if (!this.checker.ready) ui.setWidget("patronus", [`> ${event.text.split("\n", 1)[0]}`, "Patronus is loading its models. Your message is sent once it is checked."]);
+      try {
+        return await this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
+          const checked = await guard.input(event.text, filesOf(event.images));
+          if (!checked.blocked) return { action: "continue" };
+          hostOf(ctx).notify(NOTE.input(this.checker.name, checked.found), "warning");
+          return { action: "handled" };
+        }, () => ({ action: "handled" }));
+      } finally {
+        ui.setWidget("patronus", undefined);
+      }
+    });
   }
 }

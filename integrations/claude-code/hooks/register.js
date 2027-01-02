@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: MIT
 // The part of the plugin that runs in Claude Code. It hands texts to our Node program (src/patronus.ts) and
 // puts back what that answers. Where the program does not answer, nothing goes through.
+
+/**
+ * Why our program did not start, and what helps: mostly Node.js, which Claude Code's own `message` does not name.
+ * Claude Code starts a program that failed again only after 15 minutes, or when it is told to reconnect.
+ */
+async function whyNot($, { reason, message }) {
+  if (reason !== "failed") return message;
+  const version = await $.process.run(["node", "--version"]).then(({ stdout }) => stdout.trim(), () => undefined);
+  const problem = !version ? "Node.js is missing; install version 20 or newer, then"
+    : parseInt(version.slice(1)) < 20 ? `Node.js ${version} is too old; install version 20 or newer, then`
+    : "its Node program did not start; to try again,";
+  return `${problem} run /mcp reconnect plugin:patronus:patronus`;
+}
+
 async function ask($, check, args) {
   const program = await $.mcp.connect("patronus");  // waits while the program starts
-  if (!program.isConnected) throw new Error(program.message);
+  if (!program.isConnected) throw new Error(await whyNot($, program));
   const { content, isError } = await $.mcp.call(program.server, "check", { check, ...args }, { asApp: true });
   if (isError) throw new Error(content[0].text);
   const { warnings = [], ...answer } = JSON.parse(content[0].text);

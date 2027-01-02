@@ -116,6 +116,12 @@ test("a toxic answer is replaced", async () => {
   assert.match(stdout, /Patronus Moderation removed this answer \(toxic_language\)/);
 });
 
+test("without the models and without a download nothing is sent, Pi says why and ends normally", async () => {
+  const { requests, status, stderr } = await pi("Hello", { PATRONUS_OFFLINE: "1", PATRONUS_MODEL_DIR: mkdtempSync(join(tmpdir(), "no-models-")) });
+  assert.deepEqual([requests, status], [[], 0], stderr);
+  assert.match(stderr, /could not check this \(PATRONUS_OFFLINE=1 forbids the download/);
+});
+
 test("pi lists the three packages", () => {
   const list = execFileSync("pi", ["list"], { encoding: "utf8" });
   for (const name of ["pi-privacy", "pi-security", "pi-moderation"]) assert.match(list, new RegExp(name));

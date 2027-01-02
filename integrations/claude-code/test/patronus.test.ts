@@ -16,15 +16,17 @@ const text = (value: string) => [{ type: "text", text: value }];
 const result = (content: unknown) => [{ type: "tool_result", tool_use_id: "jane@x.io", content }];
 
 /** The mod and the program together: `emit` raises an event of Claude Code and returns what it goes on with, or the refusal. */
-function claudeCode(options: Record<string, string> = {}, connected = true, env: Record<string, string> = {}) {
+function claudeCode(options: Record<string, string> = {}, connected = true, env: Record<string, string> = {}, node?: string) {
   const ask = patronus(options, "/");
   const hooks: { event: string; tools?: string[]; hook: Function; failed?: Function }[] = [];
   const toasts: string[] = [];
   const $ = {
     ui: { toast: (message: string) => toasts.push(message) },
     env: { get: async (name: string) => env[name], set: async (name: string, value: string) => void (env[name] = value) },
+    // Like Claude Code, it rejects when the program is not there.
+    process: { run: async () => { if (!node) throw new Error("spawn node ENOENT"); return { exitCode: 0, stdout: `${node}\n` }; } },
     mcp: {
-      connect: async () => (connected ? { isConnected: true, server: "plugin:patronus:patronus" } : { isConnected: false, message: "off" }),
+      connect: async () => (connected ? { isConnected: true, server: "plugin:patronus:patronus" } : { isConnected: false, reason: "failed", message: "off" }),
       call: async (_server: string, _tool: string, { check, ...args }: { check: string }) => {
         try {
           return { content: text(JSON.stringify(await ask(check, args))) };
@@ -260,3 +262,10 @@ test("without the mod a message is blocked", async () => {
   await emit("prompt.submit", { text: "fine" });
   assert.deepEqual(await ask("connected", {}), {});
 });
+
+for (const [node, reason] of [[undefined, "Node.js is missing; install version 20 or newer"], ["v18.19.1", "Node.js v18.19.1 is too old; install version 20 or newer"], ["v24.1.0", "did not start; to try again, run /mcp reconnect"]]) {
+  test(`the program does not start, with Node.js ${node}: the message says why`, async () => {
+    const { drop } = await claudeCode({}, false, {}, node).emit("prompt.submit", { text: "Hello" });
+    assert.ok(drop.includes(reason), drop);
+  });
+}

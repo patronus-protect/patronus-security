@@ -4,7 +4,8 @@ type Handler = (event: any, ctx: any) => unknown;
 
 /**
  * A stand-in for Pi: `emit` runs the handlers of an event as Pi does, `notes` collects notifications,
- * `registered` the flags, `asked` the confirmations, which `confirm` answers; `hasUI: false` is print or JSON mode.
+ * `widgets` what stood above the prompt, `registered` the flags, `asked` the confirmations, which `confirm`
+ * answers; `hasUI: false` is print or JSON mode.
  */
 export function fakePi(flags: Record<string, string | boolean> = {},
   { hasUI = true, confirm = async () => false }: { hasUI?: boolean; confirm?: () => Promise<boolean> } = {}) {
@@ -17,7 +18,8 @@ export function fakePi(flags: Record<string, string | boolean> = {},
     getFlag: (name: string) => flags[name],
   };
   const asked: string[] = [];
-  const ui = { notify: (message: string) => notes.push(message),
+  const widgets: (string[] | undefined)[] = [];
+  const ui = { setWidget: (_key: string, lines?: string[]) => void widgets.push(lines), notify: (message: string) => notes.push(message),
     confirm: (title: string, message: string) => (asked.push(`${title} ${message}`), confirm()) };
   const ctx = { cwd: "/project", hasUI, ui };
   const emit = async (event: string, payload: object = {}) => {
@@ -25,5 +27,5 @@ export function fakePi(flags: Record<string, string | boolean> = {},
     for (const handler of handlers.get(event) ?? []) result = (await handler(payload, ctx)) ?? result;
     return result as any;
   };
-  return { pi: pi as any, emit, notes, asked, registered };
+  return { pi: pi as any, emit, notes, asked, widgets, registered };
 }

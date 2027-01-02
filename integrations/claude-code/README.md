@@ -123,6 +123,8 @@ goes, often all of it: of 143 tool results with an attack from the AgentDojo ben
 when you skip permissions; where nobody can answer, as in `claude -p`, it does not run.
 
 **If a check fails**, the text is withheld, never passed on. This also holds when the Node program cannot start.
+The message says why, for example that Node is missing. Claude Code starts a program that failed again only after 15
+minutes: once Node is installed, run `/mcp reconnect plugin:patronus:patronus` to go on at once.
 
 ## Event log
 

@@ -25,6 +25,7 @@ class Scanner {
   private readonly config: { categories: string[]; dynamic_pii?: { labels: string[] } };
   constructor(config: { categories: string[]; dynamic_pii?: { labels: string[] } }) {
     if (config.categories.includes("BOOM")) throw new Error("model missing");
+    if (config.categories.includes("OFFLINE")) throw new Error("asset error: https://huggingface.co/a/b: Connection refused (os error 111)");
     this.config = config;
     configs.push(config);
   }
