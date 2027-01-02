@@ -251,6 +251,9 @@ class OnnxRuntimeOptions(TypedDict, total=False):
     intra_threads: int | None
     inter_threads: int | None
     spinning: bool | None
+    release_idle_memory: bool
+    """Whether Wolf, Tiger Guard and mGLiNERx on the CPU give the working memory of long texts back
+    after ten seconds without a run (default on)."""
 
 
 class L3PoolOptions(TypedDict, total=False):

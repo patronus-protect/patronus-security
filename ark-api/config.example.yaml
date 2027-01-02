@@ -73,9 +73,12 @@ pipeline:
 
   # Optional ONNX Runtime CPU tuning of every ONNX model, Wolf included
   # (Ark Core's `onnx_runtime`). Unset in the Ark API: 2 threads per model run,
-  # 1 between operators, no spinning; Wolf loads one session per 2 CPUs.
+  # 1 between operators, no spinning; Wolf loads one session per 2 CPUs. Models keep
+  # the working memory of long texts; `release_idle_memory: true` gives it back after ten
+  # seconds without a scan, and the first scans after such a pause take longer.
   # onnx_runtime:
   #   intra_threads: 2
+  #   release_idle_memory: false
   # Threads that run L3 jobs, each one document at a time; unset: one per CPU core this
   # container may use (at most 16). The gateway sends a worker as many submissions at once.
   # l3_threads: 4

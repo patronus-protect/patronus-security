@@ -470,6 +470,7 @@ impl Mglinerx {
             crate::l3_pool::L3Pool::for_provider(&provider, options),
             first,
             cap,
+            crate::l3_pool::idle_release(&provider, options),
             Box::new(move || load().map(|(graphs, _)| graphs)),
         );
         Self::with_runner(dir, experts, GraphRunner::Local(sessions))

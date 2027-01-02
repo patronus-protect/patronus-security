@@ -61,6 +61,8 @@ export interface NarrowOptions {
   scanMs?: number
   /** The time limit in milliseconds, instead of the one from `scanMs`. */
   timeoutMs?: number
+  /** The `metadata` of the scan that found the attack. */
+  metadata?: any
 }
 /**
  * How many `scanAsync` calls run at once in this process; the others wait, oldest first.
