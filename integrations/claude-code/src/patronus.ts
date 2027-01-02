@@ -147,7 +147,8 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       if (question) return { question };
       if (!chosen) return {};
       const set = { ...Object.fromEntries(CHECKS.map((check) => [check, chosen.checks.includes(check)])),
-        injection_cuts: chosen.injectionCuts, tool_results: chosen.toolResults };
+        ...Object.fromEntries(Object.entries(chosen.settings).flatMap(([check, settings]) =>
+          Object.entries(settings).map(([name, value]) => [optionName(check as Check, name), value]))) };
       for (const [name, value] of Object.entries(set)) options[name] = String(value);
       [privacy, security, moderation] = CHECKS.map(start);
       return { options: set };
