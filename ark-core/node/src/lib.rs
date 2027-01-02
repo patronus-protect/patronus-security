@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Node binding of Patronus Ark Core, with the API of the Python binding: a `Scanner` with `scan`,
-//! `shellVerdict` and `toolVerdict`, and `redact`. Reports and verdicts are plain objects.
+//! `shellVerdict` and `toolVerdict`, `redact` and
+//! `extractFile`. Reports and verdicts are plain objects.
 mod lanes;
 
-use napi::{bindgen_prelude::*, JsObject};
+use napi::{bindgen_prelude::*, Env, JsObject, Task};
 use napi_derive::napi;
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
+    files::{self, FileText},
     narrowing, parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
     SecurityCategory, TEXT_CATEGORIES,
 };
@@ -333,4 +335,50 @@ pub fn redact(text: String, report: Value, options: Option<RedactOptions>) -> Re
         .map(|categories| categories.iter().map(String::as_str).collect());
     patronus_ark_core::redaction::redact(&text, native, categories.as_deref(), replacement)
         .map_err(invalid)
+}
+
+/// What `extractFile` found: the `text` to scan, or the `note` to show in place of a check.
+#[napi(object)]
+pub struct ExtractedFile {
+    pub text: Option<String>,
+    pub note: Option<String>,
+}
+
+pub struct ExtractFile(Buffer);
+
+impl Task for ExtractFile {
+    type Output = FileText;
+    type JsValue = ExtractedFile;
+
+    fn compute(&mut self) -> Result<FileText> {
+        Ok(files::extract(&self.0))
+    }
+
+    fn resolve(&mut self, _env: Env, output: FileText) -> Result<ExtractedFile> {
+        Ok(match output {
+            FileText::Text(text) => ExtractedFile {
+                text: Some(text),
+                note: None,
+            },
+            FileText::NotAnalysed(kind) => ExtractedFile {
+                text: None,
+                note: Some(files::note(kind)),
+            },
+        })
+    }
+}
+
+/// The text of a Word, Excel, PowerPoint, PDF or text file, read beside the calling thread.
+/// Damaged and encrypted documents, images, archives and other binary files give a `note`
+/// instead: they are not checked.
+#[napi(ts_return_type = "Promise<ExtractedFile>")]
+pub fn extract_file(file: Buffer) -> AsyncTask<ExtractFile> {
+    AsyncTask::new(ExtractFile(file))
+}
+
+/// The note of `extractFile` for `text` that a tool made from the bytes of a binary file;
+/// `null` for other text, which can be scanned.
+#[napi]
+pub fn undecodable_note(text: String) -> Option<String> {
+    files::undecodable(&text).map(files::note)
 }

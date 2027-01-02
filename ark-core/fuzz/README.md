@@ -18,8 +18,11 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   collation, and the decoding of graph outputs built from the bytes) never panic; words are slices on
   char boundaries, windows cover every word, decoded spans stay inside the window and merged mentions
   never overlap.
+- `file_text`: any bytes, and the same bytes as the parts of Office files and as a page of a PDF, give
+  their text or are not analysed, never a panic.
 - `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
-  bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
+  bytes are parsed or refused at load, never a panic; a module the model accepts scores without one,
+  in its own windows too, and the windows of any text score finite.
 - `narrowing`: narrowing any text to its attacks never panics; the result holds no attack and changes only
   the masked bytes.
 

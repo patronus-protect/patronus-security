@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
-const { Scanner, redact, setMaxConcurrentScans } = createRequire(import.meta.url)("../index.js");
+const { Scanner, extractFile, redact, setMaxConcurrentScans, undecodableNote } = createRequire(import.meta.url)("../index.js");
 // The folder for downloaded models. Without it the tests that need one are skipped, as on pull requests.
 const models = process.env.PATRONUS_TEST_MODELS;
 const needsModels = { skip: !models && "downloads models: set PATRONUS_TEST_MODELS" };
@@ -106,8 +106,8 @@ test("scanners load while a long scan runs and others wait", async () => {
   const scanner = new Scanner({ categories: ["pii", "dlp"] });
   setMaxConcurrentScans(2);
   const done = [];
-  const long = `${TEXT} and some more words to read. `.repeat(5_000);
-  const scans = Array.from({ length: 4 }, () => scanner.scanAsync(long).then(() => done.push("long")));
+  const long = `${TEXT} and some more words to read. `.repeat(20_000);
+  const scans = Array.from({ length: 10 }, () => scanner.scanAsync(long).then(() => done.push("long")));
   const loads = ["pii", "dlp"].map((name) => Scanner.load({ categories: [name] }).then(() => done.push(name)));
   await Promise.all([...scans, ...loads]);
   assert.equal(done.at(-1), "long", done.join());
@@ -264,4 +264,13 @@ test("toolVerdict needs Husky's block in the configuration", () => {
   const scanner = new Scanner();
   assert.throws(() => scanner.toolVerdict({ tool: "send", arguments: {} }), /tool is not configured/);
   assert.throws(() => scanner.toolVerdict({ arguments: {} }), /call/);
+});
+
+test("extractFile gives the text of a file or the note for one that is not checked", async () => {
+  assert.deepEqual(await extractFile(Buffer.from("%PDF- is only text here")), { text: "%PDF- is only text here" });
+  const image = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(64, 0xff)]);
+  const note = "Patronus did not check this file (image).";
+  assert.deepEqual(await extractFile(image), { note });
+  assert.equal(undecodableNote(image.toString()), note);
+  assert.equal(undecodableNote("plain text"), null);
 });

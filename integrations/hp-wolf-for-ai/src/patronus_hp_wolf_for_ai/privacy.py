@@ -24,7 +24,7 @@ class PatronusPrivacy(TextGuardrail):
     name = "patronus_privacy"
     actions = (Outcome.SANITIZE, Outcome.BLOCK, Outcome.AUDIT)
     own_settings = frozenset({"categories", "replacement", "dynamic-labels", "dynamic-experts", "dynamic-threshold",
-                              "dynamic-label-thresholds"})
+                              "dynamic-label-thresholds", "threads"})
     context_settings = {ContentKind.PROVIDER_REASONING: ("reasoning-action", Outcome.AUDIT)}
     context_choices = (*CONTEXT_ACTIONS, Outcome.SANITIZE)
 
@@ -32,6 +32,7 @@ class PatronusPrivacy(TextGuardrail):
         super().configure(settings)
         self.categories = settings.names("categories", PRIVACY_CATEGORIES, PRIVACY_CATEGORIES)
         self.replacement = settings.text("replacement", "[{label}]")
+        self.threads = settings.count("threads", 1)
         # What else to mask, found by mGLiNERx. `privacy_config` and Core check the values.
         self.dynamic = {
             "labels": settings.optional_strings("dynamic-labels"),
@@ -41,8 +42,8 @@ class PatronusPrivacy(TextGuardrail):
         }
 
     def scanner_config(self) -> dict[str, Any]:
-        return privacy_config(self.categories, **self.dynamic, cache_root=self.cache_root, download=self.download,
-                              overrides=self.overrides)
+        return privacy_config(self.categories, **self.dynamic, threads=self.threads, cache_root=self.cache_root,
+                              download=self.download, overrides=self.overrides)
 
     def evaluate(self, result: Result) -> Decision:
         """Apply the action to every text with findings; a block discards earlier masking."""
