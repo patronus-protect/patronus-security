@@ -39,6 +39,7 @@ def test_security_config_takes_the_cuts_in_front_of_wolf_also_by_their_earlier_n
 def test_cuts_and_routing_apply_only_where_wolf_runs():
     front = {"l1_cuts": "fast", "routing": True}
     assert security_config(["injection"], **front)["routing"] == {"enabled": True}
+    assert security_config(["injection"], **front, overrides={"max_level": "L3"})["routing"] == {"enabled": True}
     assert "routing" not in security_config(["injection"])
     for off in ({"wolf": False}, {"classes": ["jailbreak"]}, {"overrides": {"wolf": None}},
                 {"overrides": {"max_level": "l1"}}, {"overrides": {"l3": False}}):

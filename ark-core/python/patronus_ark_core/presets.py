@@ -132,7 +132,7 @@ def security_config(
                        "download_categories": ["injection"]})
         # Core refuses the cuts in front of Wolf where `overrides` switch Wolf off.
         final = merge_config(config, overrides)
-        if final.get("max_level", "l3") == "l3" and "wolf" in final and final.get("l3") is not False:
+        if final.get("max_level", "l3") in ("l3", "L3") and "wolf" in final and final.get("l3") is not False:
             if cuts := _L1_CUTS[l1_cuts]:
                 config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] = cuts
             if routing:
