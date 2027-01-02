@@ -153,6 +153,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
   `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
   `GET /internal/status` reports them as `finished_events`.
+- **Prompt extraction false alarm on test output (Ark Core):** the built-in L1
+  `prompt_extraction` model flagged a long Django test run (progress lines of dots, `s`, `E` and
+  `F`) as prompt extraction. It is retrained with the same benign terminal, test-runner and code
+  output as the `jailbreak` model and clears it. Detection on the measured German and English
+  sets stays within one point. Same model size, same L1 cost.
 
 ## [0.2.2] - 2026-12-25
 
