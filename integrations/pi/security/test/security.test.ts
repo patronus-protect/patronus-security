@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, hold, limits } from "../../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, firstStart, hold, limits } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -58,9 +58,28 @@ test("a failed download is told in plain words, and to nobody once the session h
 test("a message stays on the screen while it waits for the models, and only then", async () => {
   const { emit, widgets } = setup();
   await emit("input", { text: "Hello\nthere" });
-  assert.deepEqual(widgets, [["> Hello", "Patronus is loading its models. Your message is sent once it is checked."], undefined]);
+  assert.deepEqual(widgets, [["> Hello", "Your message is sent once Patronus has loaded its models and checked it."], undefined]);
   await emit("input", { text: "Hello again" });
   assert.deepEqual(widgets.slice(2), [undefined]);
+});
+
+test("a first start tells how far the download is, and when it is done; later ones are silent", async () => {
+  const { emit, widgets, notes } = setup();
+  await firstStart(() => emit("session_start"), 3, () => assert.deepEqual([widgets, notes],
+    [[["Patronus Security is downloading its models, once: 3 of 145 MB."]], []]));
+  assert.deepEqual([widgets.slice(1), notes], [[undefined], ["Patronus Security is ready."]]);
+  await firstStart(() => emit("session_start"), 0);
+  assert.deepEqual([widgets.length, notes.length], [2, 1]);
+});
+
+test("without a screen a first start is told in two lines", async () => {
+  const { pi, emit } = fakePi({}, { hasUI: false });
+  const said: string[] = [];
+  security(pi);
+  const log = mock.method(console, "error", (line: string) => void said.push(line));
+  await firstStart(() => emit("session_start"), 3);
+  log.mock.restore();
+  assert.deepEqual(said, ["Patronus Security is downloading its models, once: 3 of 145 MB.", "Patronus Security is ready."]);
 });
 
 test("an image passes with a note; a binary file read as text and a file with an attack do not pass as fine", async () => {

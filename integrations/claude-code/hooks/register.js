@@ -38,12 +38,22 @@ const NEVER_COUNT = "1000000";
 /** About the 25,000 tokens Claude Code itself allows for one read. */
 const MAX_READ = 100_000;
 
+/** Shows how far the downloads of a first start are. A prompt that cannot be checked tells why. */
+function showDownloads($) {
+  const timer = $.clock.every(1000, async () => {
+    const { loading, text } = await ask($, "status", {}).catch(() => ({}));
+    $.ui.status(text);
+    if (!loading) timer.cancel();
+  });
+}
+
 export function register(on, { privacy }) {
+  on("session.start", async ($, e, next) => {
+    showDownloads($);
+    if (privacy && !await $.env.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")) await $.env.set("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", NEVER_COUNT);
+    return next(e);
+  });
   if (privacy) {
-    on("session.start", async ($, e, next) => {
-      if (!await $.env.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")) await $.env.set("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", NEVER_COUNT);
-      return next(e);
-    });
     on("tool.call", { tool: "Read" }, async ($, e, next) => {
       // `allow_large` has the tokens counted too.
       const { allow_large, ...input } = e;

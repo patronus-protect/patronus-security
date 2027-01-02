@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, same } from "../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, firstStart, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 const { optionName, patronus } = await import("../src/patronus.ts");
@@ -20,8 +20,10 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
   const ask = patronus(options, "/");
   const hooks: { event: string; tools?: string[]; hook: Function; failed?: Function }[] = [];
   const toasts: string[] = [];
+  const statuses: (string | undefined)[] = [];
   const $ = {
-    ui: { toast: (message: string) => toasts.push(message) },
+    ui: { toast: (message: string) => toasts.push(message), status: (line?: string) => void statuses.push(line) },
+    clock: { every: (ms: number, run: () => void) => { const timer = setInterval(run, ms); return { cancel: () => clearInterval(timer) }; } },
     env: { get: async (name: string) => env[name], set: async (name: string, value: string) => void (env[name] = value) },
     // Like Claude Code, it rejects when the program is not there.
     process: { run: async () => { if (!node) throw new Error("spawn node ENOENT"); return { exitCode: 0, stdout: `${node}\n` }; } },
@@ -38,6 +40,8 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
   };
   register((event: string, ...rest: any[]) => {
     const entry: (typeof hooks)[0] = { event, tools: rest.length > 1 ? [rest[0].tool].flat() : undefined, hook: rest.at(-1) };
+    // Claude Code loads none of the hooks then.
+    assert.ok(entry.tools || !hooks.some((h) => h.event === event && !h.tools), `${event} is registered twice`);
     hooks.push(entry);
     return { catch: (failed: Function) => void (entry.failed = failed) };
   }, { privacy: options.privacy !== "false" });
@@ -56,7 +60,7 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
   };
   const row = async (door: string, content: unknown, more: { name?: string } = {}) =>
     (await emit("session.append", { door, message: { name: more.name, content } })).message.content;
-  return { ask, emit, env, row, toasts };
+  return { ask, emit, env, row, statuses, toasts };
 }
 
 test("a message is masked, or blocked with the reason", async () => {
@@ -269,3 +273,10 @@ for (const [node, reason] of [[undefined, "Node.js is missing; install version 2
     assert.ok(drop.includes(reason), drop);
   });
 }
+
+test("a first start shows how far the downloads are in the status line, until all is loaded", async () => {
+  let code: ReturnType<typeof claudeCode>;
+  const line = "Patronus Security is downloading its models, once: 3 of 145 MB. Patronus Moderation is downloading its models, once: 3 of 272 MB.";
+  await firstStart(() => (code = claudeCode(), code.emit("session.start", {})), 3, () => assert.equal(code.statuses.at(-1), line));
+  assert.deepEqual([code!.statuses.at(-1), code!.toasts], [undefined, ["Patronus Security is ready.", "Patronus Moderation is ready."]]);
+});

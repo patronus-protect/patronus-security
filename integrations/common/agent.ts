@@ -4,6 +4,7 @@
 import { createHash, randomInt } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
+import { watchDownload } from "./download.ts";
 import { DEFAULTS, Guard, INJECTION_CUTS, TOOL_RESULTS, parseLabelThresholds, parseScannerConfig, parseThreshold, type Checked, type Piece, type Settings, type Verdict } from "./guard.ts";
 
 export type Check = "privacy" | "security" | "moderation";
@@ -234,7 +235,9 @@ export class CommandLog {
 export interface Host {
   agent: string;
   cwd: string;
-  notify(message: string, level: "warning" | "error"): void;
+  notify(message: string, level: "info" | "warning" | "error"): void;
+  /** A line that stays, in place of the one before, until it is `undefined`. Without it, `notify` gets the first. */
+  progress?(message: string | undefined): void;
 }
 
 /** What the user set, unchecked; `undefined`: the default. */
@@ -393,17 +396,30 @@ export class Checker {
   }
 
   /**
-   * Loads the models now, in the background. A failure is only a warning: the first check tries again and fails
-   * closed. After `reset` nobody is told: the session it was for has ended.
+   * Loads the models now, in the background, and tells how far a download is. A failure is only a warning: the
+   * first check tries again and fails closed. After `reset` nobody is told: the session it was for has ended.
    */
   async load(host: Host): Promise<void> {
     let guard: Guard | undefined;
+    let first = true;
+    let stop = () => false;
+    const current = () => this.guard === guard;
     try {
       guard = this.guard ??= this.build(host);
+      stop = watchDownload(guard.settings, (done, total) => {
+        const text = `Patronus ${this.name} is downloading its models, once: ${done} of ${total} MB.`;
+        if (!current()) return;
+        if (host.progress) host.progress(text);
+        else if (first) host.notify(text, "info");
+        first = false;
+      });
       await guard.load();
       this.ready = true;
+      if (stop() && current()) host.notify(`Patronus ${this.name} is ready.`, "info");
     } catch (error) {
-      if (this.guard === guard) host.notify(`Patronus ${this.name} could not load its models yet (${reasonOf(error)}).`, "warning");
+      if (current()) host.notify(`Patronus ${this.name} could not load its models yet (${reasonOf(error)}).`, "warning");
+    } finally {
+      if (stop() && current()) host.progress?.(undefined);
     }
   }
 

@@ -20,6 +20,8 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   /** What the user should see; it goes out with the next answer. */
   const warnings: string[] = [];
   const host = { agent: "claude-code", cwd, notify: (message: string) => void (warnings.includes(message) || warnings.push(message)) };
+  /** The checks that still load, each with how far its download is. */
+  const loading = new Map<Check, string | undefined>();
   const start = (check: Check) => {
     if (options[check] === "false") return undefined;
     const choices = Object.fromEntries(Object.entries(OPTIONS[check]).map(([name, option]) => {
@@ -27,7 +29,8 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       return [name, option.default === true ? value !== "false" : value];
     }));
     const checker = new Checker(check, () => choices, (name) => optionName(check, name));
-    void checker.load(host);
+    loading.set(check, undefined);
+    void checker.load({ ...host, progress: (text) => void loading.set(check, text) }).finally(() => loading.delete(check));
     return { name: checker.name, run: <T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T) => checker.run(host, work, failed) };
   };
   const privacy = start("privacy");
@@ -125,6 +128,10 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
     /** Lines of an answer on their way to the screen: the note in their place, if they may not be shown. */
     async display({ text }: { text: string }) {
       return { note: text.trim() && await answer(text) };
+    },
+    /** How far the downloads are, for the status line, as long as something loads. */
+    async status() {
+      return { loading: loading.size > 0, text: [...loading.values()].filter(Boolean).join(" ") || undefined };
     },
     /** Stops a message that hooks/register.js did not see; in the form of a UserPromptSubmit hook's answer. */
     async connected() {

@@ -33,7 +33,9 @@ export class Patronus {
     }
     pi.on("session_start", (_event, ctx) => {
       this.checker.reset();
-      void this.checker.load(hostOf(ctx));
+      const { hasUI, ui } = ctx;
+      void this.checker.load({ ...hostOf(ctx),
+        ...(hasUI ? { progress: (text) => ui.setWidget(`patronus-${check}`, text ? [text] : undefined) } : {}) });
     });
     // Pi throws when a session's context is used after its end.
     pi.on("session_shutdown", () => this.checker.reset());
@@ -48,7 +50,7 @@ export class Patronus {
     this.pi.on("input", async (event, ctx) => {
       const { ui } = ctx;
       // Pi has emptied the prompt by now, and shows the message only after the check.
-      if (!this.checker.ready) ui.setWidget("patronus", [`> ${event.text.split("\n", 1)[0]}`, "Patronus is loading its models. Your message is sent once it is checked."]);
+      if (!this.checker.ready) ui.setWidget("patronus", [`> ${event.text.split("\n", 1)[0]}`, "Your message is sent once Patronus has loaded its models and checked it."]);
       try {
         return await this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
           const checked = await guard.input(event.text, filesOf(event.images));
