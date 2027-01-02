@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Patronus Privacy for OpenCode: masks personal data and secrets in every request before the model reads it.
-import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
+import { Masker, maskStrings } from "./shared/agent.ts";
 import { plugin, REQUESTS2, type Patronus } from "./shared/opencode.ts";
 
 type Mask = (text: string) => string;
@@ -27,15 +27,15 @@ function maskPart(part: Part, mask: Mask): Part {
   return out;
 }
 
-/** `mask` masks the parts of each message (if the check fails, every text becomes the note); `restore` undoes it for a file tool. */
-function masker({ run }: Patronus) {
-  const masker = new Masker();
+/** `mask` masks the parts of each message (if the check fails, every text becomes the note); `restore` undoes it for a tool. */
+function masker({ run, options }: Patronus) {
+  const masker = new Masker(() => options.restore);
   return {
     mask: (messages: readonly (readonly Part[])[]): Promise<Part[][]> => {
       const all = (mask: Mask) => messages.map((parts) => parts.map((part) => maskPart(part, mask)));
-      return run((guard) => masker.mask(all, guard.pieces), (note) => all(() => note));
+      return run((guard) => masker.mask(all, (text) => guard.pieces(text)), (note) => all(() => note));
     },
-    restore: <T>(tool: string, input: T): T => (FILE_TOOLS.includes(tool) ? masker.restore(input) : input),
+    restore: <T>(tool: string, input: T): T => masker.restore(tool, input),
   };
 }
 

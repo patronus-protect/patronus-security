@@ -4,8 +4,10 @@ pub mod deprecation;
 pub mod detectors;
 #[doc(hidden)]
 pub mod diagnostics;
+pub mod files;
 #[cfg(all(feature = "manylinux-compat", target_os = "linux", target_env = "gnu"))]
 mod glibc_compat;
+pub mod narrowing;
 pub mod native;
 pub mod normalization;
 pub mod redaction;

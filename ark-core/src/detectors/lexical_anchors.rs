@@ -4,6 +4,9 @@ use aho_corasick::AhoCorasick;
 use serde::Deserialize;
 use std::{collections::HashMap, ops::Range, sync::OnceLock};
 
+use super::alphabet::tables;
+use super::anchor_syntax::fold_literal;
+
 #[derive(Debug, Deserialize)]
 pub struct LexicalAnchor {
     pub id: String,
@@ -75,13 +78,6 @@ impl AnchorPresence {
     }
 }
 
-pub fn fold_literal(word: &str) -> String {
-    word.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| if c == 'ſ' { 's' } else { c })
-        .collect()
-}
-
 impl LexicalAnchorScanner {
     /// One immutable automaton shared by all four categories and all requests.
     pub fn shared() -> &'static Self {
@@ -127,11 +123,10 @@ impl LexicalAnchorScanner {
             // The necessary words of the threat and injection catalogue rules
             // and of the structural injection check ride on the same pass as
             // gates only: they belong to no anchor.
-            let catalog_words = crate::detectors::injection::rule_catalog::rule_words();
-            for word in crate::detectors::threat::rule_words()
-                .iter()
-                .chain(catalog_words.iter().flatten())
-                .flatten()
+            for word in tables()
+                .rules
+                .values()
+                .flat_map(|rule| &rule.words)
                 .chain(crate::detectors::injection::structural::rule_words())
             {
                 if !indices.contains_key(word) {

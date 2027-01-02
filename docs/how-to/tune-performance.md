@@ -251,6 +251,7 @@ processes share a machine, or when the scanner must not take all cores from your
             intra_threads: Some(2),
             inter_threads: Some(1),
             spinning: Some(false),
+            ..OnnxRuntimeOptions::default()
         };
         let mut scanner = SecurityGateway::new(config).expect("valid config");
         scanner.warmup().expect("warmup");
@@ -271,6 +272,10 @@ L3 wolf-defender-small benign
 The answers are the same as with the defaults; only how the models use the CPU changes.
 `intra_threads` is the number of threads inside one model run, `inter_threads` the number of
 parallel operators, and `spinning: False` lets idle threads sleep instead of busy-waiting.
+
+On the CPU, Wolf, Tiger Guard and mGLiNERx give the working memory of long texts back after ten seconds
+without a run. Set `"release_idle_memory": False` to keep it: a service with enough memory then answers a
+burst of requests after a pause faster. The HTTP API keeps it by default.
 
 GPU backends (`coreml`, `cuda`, `directml`, `tensorrt`, or `gpu` for the platform default) need
 a build with the matching ONNX Runtime provider. The published Python wheel and the default Rust
@@ -338,11 +343,10 @@ Every scan releases the GIL, so Python threads scan at the same time.
   each model's `execution.max_sessions` (or `PATRONUS_L3_MAX_SESSIONS` for all of them) caps its
   sessions and their memory (see
   [Use all cores of one machine](deploy-http-api.md#use-all-cores-of-one-machine)).
-- **Ark Core `Scanner`:** one scanner serves one call at a time. A simultaneous call waits for it
-  with the GIL released. Its `ScanControl` is checked before the wait and again when its scan
-  starts, not during the wait: a deadline that passes while the call waits raises
-  `DeadlineExceededError` once the scanner is free, not earlier. For parallel work, use a pool
-  with one scanner per thread.
+- **Ark Core `Scanner`:** threads can scan with one scanner at once; calls release the GIL. The
+  model runs of all scans share the places of [the L3 pool](../reference/configuration.md#the-l3-pool),
+  oldest first, so a short text gets its turn between the windows of a long one. `reload_shell`
+  and `reload_tool` wait for the running calls, and new calls wait for them.
 - **Processes:** a `SecurityGateway` and a `Scanner` pickle as their config, so
   `multiprocessing`, `concurrent.futures.ProcessPoolExecutor` or Ray can hand them to worker
   processes. Unpickling builds a new one from the config (secrets such as
