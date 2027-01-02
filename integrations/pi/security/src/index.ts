@@ -3,8 +3,8 @@
 // bash commands before they run (or asks the user first, where Cat asks).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { CommandLog, NOTE, textOf } from "./shared/agent.ts";
-import type { Guard } from "./shared/guard.ts";
+import { CommandLog, NOTE, filesOf, textOf } from "./shared/agent.ts";
+import type { Verdict } from "./shared/guard.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 export default function (pi: ExtensionAPI) {
@@ -14,9 +14,10 @@ export default function (pi: ExtensionAPI) {
   patronus.guardInput();
 
   const withheld = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
-  pi.on("tool_result", (event, ctx) => patronus.run(ctx, (guard) => {
-    const checked = guard.toolResult(textOf(event.content));
-    return checked.blocked ? withheld(NOTE.tool(checked.found)) : undefined;
+  pi.on("tool_result", (event, ctx) => patronus.run<ReturnType<typeof withheld> | undefined>(ctx, async (guard) => {
+    const checked = await guard.toolResult(textOf(event.content), filesOf(event.content));
+    if (!checked.blocked) return undefined;
+    return { ...withheld(NOTE.tool(checked)), isError: checked.rest === undefined || event.isError };
   }, withheld));
 
   // Cat's `ask` asks the user when Pi has a UI; without one (print and JSON mode) it blocks.
@@ -31,7 +32,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
     const command = String(event.input.command);
-    const verdict = patronus.run<ReturnType<Guard["command"]> | string>(ctx, (guard) => guard.command(command, log.ran("")), (reason) => reason);
+    const verdict = await patronus.run<Verdict | string>(ctx, (guard) => guard.command(command, log.ran("")), (reason) => reason);
     if (typeof verdict === "string") return { block: true, reason: verdict };
     const { decision, policies, facts } = verdict;
     if (decision === "block") return { block: true, reason: NOTE.command(policies) };

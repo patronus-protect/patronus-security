@@ -33,7 +33,7 @@ function masker({ run, options }: Patronus) {
   return {
     mask: (messages: readonly (readonly Part[])[]): Promise<Part[][]> => {
       const all = (mask: Mask) => messages.map((parts) => parts.map((part) => maskPart(part, mask)));
-      return run((guard) => masker.mask(all, guard.pieces), (note) => all(() => note));
+      return run((guard) => masker.mask(all, (text) => guard.pieces(text)), (note) => all(() => note));
     },
     restore: <T>(tool: string, input: T): T => masker.restore(tool, input),
   };

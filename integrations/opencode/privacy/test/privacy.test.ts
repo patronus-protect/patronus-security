@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, inline, same } from "../../../common/testing.ts";
+import { ARK_CORE, configs, same } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
-mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
 const { default: privacy } = await import("../src/index.ts");
 const { OPTIONS } = await import("../src/shared/agent.ts");
 
@@ -70,7 +69,7 @@ test("line numbers of a read file hide nothing and stay; a value over several li
   const { Masker } = await import("../src/shared/agent.ts");
   const seen: string[] = [];
   const masker = new Masker();
-  const masked = await masker.mask((mask) => mask("Read file /a, lines 1-6\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), (text) => {
+  const masked = await masker.mask((mask) => mask("Read file /a, lines 1-6\n1: KEY\n2: a\n3: b\n4: \n5: END\n6: "), async (text) => {
     seen.push(text);
     return ["Read file /a, lines 1-6\n", { label: "KEY", value: "KEY", from: ["dlp"] }, "\n", { label: "PEM", value: "a\nb", from: ["dlp"] }, "\n\nEND\n"];
   });
@@ -97,7 +96,7 @@ for (const [name, text, plain] of [
 test("a secret that looks like a placeholder is masked; our own placeholder is not masked again", async () => {
   const { Masker } = await import("../src/shared/agent.ts");
   const masker = new Masker();
-  const mask = (value: string) => masker.mask((m) => m(value), (text) => [{ label: "CREDENTIAL", value: text, from: ["dlp"] }]);
+  const mask = (value: string) => masker.mask((m) => m(value), async (text) => [{ label: "CREDENTIAL", value: text, from: ["dlp"] }]);
   const masked = await mask("PROD_DB_2026_bcdf");
   assert.equal(same(masked), "[CREDENTIAL_x]");
   for (const own of [masked, masked.slice(1, -1)]) assert.equal(await mask(own), own);
@@ -161,7 +160,7 @@ for (const version of [1, 2]) {
 async function masked(value: string, from: string[], restore?: unknown) {
   const { Masker } = await import("../src/shared/agent.ts");
   const masker = new Masker(() => restore);
-  return { masker, name: await masker.mask((m) => m(value), (text) => [{ label: "X", value: text, from }]) };
+  return { masker, name: await masker.mask((m) => m(value), async (text) => [{ label: "X", value: text, from }]) };
 }
 
 for (const [from, restore, back] of [
@@ -181,8 +180,16 @@ for (const [from, restore, back] of [
 
 test("a value that is found once more as a secret does not go back", async () => {
   const { masker, name } = await masked("Jane", ["pii"]);
-  assert.equal(await masker.mask((m) => m("Jane "), () => [{ label: "X", value: "Jane", from: ["dlp"] }, " "]), `${name} `);
+  assert.equal(await masker.mask((m) => m("Jane "), async () => [{ label: "X", value: "Jane", from: ["dlp"] }, " "]), `${name} `);
   assert.equal(masker.restore("mail", name), name);
+});
+
+test("a value that is found as a secret under another label does not go back either", async () => {
+  const { masker, name } = await masked("jane@x.io", ["pii"]);
+  const other = await masker.mask((m) => m("password=jane@x.io"), async () => ["password=", { label: "CREDENTIAL", value: "jane@x.io", from: ["dlp"] }]);
+  assert.match(other, /^password=\[CREDENTIAL_/);
+  assert.equal(masker.restore("mail", name), name);
+  assert.equal(masker.restore("write", name), "jane@x.io");
 });
 
 test("a value a shell would run stays a placeholder in a command, and goes back elsewhere", async () => {

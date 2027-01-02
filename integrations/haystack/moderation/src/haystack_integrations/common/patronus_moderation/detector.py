@@ -4,9 +4,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
-from patronus_ark_core.presets import Download, check_classes, merge_config, moderation_config
+from patronus_ark_core.presets import Download, check_classes, moderation_config
 
-from .shared.scanning import Configured, Detector, speed
+from .shared.scanning import Configured, Detector
 
 
 class ModerationSettings(Configured):
@@ -45,6 +45,6 @@ class ModerationSettings(Configured):
                          "parallel_windows": parallel_windows, "model_dir": model_dir, "download": download,
                          "scanner_config": scanner_config, "timeout_ms": timeout_ms}
         config = moderation_config(
-            classes, tiger_guard=tiger_guard, cache_root=model_dir, download=download,
-            overrides=speed("tiger_guard" if tiger_guard else None, threads, parallel_windows))
-        self.detector = Detector(merge_config(config, scanner_config), timeout_ms)
+            classes, tiger_guard=tiger_guard, threads=threads, parallel_windows=parallel_windows, cache_root=model_dir,
+            download=download, overrides=scanner_config)
+        self.detector = Detector(config, timeout_ms)  # type: ignore[arg-type]

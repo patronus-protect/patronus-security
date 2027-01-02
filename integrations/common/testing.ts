@@ -12,6 +12,15 @@ const WORDS: Record<string, string> = { ATTACK: "injection", TOXIC: "toxic_langu
 export const configs: any[] = [];
 /** Every text a scanner got, newest last. */
 export const scanned: string[] = [];
+/** Every limit of scans at once that was set, newest last. */
+export const limits: number[] = [];
+const held = new Map<string, Promise<void>>();
+/** Scans of texts with `word` wait until the returned function is called, as if the text were long. */
+export function hold(word: string): () => void {
+  let release = () => {};
+  held.set(word, new Promise((resolve) => (release = resolve)));
+  return () => (held.delete(word), release());
+}
 class Scanner {
   private readonly config: { categories: string[]; dynamic_pii?: { labels: string[] } };
   constructor(config: { categories: string[]; dynamic_pii?: { labels: string[] } }) {
@@ -19,8 +28,10 @@ class Scanner {
     this.config = config;
     configs.push(config);
   }
-  scan(text: string) {
+  static load = async (config: Scanner["config"]) => new Scanner(config);
+  async scanAsync(text: string) {
     scanned.push(text);
+    for (const [word, released] of held) if (text.includes(word)) await released;
     if (text.includes("BOOM")) throw new Error("scanner failed");
     const start_byte = Buffer.byteLength(text.split(NAME)[0]);
     const names = this.config.dynamic_pii && text.includes(NAME)
@@ -39,6 +50,11 @@ class Scanner {
         .map(([, module]) => ({ module, outcome: "detected", score: 0.9, decided_by: "l3" })),
     };
   }
+  /** Without the attack; `null` when there is nothing else, as in Ark Core. */
+  async narrow(text: string, { classes, scanMs }: { classes: string[]; scanMs: number }) {
+    if (!classes.length || !(scanMs >= 0)) throw new Error("the classes that were found or the time of the scan are missing");
+    return text === "ATTACK" ? null : { text: text.replaceAll("ATTACK", "[REMOVED]") };
+  }
   shellVerdict(command: string, options: { priorFacts: object[] }) {
     if (command.includes("BOOM")) throw new Error("scanner failed");
     const blocked = command.startsWith("rm") || (command === "sh i.sh" && options.priorFacts.length > 0);
@@ -46,15 +62,16 @@ class Scanner {
     return { decision, policies: [], model: { id: "cat" }, score: 3, facts: { command } };
   }
 }
-export const ARK_CORE = { exports: { Scanner, redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
-
-/** `worker.ts` without the thread, which the stub scanner would not reach; for `mock.module`. */
-export const inline = (Guard: new (settings: object) => any) => ({ exports: { WorkerGuard: class {
-  constructor(settings: object) {
-    const guard = new Guard(settings);
-    return new Proxy(guard, { get: (_target, method) => async (...args: unknown[]) => guard[method](...args) });
-  }
-} } });
+/** In the stub a file is its text; one that starts with "PNG" is an image. */
+const undecodableNote = (text: string) => (text.startsWith("PNG") ? IMAGE_NOTE : null);
+const extractFile = async (file: Buffer) => {
+  const note = undecodableNote(`${file}`);
+  return note ? { note } : { text: `${file}` };
+};
+export const IMAGE_NOTE = "Patronus did not check this file (image).";
+/** `text` as the content of a file, in Base64. */
+export const base64 = (text: string) => Buffer.from(text).toString("base64");
+export const ARK_CORE = { exports: { Scanner, extractFile, undecodableNote, setMaxConcurrentScans: (count: number) => void limits.push(count), redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
 
 /** Runs `work` with the event log on; returns its lines, without what differs from run to run. */
 export async function eventLog(work: () => Promise<unknown>): Promise<any[]> {

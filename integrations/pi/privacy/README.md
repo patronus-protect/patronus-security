@@ -51,7 +51,7 @@ as `[PERSON_kfqt]`.
 
 Choose narrow labels: broad ones, such as `organization` or `location`, also mask names in your code and file
 paths. The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while
-it is used. It reads every new text, and Pi waits while it does: a long tool result can hold the screen.
+it is used. It reads every new text, so checks take longer.
 
 ## Compared with pi-warden, leakshield and pi-redact
 
