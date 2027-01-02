@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 
 const { Scanner, extractFile, redact, setMaxConcurrentScans, undecodableNote } = createRequire(import.meta.url)("../index.js");
 // The folder for downloaded models. Without it the tests that need one are skipped, as on pull requests.
@@ -38,7 +40,8 @@ test("narrow removes only the attack, or answers null", async () => {
   assert.ok(checks > 0);
   assert.equal((await scanner.narrow(text, { replacement: "(gone)" })).text, `${before}(gone)`);
   assert.equal((await scanner.narrow(text, { classes: ["injection"] })).text, narrowed.text);
-  assert.throws(() => scanner.narrow(text, { classes: ["nonsense"] }), /nonsense/);
+  await assert.rejects(scanner.narrow(text, { classes: ["nonsense"] }), { code: "InvalidArg", message: /nonsense/ });
+  assert.equal((await scanner.narrow(text, { metadata: { tenant: "a" } })).text, narrowed.text);
   assert.equal(await scanner.narrow(text, { timeoutMs: 0 }), null);
   assert.equal((await scanner.narrow(text, { scanMs: 4000 })).text, narrowed.text);
   assert.equal(await scanner.narrow(attack), null);
@@ -69,6 +72,19 @@ test("scanAsync and load answer like scan and new, and refuse the same", async (
   assert.deepEqual(found(await scanner.scanAsync(TEXT, { categories: ["pii"] })), found(scanner.scan(TEXT, { categories: ["pii"] })));
   await assert.rejects(Scanner.load({ categories: ["nonsense"] }), { code: "InvalidArg" });
   await assert.rejects(scanner.scanAsync(TEXT, { timeoutMs: 0 }));
+  await assert.rejects(scanner.scanAsync(TEXT, { categories: ["nonsense"] }), { code: "InvalidArg" });
+});
+
+test("a worker thread that ends leaves the calls of the others alone", { timeout: 120_000 }, async () => {
+  const scanner = new Scanner({ categories: ["pii", "dlp"] });
+  setMaxConcurrentScans(2);
+  const long = `${TEXT} and some more words to read. `.repeat(20_000);
+  const scans = Array.from({ length: 6 }, () => scanner.scanAsync(long));
+  const addon = JSON.stringify(fileURLToPath(new URL("../index.js", import.meta.url)));
+  const worker = new Worker(`require(${addon})`, { eval: true });
+  assert.deepEqual(await once(worker, "exit"), [0]);
+  await Promise.all([...scans, Scanner.load({ categories: ["pii"] })]);
+  setMaxConcurrentScans(availableParallelism());
 });
 
 test("a short text and the event loop do not wait for long texts", async () => {

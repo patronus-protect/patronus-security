@@ -106,6 +106,8 @@ pub struct NarrowOptions {
     pub scan_ms: Option<u32>,
     /// The time limit in milliseconds, instead of the one from `scanMs`.
     pub timeout_ms: Option<u32>,
+    /// The `metadata` of the scan that found the attack.
+    pub metadata: Option<Value>,
 }
 /// A text up to this many bytes, about one window of the models, counts as short.
 const SHORT_BYTES: usize = 2048;
@@ -173,6 +175,32 @@ fn scan_of(
     Ok((stop, scan))
 }
 
+/// A search for the attacks in `text`, ready to run on any thread, and what stops it.
+fn narrow_of(
+    scanner: &Arc<CoreScanner>,
+    text: String,
+    options: NarrowOptions,
+) -> Result<(ScanControl, impl FnOnce() -> Result<Value> + Send + 'static)> {
+    let classes: Vec<SecurityCategory> =
+        serde_json::from_value(Value::from(options.classes.unwrap_or_default()))
+            .map_err(invalid)?;
+    let millis = |ms: u32| Duration::from_millis(ms.into());
+    let timeout = options.timeout_ms.map(millis);
+    let timeout = timeout.unwrap_or_else(|| narrowing::timeout(options.scan_ms.map(millis)));
+    let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
+    let (scanner, stop) = (Arc::clone(scanner), control.clone());
+    let narrow = move || {
+        let replacement = options.replacement.as_deref();
+        let replacement = replacement.unwrap_or(narrowing::REPLACEMENT);
+        let metadata = options.metadata.as_ref();
+        let spare = |bytes| lanes::spare(bytes > SHORT_BYTES);
+        let narrowed =
+            scanner.narrow_attacks(&text, replacement, &classes, metadata, &control, spare);
+        serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
+    };
+    Ok((stop, narrow))
+}
+
 /// How many `scanAsync` calls run at once in this process; the others wait, oldest first.
 /// Default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048
 /// bytes. `Scanner.load` does not count.
@@ -212,8 +240,7 @@ impl Scanner {
         options: Option<ScanOptions>,
     ) -> Result<JsObject> {
         let long = text.len() > SHORT_BYTES;
-        let (control, scan) = scan_of(&self.inner, text, options)?;
-        lanes::run(&env, long, control, scan)
+        lanes::run(&env, long, scan_of(&self.inner, text, options))
     }
 
     /// `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
@@ -233,24 +260,10 @@ impl Scanner {
             classes: None,
             scan_ms: None,
             timeout_ms: None,
+            metadata: None,
         });
-        let classes: Vec<SecurityCategory> =
-            serde_json::from_value(Value::from(options.classes.unwrap_or_default()))
-                .map_err(invalid)?;
-        let millis = |ms: u32| Duration::from_millis(ms.into());
-        let timeout = options.timeout_ms.map(millis);
-        let timeout = timeout.unwrap_or_else(|| narrowing::timeout(options.scan_ms.map(millis)));
-        let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
-        let (scanner, stop) = (Arc::clone(&self.inner), control.clone());
-        lanes::run(&env, true, stop, move || {
-            let replacement = options.replacement.as_deref();
-            let replacement = replacement.unwrap_or(narrowing::REPLACEMENT);
-            let spare = |bytes| lanes::spare(bytes > SHORT_BYTES);
-            let narrowed = scanner.narrow_attacks(&text, replacement, &classes, &control, spare);
-            serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
-        })
+        lanes::run(&env, true, narrow_of(&self.inner, text, options))
     }
-
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
     #[napi]
     pub fn shell_verdict(
