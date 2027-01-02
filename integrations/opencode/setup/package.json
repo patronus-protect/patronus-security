@@ -7,7 +7,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/setup" },
   "type": "module",
   "engines": { "node": ">=20" },
-  "bin": "dist/index.js",
+  "bin": { "opencode-setup": "dist/index.js" },
   "files": ["dist", "README.md"],
   "scripts": {
     "bundle": "node ../../common/bundle.mjs ../../common/setup.ts",
