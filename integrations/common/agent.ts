@@ -81,7 +81,9 @@ const PLAIN = /^[\p{L}\p{N}+][\p{L}\p{N} @.,:+_-]*$/u;
 export class Masker {
   /** The findings per text, so the history is not scanned again before each model call. */
   private readonly scanned = new Map<string, Piece[]>();
-  private readonly originals = new Map<string, { value: string; from: Set<string> }>();
+  private readonly originals = new Map<string, string>();
+  /** What found each value, under any label: a secret stays one behind an older placeholder, too. */
+  private readonly found = new Map<string, Set<string>>();
   private readonly placeholders = new Map<string, string>();
   /** The texts with values put back, and what the model wrote: an agent may keep them in the history. */
   private readonly restored = new Map<string, string>();
@@ -114,10 +116,9 @@ export class Masker {
     const allowed = new Set((listOf(this.choice()) ?? RESTORE).map((entry) => String(entry).toLowerCase()));
     allowed.delete("dlp");
     const back = (text: string): string => text.replace(PLACEHOLDER, (placeholder) => {
-      const original = this.originals.get(placeholder);
-      if (!original) throw new Error(NOTE.unknown(placeholder));
-      const { value, from } = original;
-      if (!file && (![...from].every((f) => allowed.has(f)) || (SHELL_TOOLS.includes(name) && !PLAIN.test(value)))) return placeholder;
+      const value = this.originals.get(placeholder);
+      if (value === undefined) throw new Error(NOTE.unknown(placeholder));
+      if (!file && (![...this.found.get(value)!].every((f) => allowed.has(f)) || (SHELL_TOOLS.includes(name) && !PLAIN.test(value)))) return placeholder;
       return back(value);  // a value can hold an older placeholder
     });
     return maskStrings(input, (text) => {
@@ -133,11 +134,12 @@ export class Masker {
     const kind = label.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     const key = `${kind} ${value}`;
     let name = this.placeholders.get(key);
-    while (!name || (this.originals.get(name)?.value ?? value) !== value) {
+    while (!name || (this.originals.get(name) ?? value) !== value) {
       name = `[${kind}_${Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join("")}]`;
     }
     this.placeholders.set(key, name);
-    this.originals.set(name, { value, from: new Set([...this.originals.get(name)?.from ?? [], ...from]) });
+    this.originals.set(name, value);
+    this.found.set(value, new Set([...this.found.get(value) ?? [], ...from]));
     return name;
   }
 }
