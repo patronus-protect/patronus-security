@@ -24,6 +24,8 @@ Patronus Security blocked this message (injection, prompt_extraction). It was no
 
 Flags: `--patronus-no-wolf` (do not check likely injections again with Wolf Defender Edge),
 `--patronus-cuts wolf` (hand Wolf most texts: far more attacks caught, more false alarms and time; default `fast`),
+`--patronus-tool-results narrow` (remove only the attack from a tool result, not all of it;
+[how, and what it costs](https://github.com/patronus-protect/patronus-security/blob/main/integrations/claude-code/README.md#how-it-works); default `block`),
 `--patronus-security injection,jailbreak` (default `injection,jailbreak,prompt_extraction,tool_poisoning`).
 
 ## Compared with pi-warden, cc-safety-net and pi-guardrails

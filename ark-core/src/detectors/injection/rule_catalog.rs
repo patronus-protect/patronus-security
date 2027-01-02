@@ -2,20 +2,20 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use regex_syntax::hir::Hir;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::signal::{detection_from_signals, rule_category, InjectionReference, InjectionSignal};
 use super::token_relations::{OrderedRelationDefinition, OrderedTokenRelation};
-use crate::detectors::alphabet::{self, Kind, RuleText};
+use crate::detectors::alphabet::{rule_syntax, RuleText};
 use crate::detectors::evidence::L1Match;
 use crate::detectors::rule_regex::{RuleRegex, SpanSearch};
+use crate::detectors::rule_syntax::{Kind, RuleSyntax};
 use crate::detectors::score::{score, severity_rank, Context, RulePoints};
 use crate::detectors::NativeDetection;
 use crate::{EvaluationResult, SecurityCategory};
 
-const CATALOG_JSONS: [(&str, &str); 6] = [
+pub(crate) const CATALOG_JSONS: [(&str, &str); 6] = [
     (
         "rust/src/detectors/injection/rules/skillspector_0_1_7.json",
         include_str!("rules/skillspector_0_1_7.json"),
@@ -85,10 +85,6 @@ struct RuleDefinition {
     // This only rejects impossible rules; the original regex still supplies all evidence.
     #[serde(default)]
     required_literals_any: Vec<String>,
-    // Necessary condition only. The original regex still supplies every capture.
-    // Prefer this to broad literals when their presence rarely rejects an input.
-    #[serde(default)]
-    required_pattern: Option<String>,
     #[serde(default)]
     ordered_relation: Option<OrderedRelationDefinition>,
     #[serde(default)]
@@ -106,9 +102,6 @@ struct RuleDefinition {
     decoded_base64_instruction: bool,
     #[serde(default)]
     decoded_unicode_instruction: bool,
-    /// The rule's catalog and index in [`CATALOG_JSONS`] order, set on parse.
-    #[serde(skip)]
-    position: (usize, usize),
     /// Built on the first use of the rule ([`Self::gates`]).
     #[serde(skip)]
     gates: OnceLock<RuleGates>,
@@ -142,17 +135,21 @@ impl RuleDefinition {
         self.canonical_id.as_deref().unwrap_or(&self.id)
     }
 
+    /// The stored syntax of a regex rule.
+    fn syntax(&self) -> Option<&'static RuleSyntax> {
+        self.pattern.as_deref().map(rule_syntax)
+    }
+
     fn gates(&self) -> &RuleGates {
         self.gates.get_or_init(|| {
-            use crate::detectors::anchor_gate::{word_bound, AnchorGate};
-            let (catalog, index) = self.position;
-            let words = &rule_words()[catalog][index];
-            let syntax = self.pattern.as_deref().map(alphabet::parse);
-            let anchor_gate = anchor_gate(self, syntax.as_ref());
+            use crate::detectors::anchor_gate::{AnchorGate, WordBound};
+            let syntax = self.syntax();
+            let anchor_gate = anchor_gate(self, syntax);
+            let words = syntax.map_or(&[][..], |rule| &rule.words);
             RuleGates {
                 prefilter: AnchorGate::all(vec![anchor_gate.clone(), AnchorGate::words(words)]),
-                word_bound: syntax.as_ref().and_then(|rule| word_bound(rule, words)),
-                alphabet: syntax.as_ref().map_or(Kind::Unicode, Kind::of),
+                word_bound: syntax.and_then(WordBound::of),
+                alphabet: syntax.map_or(Kind::Unicode, |rule| rule.regex.kind),
                 points: rule_points(self, &anchor_gate),
                 anchor_gate,
             }
@@ -167,10 +164,10 @@ impl RuleDefinition {
     /// compiled once per process on first use.
     fn regexes(&self) -> &RuleRegexes {
         self.regexes.get_or_init(|| {
-            let pattern = self.pattern.as_deref().expect("a regex rule");
+            let syntax = self.syntax().expect("a regex rule");
             (
-                RuleRegex::new(pattern),
-                literal_prefilter(self).map(|pattern| RuleRegex::new(&pattern)),
+                RuleRegex::new(&syntax.regex),
+                syntax.prefilter.as_ref().map(RuleRegex::new),
             )
         })
     }
@@ -180,11 +177,11 @@ impl RuleDefinition {
 /// its ordered relation.
 fn anchor_gate(
     rule: &RuleDefinition,
-    syntax: Option<&Hir>,
+    syntax: Option<&RuleSyntax>,
 ) -> crate::detectors::anchor_gate::AnchorGate {
     use crate::detectors::anchor_gate::AnchorGate;
     if let Some(syntax) = syntax {
-        AnchorGate::from_hir(syntax)
+        AnchorGate::of(&syntax.gate)
     } else if let Some(relation) = &rule.ordered_relation {
         AnchorGate::all(
             relation
@@ -220,41 +217,11 @@ fn catalogs() -> &'static [RuleCatalog] {
     CATALOGS.get_or_init(|| {
         CATALOG_JSONS
             .iter()
-            .enumerate()
-            .map(|(catalog_index, (_, catalog_json))| {
-                let mut catalog: RuleCatalog = serde_json::from_str(catalog_json)
+            .map(|(_, catalog_json)| {
+                let catalog: RuleCatalog = serde_json::from_str(catalog_json)
                     .expect("embedded injection rule catalog must parse");
                 validate_catalog(&catalog);
-                for (index, rule) in catalog.rules.iter_mut().enumerate() {
-                    rule.position = (catalog_index, index);
-                }
                 catalog
-            })
-            .collect()
-    })
-}
-
-/// Per catalog (in [`CATALOG_JSONS`] order) and rule the folded words one of
-/// which every match of the rule's regex holds; empty without a regex or such
-/// a set. They join the anchor automaton, so this reads the patterns only.
-pub(crate) fn rule_words() -> &'static [Vec<Vec<String>>] {
-    static WORDS: OnceLock<Vec<Vec<Vec<String>>>> = OnceLock::new();
-    WORDS.get_or_init(|| {
-        catalogs()
-            .iter()
-            .map(|catalog| {
-                catalog
-                    .rules
-                    .iter()
-                    .map(|rule| {
-                        rule.pattern
-                            .as_deref()
-                            .and_then(|pattern| {
-                                crate::detectors::anchor_gate::necessary_words(pattern, true)
-                            })
-                            .unwrap_or_default()
-                    })
-                    .collect()
             })
             .collect()
     })
@@ -290,13 +257,12 @@ impl SharedAnchors {
     /// The set of the members' patterns (pattern `i` is member `i`).
     fn set(&self, compiled: &CompiledCatalog) -> &regex_automata::meta::Regex {
         self.set.get_or_init(|| {
-            let patterns: Vec<Hir> = self
+            let patterns: Vec<_> = self
                 .members
                 .iter()
                 .map(|&member| {
                     let rule = &compiled.catalog.rules[compiled.regexes[member]];
-                    let pattern = rule.pattern.as_deref().expect("a regex rule");
-                    self.kind.alphabet().rewrite(&alphabet::parse(pattern))
+                    rule.syntax().expect("a regex rule").regex.parse()
                 })
                 .collect();
             regex_automata::meta::Builder::new()
@@ -384,15 +350,16 @@ impl InjectionRuleCatalogPipeline {
     /// Compiles the rules that `allows_rule` (rule id, family) enables, so
     /// that no scan under these gates compiles one; a rule other gates enable
     /// later is compiled on its first scan.
-    pub fn prepare(&self, allows_rule: impl Fn(&str, &str) -> bool) {
-        for compiled in &self.catalogs {
-            for index in &compiled.regexes {
-                let rule = &compiled.catalog.rules[*index];
-                if allows_rule(rule.rule_id(), &rule.family) {
-                    rule.regexes();
-                }
-            }
-        }
+    pub fn prepare(&self, allows_rule: impl Fn(&str, &str) -> bool + Sync) {
+        use rayon::prelude::*;
+        self.catalogs
+            .par_iter()
+            .flat_map(|compiled| {
+                let rule = |index: &usize| &compiled.catalog.rules[*index];
+                compiled.regexes.par_iter().map(rule)
+            })
+            .filter(|rule| allows_rule(rule.rule_id(), &rule.family))
+            .for_each(|rule| _ = rule.regexes());
     }
 
     /// Whether any rule reports under this pipeline's category.
@@ -1049,43 +1016,6 @@ fn merge_upstream_provenance(target: &mut InjectionSignal, source: &InjectionSig
     });
 }
 
-fn literal_prefilter(rule: &RuleDefinition) -> Option<String> {
-    if let Some(pattern) = &rule.required_pattern {
-        return Some(pattern.clone());
-    }
-    if rule.required_literals_any.is_empty() {
-        return None;
-    }
-    // No word boundaries or context wildcards: the engine can search literal
-    // alternatives efficiently, including on non-ASCII input. Keep the same
-    // Unicode case folding as the final regex (e.g. s/ſ and k/K).
-    // A space in a literal stands for the rule's `\s+` or `[\s\\]+`, so tabs,
-    // line breaks, repeated spaces and YAML line continuations (a backslash
-    // before the line break) between the words still pass.
-    let pattern = rule
-        .required_literals_any
-        .iter()
-        .map(|literal| {
-            literal
-                .split(' ')
-                .map(regex::escape)
-                .collect::<Vec<_>>()
-                .join(r"[\s\\]+")
-        })
-        .collect::<Vec<_>>()
-        .join("|");
-    Some(pattern)
-}
-
-/// The pattern and the prefilter pattern of every regex rule.
-pub(crate) fn rule_patterns() -> impl Iterator<Item = String> {
-    catalogs()
-        .iter()
-        .flat_map(|catalog| &catalog.rules)
-        .flat_map(|rule| [rule.pattern.clone(), literal_prefilter(rule)])
-        .flatten()
-}
-
 fn validate_catalog(catalog: &RuleCatalog) {
     assert_eq!(catalog.schema_version, 1, "unsupported rule catalog schema");
     assert!(
@@ -1260,7 +1190,7 @@ mod tests {
 
     #[test]
     fn extraction_prefilter_preserves_captures_and_unicode_boundaries() {
-        let (compiled, index, original, prefilter) = pipeline()
+        let (_, _, original, prefilter) = pipeline()
             .catalogs
             .iter()
             .flat_map(|compiled| {
@@ -1272,13 +1202,6 @@ mod tests {
                 compiled.catalog.rules[*index].id == "ark.injection.leak.system_prompt_extraction"
             })
             .unwrap();
-        let rule = &compiled.catalog.rules[index];
-        // This audited pattern only relaxes positive word-boundary assertions:
-        // every original match must therefore pass the necessary condition.
-        assert_eq!(
-            rule.required_pattern.as_deref().unwrap(),
-            original.replace(r"\b", "")
-        );
         let original = regex::RegexBuilder::new(original)
             .case_insensitive(true)
             .build()
@@ -1357,20 +1280,6 @@ mod tests {
         }
         assert!(relations > 0);
         assert!(matched > 0);
-    }
-
-    #[test]
-    fn required_patterns_only_relax_positive_word_boundaries() {
-        let mut checked = 0;
-        for compiled in &pipeline().catalogs {
-            for rule in &compiled.catalog.rules {
-                if let Some(pattern) = &rule.required_pattern {
-                    assert_eq!(pattern, &rule.pattern.as_ref().unwrap().replace(r"\b", ""));
-                    checked += 1;
-                }
-            }
-        }
-        assert_eq!(checked, 40);
     }
 
     // Test-only historical reference. Production never builds or executes a RegexSet.

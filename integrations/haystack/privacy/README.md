@@ -166,6 +166,8 @@ cleaner = PatronusTextCleaner(dynamic_labels=["person", "street address"], dynam
   `A` knows `person`, `F` knows `street address`.
 - `dynamic_threshold`: the lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by
   mistake. `dynamic_label_thresholds` sets it per label, for example `{person: 0.7}`.
+- `threads`: ONNX threads per model run, default 1; more answer faster and use more cores. `model_dir` is where the
+  model is stored, and `download="never"` works offline.
 
 Choose narrow labels: broad ones, such as `organization`, mask more than you may want. `warm_up()` downloads about
 320 MB, plus about 6 MB per expert, and the model stays in memory while it is used. It reads every text, so

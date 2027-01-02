@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, eventLog, inline, same } from "../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, same } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
-mock.module("../src/shared/worker.ts", inline((await import("../src/shared/guard.ts")).Guard));
-const { patronus } = await import("../src/patronus.ts");
+const { optionName, patronus } = await import("../src/patronus.ts");
+const { OPTIONS } = await import("../src/shared/agent.ts");
 const { register } = await import("../hooks/register.js");
 
 const FAILED = /could not check this/;
@@ -92,6 +93,29 @@ test("an attack in a tool result or an attached file is replaced", async () => {
   assert.deepEqual(await row("attachment", text("ATTACK"), { name: "instructions" }), text("ATTACK"));
 });
 
+test("with tool_results narrow only the attack goes, and the rest is masked", async () => {
+  let content: any;
+  const events = await eventLog(async () => { content = (await claudeCode({ tool_results: "narrow" }).row("tool-result", result("page: ATTACK jane@x.io")))[0].content; });
+  assert.match(content, /removed a part of this tool result .* \(injection\)\. .*\n\npage: \[REMOVED\] \[EMAIL_\w{4}\]$/);
+  assert.equal(events.find((e) => e.hook === "tool_result").outcome, "narrow");
+});
+
+test("a file is checked for attacks, and an image passes with a note", async () => {
+  const file = (data: string, type = "document") => ({ type, source: { type: "base64", data: base64(data) } });
+  for (const [door, withheld] of [["prompt", /blocked this message \(injection\)/], ["tool-result", /removed this tool result/]] as const) {
+    const { row, toasts } = claudeCode();
+    const content = (block: object) => (door === "prompt" ? [...text("Look."), block] : result([...text("page 1"), block]));
+    assert.deepEqual(await row(door, content(file("fine"))), content(file("fine")));
+    assert.deepEqual(toasts, []);
+    assert.deepEqual(await row(door, content(file("PNG", "image"))), content(file("PNG", "image")));
+    assert.deepEqual(toasts, [IMAGE_NOTE]);
+    const blocked = await row(door, content(file("ATTACK")));
+    assert.match(blocked[0].text ?? blocked[0].content, withheld);
+    assert.ok(!JSON.stringify(blocked).includes(base64("ATTACK")));
+  }
+  assert.match((await claudeCode().row("prompt", [file("TOXIC")]))[0].text, /Moderation blocked this message/);
+});
+
 test("a toxic answer is replaced in the conversation and on the screen; tool calls stay", async () => {
   const { emit, row } = claudeCode();
   const call = { type: "tool_use", id: "1", name: "Bash", input: { command: "ls" } };
@@ -103,12 +127,19 @@ test("a toxic answer is replaced in the conversation and on the screen; tool cal
   assert.deepEqual(await emit("classic.MessageDisplay", { delta: "fine" }, {}), {});
 });
 
-test("a file tool gets the originals back; an unknown placeholder stops it", async () => {
+test("a tool gets personal data back, only a file tool a secret; an unknown placeholder stops it", async () => {
   const { emit } = claudeCode();
+  const { text: both } = await emit("prompt.submit", { text: "jane@x.io hunter22" });
+  assert.deepEqual(same(await emit("tool.call", { tool: "mcp__calendar__create", to: both })), { tool: "mcp__calendar__create", to: "jane@x.io [CREDENTIAL_x]" });
+  assert.deepEqual(same(await emit("tool.call", { tool: "Bash", command: both })), { tool: "Bash", command: "jane@x.io [CREDENTIAL_x]" });
+  assert.equal((await emit("tool.call", { tool: "Write", content: both })).content, "jane@x.io hunter22");
+  const none = claudeCode({ restore: "none" });
+  const { text: kept } = await none.emit("prompt.submit", { text: "jane@x.io" });
+  assert.equal((await none.emit("tool.call", { tool: "mcp__calendar__create", to: kept })).to, kept);
   const { text: masked } = await emit("prompt.submit", { text: "jane@x.io" });
   const edit = { tool: "Edit", file_path: "/a", old_string: masked, new_string: `${masked}!` };
   assert.deepEqual(await emit("tool.call", edit), { tool: "Edit", file_path: "/a", old_string: "jane@x.io", new_string: "jane@x.io!" });
-  assert.match((await emit("tool.call", { ...edit, old_string: "[EMAIL_bbbb]" })).deny, /Read the file again/);
+  assert.match((await emit("tool.call", { ...edit, old_string: "[EMAIL_bbbb]" })).deny, /Read the text it is from again/);
 });
 
 test("no file is sent to have its tokens counted, and too long a read is refused", async () => {
@@ -152,10 +183,26 @@ test("each check can be turned off", async () => {
   assert.deepEqual(await emit("tool.check", { tool: "Bash", input: { command: "rm -rf /" } }, { decision: "allow" }), { decision: "allow" });
 });
 
+test("plugin.json has every option of every check, and hands it to the program", () => {
+  const { userConfig, mcpServers } = JSON.parse(readFileSync(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8"));
+  const switches = Object.keys(OPTIONS).map((check) => [check, userConfig[check]]);
+  const options = Object.entries(OPTIONS).flatMap(([check, options]) => Object.entries(options).map(([name, { title, description, default: value, values }]) =>
+    [optionName(check as keyof typeof OPTIONS, name), { type: typeof value, title: `${check[0].toUpperCase()}${check.slice(1)}: ${title}`, description, default: value,
+      ...(values && { options: [...values] }) }]));
+  assert.deepEqual(userConfig, Object.fromEntries([...switches, ...options]));
+  assert.deepEqual(mcpServers.patronus.env, Object.fromEntries(Object.keys(userConfig).map((name) => [name, `\${user_config.${name}}`])));
+});
+
+test("what the user names is masked too", async () => {
+  const { emit } = claudeCode({ dynamic_labels: "person, street address", dynamic_experts: "A", dynamic_threshold: "0.4", dynamic_label_thresholds: "person=0.7" });
+  assert.deepEqual(same(await emit("prompt.submit", { text: "Ask Jane Doe" })), { text: "Ask [PERSON_x]" });
+  assert.deepEqual(configs.at(-1).dynamic_pii, { labels: ["person", "street address"], experts: ["A"], threshold: 0.4, label_thresholds: { person: 0.7 } });
+});
+
 test("an unusable option is reported and the default used", async () => {
-  const { emit, toasts } = claudeCode({ injection_cuts: "slow" });
+  const { emit, toasts } = claudeCode({ injection_cuts: "slow", tool_results: "cut" });
   await emit("prompt.submit", { text: "fine" });
-  assert.match(toasts.join(), /injection_cuts slow is not one of fast/);
+  assert.match(toasts.join(), /injection_cuts slow is not one of fast.*tool_results cut is not one of block, narrow; using block/);
 });
 
 test("the event log has a line per check, and of a text only its hash unless it was stopped", async () => {

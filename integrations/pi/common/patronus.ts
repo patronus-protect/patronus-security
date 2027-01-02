@@ -2,66 +2,52 @@
 // What the three Patronus Pi packages share beyond ../../common/agent.ts: flags, session start and messages.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { Checker, LIST, NOTE, type Check, type Host } from "./agent.ts";
-import { DEFAULTS, Guard, INJECTION_CUTS } from "./guard.ts";
-
-/** Loading earlier, right after session_start, held Pi's RPC mode 3.7 s instead of 0.4 s before its first answer. */
-const LOAD_AFTER_MS = 1000;
+import { Checker, NOTE, OPTIONS, filesOf, type Check, type Choices, type Host } from "./agent.ts";
+import type { Guard } from "./guard.ts";
 
 const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
   notify: (message, level) => ctx.hasUI ? ctx.ui.notify(message, level) : console.error(message) });
 
-/** Privacy's flags for what else to mask: the setting of agent.ts, and what `pi --help` says. */
-const DYNAMIC = {
-  dynamicLabels: ["patronus-dynamic-labels", "What else Privacy masks, in your own words, comma-separated, e.g. \"person,street address\"; downloads the model mGLiNERx (default none)"],
-  dynamicExperts: ["patronus-dynamic-experts", "mGLiNERx experts to load as well, comma-separated, A to I and K (default none)"],
-  dynamicThreshold: ["patronus-dynamic-threshold", "Lowest score that counts for these labels, 0 to 1 (default: Ark Core's)"],
-  dynamicLabelThresholds: ["patronus-dynamic-label-thresholds", "Lowest score per label, comma-separated, e.g. \"person=0.7\""],
-} as const;
+/** The flags of the settings in agent.ts; those of `classes` are named after the check. */
+const FLAGS: Record<Exclude<keyof Choices, "classes">, string> = {
+  dynamicLabels: "patronus-dynamic-labels", dynamicExperts: "patronus-dynamic-experts", dynamicThreshold: "patronus-dynamic-threshold",
+  dynamicLabelThresholds: "patronus-dynamic-label-thresholds", restore: "patronus-restore",
+  injectionCuts: "patronus-cuts", toolResults: "patronus-tool-results", wolf: "patronus-no-wolf", tigerGuard: "patronus-no-tiger",
+};
 
 /** One check of one package: its flags, and the checker built from them for each session. */
 export class Patronus {
   private readonly pi: ExtensionAPI;
-  private readonly checker: Checker<Guard>;
+  private readonly checker: Checker;
 
-  constructor(pi: ExtensionAPI, check: Check, flags: ("wolf" | "tiger")[] = []) {
+  constructor(pi: ExtensionAPI, check: Check) {
     this.pi = pi;
-    this.checker = new Checker(check, () => ({ classes: pi.getFlag(`patronus-${check}`),
-      wolf: pi.getFlag("patronus-no-wolf") !== true, tigerGuard: pi.getFlag("patronus-no-tiger") !== true,
-      injectionCuts: pi.getFlag("patronus-cuts"),
-      ...Object.fromEntries(Object.entries(DYNAMIC).map(([setting, [flag]]) => [setting, pi.getFlag(flag)])) }),
-    (settings) => new Guard(settings), "--patronus-cuts");
-    pi.registerFlag(`patronus-${check}`, { type: "string",
-      description: `Classes Patronus ${this.checker.name} checks, comma-separated (default ${DEFAULTS[LIST[check]].join(",")})` });
-    for (const flag of flags) {
-      pi.registerFlag(`patronus-no-${flag}`, { type: "boolean", default: false,
-        description: flag === "wolf" ? "Do not check likely injections again with Wolf Defender Edge" : "Do not check likely toxic text again with Tiger Guard" });
+    const options = Object.entries(OPTIONS[check]).map(([name, option]) =>
+      ({ ...option, name, flag: name === "classes" ? `patronus-${check}` : FLAGS[name as keyof typeof FLAGS] }));
+    this.checker = new Checker(check, () => Object.fromEntries(options.map(({ name, flag, default: value }) =>
+      [name, value === true ? pi.getFlag(flag) !== true : pi.getFlag(flag)])), (name) => `--${FLAGS[name as keyof typeof FLAGS]}`);
+    for (const { flag, title, description, default: value } of options) {
+      const about = `Patronus ${this.checker.name}, ${title}: ${description}`;
+      if (value === true) pi.registerFlag(flag, { type: "boolean", default: false, description: `Turn off ${about}` });
+      else pi.registerFlag(flag, { type: "string", description: value ? `${about} (default ${value})` : about });
     }
-    if (flags.includes("wolf")) {
-      pi.registerFlag("patronus-cuts", { type: "string",
-        description: `How many texts the first check hands to Wolf Defender Edge: ${INJECTION_CUTS.join(", ")} (default ${DEFAULTS.injectionCuts})` });
-    }
-    if (check === "privacy") for (const [flag, description] of Object.values(DYNAMIC)) pi.registerFlag(flag, { type: "string", description });
     pi.on("session_start", (_event, ctx) => {
       this.checker.reset();
-      // Load the models a second after the session started, once Pi is up, not on the first message.
-      // Ark Core loads them on Node's main thread (about 3 s for Security): Pi answers what comes in
-      // meanwhile when they are loaded.
-      setTimeout(() => this.checker.load(hostOf(ctx)), LOAD_AFTER_MS).unref();
+      void this.checker.load(hostOf(ctx));
     });
   }
 
-  run<T>(ctx: ExtensionContext, work: (guard: Guard) => T, failed: (note: string) => Awaited<T>): T {
+  run<T>(ctx: ExtensionContext, work: (guard: Guard) => Promise<T>, failed: (note: string) => T): Promise<T> {
     return this.checker.run(hostOf(ctx), work, failed);
   }
 
   /** Blocks a user message the check finds something in; Pi then never sends it. */
   guardInput(): void {
-    this.pi.on("input", (event, ctx) => this.run(ctx, (guard) => {
-      const checked = guard.input(event.text);
-      if (!checked.blocked) return { action: "continue" as const };
+    this.pi.on("input", (event, ctx) => this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
+      const checked = await guard.input(event.text, filesOf(event.images));
+      if (!checked.blocked) return { action: "continue" };
       hostOf(ctx).notify(NOTE.input(this.checker.name, checked.found), "warning");
-      return { action: "handled" as const };
-    }, () => ({ action: "handled" as const })));
+      return { action: "handled" };
+    }, () => ({ action: "handled" })));
   }
 }

@@ -44,3 +44,9 @@ for (const [flags, tiger] of [[{}, true], [{ "patronus-no-tiger": true }, false]
     assert.equal("tiger_guard" in configs.findLast((c) => c.categories.includes("toxic_language")), tiger);
   });
 }
+
+test("every setting of the shared list is a flag, under its published name", () => {
+  const { pi, registered } = fakePi();
+  moderation(pi);
+  assert.deepEqual(registered, ["patronus-moderation", "patronus-no-tiger"]);
+});
