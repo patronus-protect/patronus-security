@@ -7,11 +7,12 @@ Sets up the [Patronus plugins for OpenCode](https://github.com/patronus-protect/
 npx @patronus-protect/opencode-setup
 ```
 
-1. It asks what to check, how closely to look for prompt attacks, and what happens to a tool result with an attack in it.
-   For web pages you do not trust, choose `wolf` in the second question.
+1. It asks what to check, which large models to use, how closely to look for prompt attacks, and what happens to a tool
+   result with an attack in it. For web pages you do not trust, choose `wolf` in the question about prompt attacks.
 2. It shows the change to OpenCode's global configuration and writes it after your yes. Comments, other plugins and
    other options stay.
-3. It downloads the models once from Hugging Face: 145 MB for Security, 272 MB for Moderation, nothing for Privacy.
+3. It downloads the models once from Hugging Face: 145 MB for Security (4 MB without Wolf Defender Edge),
+   272 MB for Moderation (nothing without Tiger Guard), nothing for Privacy.
 4. It tries each check:
 
 ```text

@@ -59,10 +59,9 @@ async function main(): Promise<void> {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, after);
   }
-  const { injectionCuts, toolResults } = chosen;
   const progress = new Map<Check, string | undefined>();
   const host = { agent: "opencode", cwd: process.cwd(), notify: () => {} };
-  const checkers = new Map(chosen.checks.map((check) => [check, new Checker(check, () => ({ injectionCuts, toolResults }))]));
+  const checkers = new Map(chosen.checks.map((check) => [check, new Checker(check, () => chosen.settings[check] ?? {})]));
   console.log();
   const loaded = [...checkers].map(([check, checker]) => checker.load({ ...host, progress: (text) => {
     progress.set(check, text);

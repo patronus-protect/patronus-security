@@ -14,8 +14,9 @@ Three plugins for OpenCode 1 and 2. They run on your CPU: no API key, nothing se
 npx @patronus-protect/opencode-setup
 ```
 
-You need [Node](https://nodejs.org) 20 or newer for it. It asks what to check, how closely to look for prompt attacks, and
-what happens to a tool result with an attack in it. For web pages you do not trust, choose `wolf` in the second question.
+You need [Node](https://nodejs.org) 20 or newer for it. It asks what to check, which
+[large models](../claude-code/README.md#step-1-install-and-set-up) to use, how closely to look for prompt attacks, and what
+happens to a tool result with an attack in it. For web pages you do not trust, choose `wolf` in the question about prompt attacks.
 Then it adds the plugins to OpenCode's global configuration, after your yes, downloads the models and tries each check:
 
 ```text
@@ -39,7 +40,8 @@ OpenCode 2:
 { "plugins": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
-The models come from Hugging Face, once: 145 MB for Security, 272 MB for Moderation, nothing for Privacy. Without the setup the
+The models come from Hugging Face, once: 145 MB for Security (4 MB without Wolf Defender
+Edge), 272 MB for Moderation (nothing without Tiger Guard), nothing for Privacy. Without the setup the
 download starts with OpenCode, and your first message waits for it. OpenCode 1 shows how far it is; OpenCode 2 gives plugins
 no way to show it.
 
