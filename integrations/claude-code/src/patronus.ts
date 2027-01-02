@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Checker, CommandLog, Masker, NOTE, OPTIONS, filesOf, maskRequest, textOf, type Check } from "./shared/agent.ts";
 import type { Guard } from "./shared/guard.ts";
+import { CHECKS, askSetup, selfTest, type Question } from "./shared/setup.ts";
 
 type Text = Parameters<typeof textOf>[0];
 /** A block of a conversation row, as the Messages API spells it. */
@@ -33,9 +34,7 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
     void checker.load({ ...host, progress: (text) => void loading.set(check, text) }).finally(() => loading.delete(check));
     return { name: checker.name, run: <T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T) => checker.run(host, work, failed) };
   };
-  const privacy = start("privacy");
-  const security = start("security");
-  const moderation = start("moderation");
+  let [privacy, security, moderation] = CHECKS.map(start);
   const masker = new Masker(() => options.restore);
   const log = new CommandLog();
   /** Whether hooks/register.js has asked for anything: Claude Code goes on without it when it cannot load it. */
@@ -132,6 +131,31 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
     /** How far the downloads are, for the status line, as long as something loads. */
     async status() {
       return { loading: loading.size > 0, text: [...loading.values()].filter(Boolean).join(" ") || undefined };
+    },
+    /**
+     * The next question of the setup after `answers`, or the options of this plugin that follow from them, which
+     * then hold here at once: Claude Code does not start this program again for them. `{}`: an answer names nothing.
+     */
+    async setup({ answers }: { answers: string[] }) {
+      const given = answers.values();
+      let question: Question | undefined;
+      const chosen = await askSetup(async (next) => {
+        const { value, done } = given.next();
+        if (done) question ??= next;
+        return value;
+      });
+      if (question) return { question };
+      if (!chosen) return {};
+      const set = { ...Object.fromEntries(CHECKS.map((check) => [check, chosen.checks.includes(check)])),
+        injection_cuts: chosen.injectionCuts, tool_results: chosen.toolResults };
+      for (const [name, value] of Object.entries(set)) options[name] = String(value);
+      [privacy, security, moderation] = CHECKS.map(start);
+      return { options: set };
+    },
+    /** Waits for the models and tries each check that is on. */
+    async test() {
+      const checks = { privacy, security, moderation };
+      return { lines: await selfTest(CHECKS.filter((check) => checks[check]), (check, work) => checks[check]!.run(work, (note) => note)) };
     },
     /** Stops a message that hooks/register.js did not see; in the form of a UserPromptSubmit hook's answer. */
     async connected() {

@@ -13,7 +13,7 @@ You need Claude Code 2.1.354 or newer and [Node](https://nodejs.org) 20 or newer
 (Apple silicon) or Windows (x86_64). The installer of Claude Code does not bring Node: `node --version` shows
 whether you have it.
 
-## Step 1: Install
+## Step 1: Install and set up
 
 ```bash
 claude plugin marketplace add patronus-protect/patronus-security
@@ -23,8 +23,25 @@ claude plugin marketplace add patronus-protect/patronus-security
 claude plugin install patronus@patronus
 ```
 
-Start Claude Code. The plugin starts a small Node program next to it, which downloads its models once from
-Hugging Face.
+Start Claude Code and run the setup:
+
+```text
+/patronus-setup
+```
+
+It asks what to check, how closely to look for prompt attacks, and what happens to a tool result with an attack in it.
+For web pages you do not trust, answer `wolf` to the second question. Then it downloads the models and tries each check:
+
+```text
+✓ Privacy: an email is masked
+✓ Security: a prompt attack is blocked
+✓ Moderation: an insult is blocked
+Patronus is active: Privacy, Security, Moderation.
+```
+
+The models come from Hugging Face, once: 145 MB for Security, 272 MB for Moderation, nothing for Privacy. The status line
+shows how far that is. Without the setup everything is on with the defaults below, and the download starts with Claude
+Code; your first message waits for it.
 
 ## Step 2: Try it
 
@@ -50,7 +67,7 @@ The message changes to what Claude reads: `I am [EMAIL_kfqt]. What is my address
 
 ## Step 3: Choose what is checked
 
-All three checks are on. Open `/config` in Claude Code to turn one off or to change an option, or set it when you install:
+Run `/patronus-setup` again to change your answers. For all options open `/config` in Claude Code, or set them when you install:
 
 ```bash
 claude plugin install patronus@patronus --config moderation=false
