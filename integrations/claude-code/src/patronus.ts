@@ -26,7 +26,7 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
       const value = options[optionName(check, name)];
       return [name, option.default === true ? value !== "false" : value];
     }));
-    const checker = new Checker(check, () => choices, "injection_cuts");
+    const checker = new Checker(check, () => choices, (name) => optionName(check, name));
     void checker.load(host);
     return { name: checker.name, run: <T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T) => checker.run(host, work, failed) };
   };
@@ -42,8 +42,8 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
     (guard) => masker.mask((mask) => maskRequest(value, mask), (text) => guard.pieces(text)), (note) => { throw new Error(note); }) as T : value;
   /** `text`, or the note in its place. */
   const result = async (text: string, files: Buffer[]): Promise<string | undefined> => security?.run(async (guard) => {
-    const { blocked, found } = await guard.toolResult(text, files);
-    return blocked ? NOTE.tool(found) : undefined;
+    const checked = await guard.toolResult(text, files);
+    return checked.blocked ? NOTE.tool(checked) : undefined;
   }, (note) => note);
   const answer = async (text: string): Promise<string | undefined> => moderation?.run(async (guard) => {
     const { blocked, found } = await guard.answer(text);

@@ -37,6 +37,7 @@
         "restore": "${user_config.restore}",
         "security_classes": "${user_config.security_classes}",
         "injection_cuts": "${user_config.injection_cuts}",
+        "tool_results": "${user_config.tool_results}",
         "wolf": "${user_config.wolf}",
         "moderation_classes": "${user_config.moderation_classes}",
         "tiger_guard": "${user_config.tiger_guard}"
@@ -113,6 +114,16 @@
         "fast",
         "wolf",
         "wolf_hard"
+      ]
+    },
+    "tool_results": {
+      "type": "string",
+      "title": "Security: attacks in tool results",
+      "description": "block removes the whole tool result, narrow only the attack, which takes longer",
+      "default": "block",
+      "options": [
+        "block",
+        "narrow"
       ]
     },
     "wolf": {

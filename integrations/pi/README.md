@@ -42,6 +42,7 @@ Everything is on. These flags change it:
 | Flag | Effect |
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
+| `--patronus-tool-results narrow` | Security removes only the attack from a tool result, not all of it ([how, and what it costs](../claude-code/README.md#how-it-works)) |
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |

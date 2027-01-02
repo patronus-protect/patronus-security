@@ -15,6 +15,11 @@ export interface Settings {
    * `fast` hands Wolf the fewest texts, `wolf` most of them (see Ark Core's `L1Cuts`).
    */
   injectionCuts: InjectionCuts;
+  /**
+   * What happens to a tool result with a prompt attack: `block` removes it, `narrow` only the attack, at the
+   * cost of further scans (see Ark Core's `Scanner.narrow`), or all of it where that is not possible.
+   */
+  toolResults: ToolResults;
   /** Check Tiger Guard a second time on likely toxic or harmful text. */
   tigerGuard: boolean;
   /**
@@ -66,10 +71,12 @@ export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
 export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
 export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
 export const INJECTION_CUTS = ["fast", "wolf", "wolf_hard"] as const;
+export const TOOL_RESULTS = ["block", "narrow"] as const;
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type SecurityClass = (typeof SECURITY_CLASSES)[number];
 export type ModerationClass = (typeof MODERATION_CLASSES)[number];
 export type InjectionCuts = (typeof INJECTION_CUTS)[number];
+export type ToolResults = (typeof TOOL_RESULTS)[number];
 const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
 type Check = (typeof CHECKS)[number];
 /** Cat's decision on a shell command. */
@@ -78,7 +85,7 @@ export type ShellDecision = "allow" | "ask" | "block";
 export interface Verdict { decision: ShellDecision; policies: string[]; facts?: object; score?: number }
 
 export const DEFAULTS: Settings = {
-  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", tigerGuard: true,
+  privacy: true, security: true, moderation: true, shell: true, wolf: true, injectionCuts: "fast", toolResults: "block", tigerGuard: true,
   modelDir: "", download: true, cwd: "",
   privacyCategories: [...PRIVACY_CATEGORIES],
   dynamicLabels: [], dynamicExperts: [], dynamicLabelThresholds: {},
@@ -153,6 +160,8 @@ export interface Checked {
   blocked: boolean;
   /** Per class of a withheld text: the score, and the stage of Ark Core that gave it, as each has a scale of its own. */
   scores?: { category: string; score: number; decided_by: string }[];
+  /** With `toolResults: "narrow"`: the withheld text without its attacks, masked, if only they could be removed. */
+  rest?: string;
 }
 
 /**
@@ -341,8 +350,15 @@ export class Guard {
   }
 
   /** A tool result, before the model reads it, with its files. Moderation is for what people write, not for tools. */
-  toolResult(text: string, files?: Buffer[]): Promise<Checked> {
-    return this.check(text, ["security"], true, files);
+  async toolResult(text: string, files: Buffer[] = []): Promise<Checked> {
+    const start = performance.now();
+    const checked = await this.check(text, ["security"], true, files);
+    const scanMs = Math.round(performance.now() - start);
+    // Only attacks can be cut out, not what `scannerConfig` has Security look for as well, and only from text.
+    if (this.settings.toolResults === "block" || !checked.blocked || files.length ||
+      !checked.found.every((c) => (SECURITY_CLASSES as readonly string[]).includes(c))) return checked;
+    const rest = (await (await this.scanner("security")).narrow(text, { classes: checked.found, scanMs }))?.text;
+    return rest === undefined ? checked : { ...checked, rest: this.on("privacy") ? (await this.masked(rest)).text : rest };
   }
 
   /** The model's answer, before the user reads it. */

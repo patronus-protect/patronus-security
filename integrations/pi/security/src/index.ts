@@ -16,7 +16,8 @@ export default function (pi: ExtensionAPI) {
   const withheld = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
   pi.on("tool_result", (event, ctx) => patronus.run<ReturnType<typeof withheld> | undefined>(ctx, async (guard) => {
     const checked = await guard.toolResult(textOf(event.content), filesOf(event.content));
-    return checked.blocked ? withheld(NOTE.tool(checked.found)) : undefined;
+    if (!checked.blocked) return undefined;
+    return { ...withheld(NOTE.tool(checked)), isError: checked.rest === undefined || event.isError };
   }, withheld));
 
   // Cat's `ask` asks the user when Pi has a UI; without one (print and JSON mode) it blocks.

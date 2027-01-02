@@ -162,6 +162,15 @@ for (const [action, effect, want] of [["patronus_security", "allow", "ask"], ["p
   });
 }
 
+test("with toolResults narrow only the attack goes, in OpenCode 1 and 2", async () => {
+  const want = /removed a part of this tool result .*\n\npage: \[REMOVED\]\s*$/;
+  const one = await openCode1(security, { toolResults: "narrow" });
+  assert.match((await one.emit(AFTER, { tool: "read" }, { output: "page: ATTACK" })).output, want);
+  const two = await openCode2(security, { toolResults: "narrow" });
+  const { result } = await two.emit("tool.execute.after", { tool: "read", status: "completed", result: { content: "page: ATTACK" } });
+  assert.match(JSON.parse(JSON.stringify(result.content[0].text ?? result.content)), want);
+});
+
 test("the options reach the scanner", async () => {
   const { emit } = await openCode1(security, { classes: ["injection", "options"], injectionCuts: "wolf", wolf: true });
   await emit(AFTER, { tool: "read" }, { output: "README" });
