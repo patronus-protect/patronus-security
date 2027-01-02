@@ -47,8 +47,11 @@ The models come from Hugging Face, once. Without the large models there is less 
 | Tiger Guard, for Moderation | 272 MB | 66 instead of 77 of 100 toxic and 17 instead of 61 of 100 harmful texts found ([quality](../haystack/moderation/README.md#how-well-it-works)) |
 | mGLiNERx, for Privacy | about 320 MB | Used only with labels of your own (`dynamic_labels`) |
 
-The status line shows how far the download is. Without the setup everything is on with the defaults below, and the download starts with Claude
-Code; your first message waits for it.
+The status line shows how far the download is. One that runs already goes on to its end, also when you leave its model out. To
+never start it, turn the model off when you install: `--config wolf=false --config tiger_guard=false`.
+
+Without the setup everything is on with the defaults below, and the download starts with Claude Code; your first message
+waits for it.
 
 ## Step 2: Try it
 

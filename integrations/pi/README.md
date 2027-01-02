@@ -51,7 +51,9 @@ Patronus is active: Privacy, Security, Moderation.
 
 The models come from Hugging Face, once: 145 MB for Security (4 MB without Wolf Defender Edge), 272 MB for Moderation
 (nothing without Tiger Guard), nothing for Privacy. Without the
-setup everything is on with the defaults below, and the download starts with Pi; your first message waits for it. The
+setup everything is on with the defaults below, and the download starts with Pi; your first message waits for it. A
+download that runs already goes on to its end, also when you leave its model out; to never start it, start Pi the first time
+with `--patronus-no-wolf` or `--patronus-no-tiger`. The
 answers are in `patronus.json` in Pi's folder (`~/.pi/agent`). A flag goes before them:
 
 | Flag | Effect |
