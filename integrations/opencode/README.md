@@ -17,7 +17,7 @@ npx @patronus-protect/opencode-setup
 You need [Node](https://nodejs.org) 20 or newer for it. It asks what to check, which
 [large models](../claude-code/README.md#step-1-install-and-set-up) to use, how closely to look for prompt attacks, and what
 happens to a tool result with an attack in it. For web pages you do not trust, choose `wolf` in the question about prompt attacks.
-Then it adds the plugins to OpenCode's global configuration, after your yes, downloads the models and tries each check:
+Then it checks that npm can download the plugins, adds them to OpenCode's global configuration, after your yes, downloads the models and tries each check:
 
 ```text
 ✓ Privacy: a test text is masked
@@ -27,6 +27,7 @@ Patronus is active: Privacy, Security, Moderation.
 ```
 
 To do it by hand, add the packages you want to `opencode.json`. OpenCode installs them at the next start.
+If it cannot, it runs on without them and says so only in its log.
 
 OpenCode 1:
 

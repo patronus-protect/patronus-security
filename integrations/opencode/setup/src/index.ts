@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 
 import { configPath, configure } from "./config.ts";
+import { notInstallable } from "./install.ts";
 import { Checker, type Check } from "./shared/agent.ts";
 import { askSetup, selfTest, type Question } from "./shared/setup.ts";
 
@@ -53,7 +54,11 @@ async function main(): Promise<void> {
   } catch (error) {
     throw new Error(`${path} cannot be changed: ${(error as Error).message}. Nothing was changed.`);
   }
-  const { text: after, options } = configured;
+  const { text: after, packages, options } = configured;
+  const missing = await notInstallable(packages);
+  if (missing.length) {
+    throw new Error(`\nnpm cannot download ${missing.join(", ")} now, and OpenCode would run without it. Nothing was changed. Run the setup again later.`);
+  }
   if (after !== before) {
     console.log(`\n${path} will be:\n\n${after}`);
     if (!/^(y|yes)?$/i.test(await answer("Write it? [Y/n]: ") ?? "no")) return console.log("Nothing was changed.");
