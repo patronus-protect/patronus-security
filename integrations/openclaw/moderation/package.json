@@ -1,0 +1,18 @@
+{
+  "name": "@patronus-protect/openclaw-moderation",
+  "version": "0.1.0",
+  "description": "Content moderation for OpenClaw: withholds toxic and harmful messages and answers. Local and offline, no API key.",
+  "license": "MIT",
+  "keywords": ["openclaw", "openclaw-plugin", "ai-agent", "ai-assistant", "moderation", "content-moderation", "toxicity", "toxic", "hate-speech", "harmful-content", "safety", "ai-safety", "guardrails", "offline", "patronus"],
+  "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/openclaw/moderation" },
+  "type": "module",
+  "files": ["dist", "openclaw.plugin.json", "README.md"],
+  "openclaw": { "extensions": ["./dist/index.js"], "compat": { "pluginApi": ">=2026.12.18" } },
+  "scripts": {
+    "bundle": "node ../../common/bundle.mjs ../common/openclaw.ts",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle && tsc -p .",
+    "test": "node --test --experimental-test-module-mocks test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.0" }
+}
