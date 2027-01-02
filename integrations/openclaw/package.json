@@ -1,0 +1,11 @@
+{
+  "name": "patronus-openclaw",
+  "private": true,
+  "type": "module",
+  "workspaces": ["privacy"],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "typecheck": "npm run bundle --workspaces && tsc --noEmit"
+  },
+  "devDependencies": { "@types/node": "^24.0.0", "openclaw": "^2026.12.18", "typescript": "^5.9.0" }
+}

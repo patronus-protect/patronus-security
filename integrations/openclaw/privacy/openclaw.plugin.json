@@ -1,0 +1,25 @@
+{
+  "id": "patronus-privacy",
+  "name": "Patronus Privacy",
+  "description": "PII redaction and secret masking for OpenClaw: masks personal data (emails, phone numbers, cards, IBANs) and secrets (API keys, passwords, private keys) before the model reads them.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "conversationAccess": [
+      "read"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "classes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
