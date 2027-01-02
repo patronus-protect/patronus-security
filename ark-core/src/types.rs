@@ -373,6 +373,9 @@ pub struct OnnxRuntimeOptions {
     pub intra_threads: Option<usize>,
     pub inter_threads: Option<usize>,
     pub spinning: Option<bool>,
+    /// Whether Wolf, Tiger Guard and mGLiNERx on the CPU give the working memory of long texts
+    /// back when they have not run for a while ([`crate::l3_pool::IDLE_RELEASE`]).
+    pub release_idle_memory: bool,
 }
 
 impl OnnxRuntimeOptions {
@@ -381,6 +384,7 @@ impl OnnxRuntimeOptions {
             intra_threads: Some(1),
             inter_threads: Some(1),
             spinning: Some(false),
+            release_idle_memory: true,
         }
     }
 
@@ -397,6 +401,7 @@ impl OnnxRuntimeOptions {
             intra_threads: self.intra_threads.filter(|value| *value > 0),
             inter_threads: self.inter_threads.filter(|value| *value > 0),
             spinning: self.spinning,
+            release_idle_memory: self.release_idle_memory,
         }
     }
 }
