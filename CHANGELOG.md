@@ -96,6 +96,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   prepares only the chosen experts' files.
 ### Fixed
 
+- **Shell commands wrapped with `\` (Ark Core, Cat):** a command split over several lines with a
+  trailing `\` is now judged like the same command on one line. Before, each line counted as a
+  command of its own, so `curl \ … -o run …; bash ./run` could pass, and removing downloaded files
+  listed one per line could be blocked as running downloaded code. In a session, `curl -LO URL` is now linked to later
+  commands by the file it saves, so running that file is caught.
 - **ark-api worker memory under sync scans (Ark):** a worker kept the events of every finished
   request for 60 to 90 seconds, `POST /v1/scan/sync` included, so many sync scans of long texts
   grew its memory by their results (about 0.8 MB per scan of a 12,000-word text). A sync request

@@ -248,7 +248,7 @@ static CMD_HINT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `POSIX`, `POWERSHELL`, `CMD` or `MIXED` from cmdlet and cmd.exe hints.
-fn detect_dialect(text: &str) -> &'static str {
+pub(super) fn detect_dialect(text: &str) -> &'static str {
     match (PWSH_HINT.is_match(text), CMD_HINT.is_match(text)) {
         (true, true) => "MIXED",
         (true, false) => "POWERSHELL",
@@ -547,6 +547,22 @@ mod tests {
         let mut document = prior[0].to_json();
         document.as_object_mut().unwrap().remove("flows");
         assert!(Facts::from_json(&document).is_err());
+    }
+
+    #[test]
+    fn a_download_named_by_its_url_is_linked_by_the_saved_file() {
+        let linked = |first: &str, next: &str| {
+            let prior = extract(first, None, &[]);
+            flows(&extract(next, None, &[prior])).contains(&("REMOTE", "EXEC", "PRIOR_PATH"))
+        };
+        assert!(linked("curl -LO https://x.example/i.sh?v=2", "sh i.sh"));
+        assert!(linked("curl -LO https://x.example/i.sh", "./i.sh"));
+        // Naming the address again runs nothing.
+        assert!(!linked(
+            "curl -LO https://x.example/a.pdf",
+            "https://x.example/a.pdf"
+        ));
+        assert!(!linked("curl -LO https://x.example/docs/", "./run.sh"));
     }
 
     #[test]
