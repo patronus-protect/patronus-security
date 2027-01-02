@@ -52,8 +52,10 @@ export function configure(text: string, version: 1 | 2, { checks, settings }: Se
       else all[name] = value;
     }
     result[check] = all;
-    if (!Object.keys(all).length) return spec;
-    return version === 1 ? [spec, all] : { package: spec, options: all };
+    // OpenCode 1 installs a package without a tag twice, and a short run can end in the middle of the second copy.
+    const tagged = spec === PACKAGES[check] ? `${spec}@latest` : spec;
+    if (!Object.keys(all).length) return tagged;
+    return version === 1 ? [tagged, all] : { package: tagged, options: all };
   });
   const others = entries.filter((entry) => !names.some((name) => named(entry, name)));
   const edits = modify(text || "{}\n", [key], [...others, ...ours], { formattingOptions: { insertSpaces: true, tabSize: 2 } });

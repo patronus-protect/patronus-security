@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/opencode-setup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Sets up the Patronus plugins for OpenCode 1 and 2: choose the checks, download the models, test them. Privacy, prompt injection and content moderation on your CPU, no API key.",
   "license": "MIT",
   "keywords": ["opencode", "opencode-plugin", "setup", "prompt-injection", "pii", "redaction", "moderation", "guardrails", "ai-security", "patronus"],

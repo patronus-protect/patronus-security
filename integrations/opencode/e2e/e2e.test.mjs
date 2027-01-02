@@ -68,7 +68,7 @@ for (const version of [1, 2]) {
     assert.equal(code, 0);
     const [security, ...others] = config()[version === 1 ? "plugin" : "plugins"];
     const [spec, options] = version === 1 ? security : [security.package, security.options];
-    assert.deepEqual([spec, options, others.length], ["@patronus-protect/opencode-security-prompt-injection", { injectionCuts: "wolf" }, 2]);
+    assert.deepEqual([spec, options, others.length], ["@patronus-protect/opencode-security-prompt-injection@latest", { injectionCuts: "wolf" }, 2]);
   });
 }
 

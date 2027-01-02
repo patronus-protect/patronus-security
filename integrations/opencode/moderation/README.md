@@ -8,13 +8,13 @@ API key, nothing sent anywhere.
 OpenCode 1, in `opencode.json`:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-moderation"] }
+{ "plugin": ["@patronus-protect/opencode-moderation@latest"] }
 ```
 
 OpenCode 2, in `opencode.json`:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-moderation"] }
+{ "plugins": ["@patronus-protect/opencode-moderation@latest"] }
 ```
 
 ## What it checks
@@ -34,9 +34,9 @@ Patronus Moderation blocked this message (toxic_language). It was not sent to th
 | `tigerGuard` | `true` | `false`: likely toxic text is not checked again with Tiger Guard |
 | `classes` | `["toxic_language", "harmful_content"]` | What to look for |
 
-OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-moderation", { "classes": ["toxic_language"] }]] }`
+OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-moderation@latest", { "classes": ["toxic_language"] }]] }`
 
-OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-moderation", "options": { "classes": ["toxic_language"] } }] }`
+OpenCode 2: `{ "plugins": [{ "package": "@patronus-protect/opencode-moderation@latest", "options": { "classes": ["toxic_language"] } }] }`
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld.
