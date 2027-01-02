@@ -7,7 +7,8 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
 - `text_views_decode`: fragments are slices of the text, hex and base64 decoding never panic, ROT13
   twice is the identity.
 - `shell_segments`: the shell facts of any command (segment parser, heredocs, deobfuscation) never
-  panic and survive their JSON document.
+  panic and survive their JSON document; joining wrapped lines only drops blanks, newlines and
+  backslashes.
 - `tool_facts_json`: text facts, tool calls and tool facts from any JSON are parsed or refused, never
   a panic; parsed facts survive their canonical document.
 - `orca_text`: Orca Sonar Commander's structural features, text parts, cues and markers (its JSON,
