@@ -408,15 +408,17 @@ impl PiiPipeline {
     /// later is compiled on its first scan. `strict` never runs the
     /// scored-only rules. The card rule always runs: it couples CVVs and
     /// expiry dates to a card.
-    pub fn prepare(&self, allows_rule: impl Fn(&str) -> bool, mode: ScoreMode) {
+    pub fn prepare(&self, allows_rule: impl Fn(&str) -> bool + Sync, mode: ScoreMode) {
+        use rayon::prelude::*;
         let strict = mode.min_score().is_none();
-        for (index, pattern) in PII_PATTERNS.iter().enumerate() {
-            if pattern.name == CARD_RULE
-                || (allows_rule(pattern.name) && !(strict && pattern.scored_only))
-            {
-                self.rule(index);
-            }
-        }
+        PII_PATTERNS
+            .par_iter()
+            .enumerate()
+            .filter(|(_, pattern)| {
+                pattern.name == CARD_RULE
+                    || (allows_rule(pattern.name) && !(strict && pattern.scored_only))
+            })
+            .for_each(|(index, _)| _ = self.rule(index));
     }
 
     /// Whether rule `index` is compiled; see [`Self::prepare`].

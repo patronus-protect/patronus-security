@@ -44,6 +44,16 @@ def test_what_dynamic_labels_find_is_masked_too(monkeypatch):
     assert cleaner.run(texts=[TEXT])["texts"] == ["Mail [EMAIL], password=[CREDENTIAL]"]
 
 
+def test_threads_model_dir_and_download_reach_the_model():
+    settings = {"dynamic_labels": ["person"], "threads": 2, "model_dir": "/models", "download": "never"}
+    cleaner = PatronusTextCleaner(**settings)
+    config = cleaner._finder._detector.config
+    assert (config["onnx_runtime"], config["cache_root"], config["download"]) == ({"intra_threads": 2}, "/models", "never")
+    assert PatronusTextCleaner.from_dict(cleaner.to_dict()).to_dict() == cleaner.to_dict()
+    with pytest.raises(ValueError, match="`threads` must be at least 1"):
+        PatronusTextCleaner(threads=0)
+
+
 @pytest.mark.parametrize("make", [
     PatronusTextCleaner, PatronusDocumentCleaner, PatronusEntityExtractor, PatronusPrivacyHook])
 def test_dynamic_settings_reach_privacy_config_and_need_labels(make):
@@ -60,7 +70,7 @@ def test_dynamic_settings_reach_privacy_config_and_need_labels(make):
 
 @pytest.mark.parametrize("experts", [[], ["A"]])
 def test_mglinerx_masks_what_the_labels_name(model_dir, experts):
-    settings = {"dynamic_labels": ["person"], "dynamic_experts": experts, "scanner_config": {"cache_root": model_dir}}
+    settings = {"dynamic_labels": ["person"], "dynamic_experts": experts, "model_dir": model_dir}
     text = "Jane Doe lives in Springfield, mail jane.doe@example.com"
     assert PatronusTextCleaner(**settings).run(texts=[text])["texts"] == ["[person] lives in Springfield, mail [EMAIL]"]
     (document,) = PatronusEntityExtractor(**settings).run(documents=[Document(content=text)])["documents"]

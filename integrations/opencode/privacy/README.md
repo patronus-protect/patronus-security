@@ -79,7 +79,7 @@ goes on.
 
 ## Limits
 
-- Images and other attached files are not read.
+- Nothing is masked inside images, PDFs and other attached files that are not text.
 
 The checks come from [Patronus Ark Core](https://www.npmjs.com/package/@patronus-protect/ark-core), which
 is open source. If a check fails, the text is withheld.

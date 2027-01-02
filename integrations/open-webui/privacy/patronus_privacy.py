@@ -150,6 +150,16 @@ def _output_texts(node):
                 yield from _output_texts(value)
 
 
+def _model_dir():
+    """`patronus-models` in Open WebUI's data folder, which survives updates (its Docker image
+    does not set `DATA_DIR` in the environment)."""
+    try:
+        from open_webui.env import DATA_DIR
+    except ImportError:
+        DATA_DIR = os.environ.get("DATA_DIR", ".")
+    return os.path.join(str(DATA_DIR), "patronus-models")
+
+
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
@@ -182,6 +192,10 @@ class Filter:
         )
         dynamic_label_thresholds: str = Field(
             default="", description='Lowest score per label as a JSON object, e.g. {"person": 0.7}.')
+        threads: int = Field(default=1, ge=1, description="ONNX threads per run of mGLiNERx. More "
+                             "threads answer faster and use more cores.")
+        model_dir: str = Field(default="", description="Where mGLiNERx is stored; empty: "
+                               "patronus-models in Open WebUI's data folder.")
         scan_output: bool = Field(
             default=True,
             description="Also mask the stored chat once the answer is complete. The streamed answer "
@@ -214,7 +228,9 @@ class Filter:
                    "label_thresholds": json.loads(self.valves.dynamic_label_thresholds.strip() or "null")}
         if not categories and all(value is None for value in dynamic.values()):
             return None
-        return privacy_config(categories, download="never" if _offline() else "missing",
+        return privacy_config(categories, threads=self.valves.threads,
+                              cache_root=self.valves.model_dir or _model_dir(),
+                              download="never" if _offline() else "missing",
                               overrides=overrides, **dynamic)
 
     def _prepare(self):

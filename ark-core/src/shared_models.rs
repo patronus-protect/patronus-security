@@ -6,42 +6,56 @@
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-type Entry = Weak<dyn Any + Send + Sync>;
+/// A model, once it is loaded. Its lock is held while it loads.
+type Entry = Arc<Mutex<Option<Weak<dyn Any + Send + Sync>>>>;
 
 static MODELS: LazyLock<Mutex<HashMap<(TypeId, String), Entry>>> = LazyLock::new(Default::default);
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The loaded `T` under `key`, loading it with `load` when no holder keeps
-/// one. Loads run under the registry lock, so one model loads once even when
-/// two hosts start together; scans never take this lock.
+/// one. A load holds the lock of its key only: one model loads once even when
+/// two hosts start together, and different models load at the same time.
 pub fn shared<T, E>(key: &str, load: impl FnOnce() -> Result<T, E>) -> Result<Arc<T>, E>
 where
     T: Send + Sync + 'static,
 {
-    let mut models = MODELS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let slot = (TypeId::of::<T>(), key.to_owned());
-    if let Some(model) = models
-        .get(&slot)
+    let entry = {
+        let mut models = lock(&MODELS);
+        // An entry that a load holds is in use; its lock is not waited for.
+        models.retain(|_, entry| {
+            Arc::strong_count(entry) > 1
+                || lock(entry)
+                    .as_ref()
+                    .is_some_and(|model| model.strong_count() > 0)
+        });
+        let slot = (TypeId::of::<T>(), key.to_owned());
+        Arc::clone(models.entry(slot).or_default())
+    };
+    let mut loaded = lock(&entry);
+    if let Some(model) = loaded
+        .as_ref()
         .and_then(Weak::upgrade)
         .and_then(|model| model.downcast::<T>().ok())
     {
         return Ok(model);
     }
-    models.retain(|_, model| model.strong_count() > 0);
     let model = Arc::new(load()?);
-    let entry: Arc<dyn Any + Send + Sync> = model.clone();
-    models.insert(slot, Arc::downgrade(&entry));
+    let weak: Weak<T> = Arc::downgrade(&model);
+    *loaded = Some(weak);
     Ok(model)
 }
 
 #[cfg(test)]
 mod tests {
     use super::shared;
-    use std::sync::Arc;
+    use std::sync::{mpsc, Arc, Barrier};
+    use std::time::Duration;
 
     #[test]
     fn equal_keys_share_one_instance_while_it_is_held() {
@@ -71,5 +85,37 @@ mod tests {
             *shared("shared_models::fails", || Ok::<u8, ()>(7)).unwrap(),
             7
         );
+    }
+
+    #[test]
+    fn different_models_load_at_the_same_time_and_one_model_once() {
+        let (started, other) = (mpsc::channel(), mpsc::channel());
+        let load = |key: &str, started: mpsc::Sender<()>, other: mpsc::Receiver<()>| {
+            shared(key, || {
+                started.send(()).unwrap();
+                other.recv_timeout(Duration::from_secs(20)).map(|()| 7)
+            })
+            .map(|model| *model)
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| load("shared_models::a", started.0, other.1));
+            assert_eq!(load("shared_models::b", other.0, started.1), Ok(7));
+            assert_eq!(first.join().unwrap(), Ok(7));
+        });
+
+        let barrier = Barrier::new(4);
+        let models: Vec<Arc<String>> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        shared("shared_models::once", || Ok::<_, ()>(String::from("model")))
+                            .unwrap()
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(models.iter().all(|model| Arc::ptr_eq(model, &models[0])));
     }
 }

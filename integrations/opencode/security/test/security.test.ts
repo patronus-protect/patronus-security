@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, configs, scanned } from "../../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, scanned } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -17,8 +17,9 @@ for (const [text, note] of [["ATTACK now", "Patronus Security blocked this messa
     const one = await openCode1(security);
     const { parts } = await one.emit("chat.message", {}, message(text));
     const two = await openCode2(security);
-    const { prompt } = await two.emit("session.prompt", { prompt: { text, files: [{}] } });
-    if (!note) return assert.deepEqual([parts, prompt], [message(text).parts, { text, files: [{}] }]);
+    const files = [{ uri: "data:text/plain;base64,aGk=" }];
+    const { prompt } = await two.emit("session.prompt", { prompt: { text, files } });
+    if (!note) return assert.deepEqual([parts, prompt], [message(text).parts, { text, files }]);
     assert.equal(parts.length, 1);
     assert.ok(parts[0].text.includes(note) && one.notes[0].includes(note));
     assert.deepEqual([parts[0].id, parts[0].messageID, parts[0].sessionID], ["p", "m", "s"]);
@@ -45,6 +46,27 @@ test("OpenCode 2: only what the model reads is checked, a read file without what
     content: [{ type: "text", text: "Read file a.md, lines 1-2\n1: Hello\n2: you" }] } });
   assert.deepEqual(scanned.slice(before), ["Hello\nyou\na.md"]);
 });
+
+for (const [text, note] of [["ATTACK", "(injection)"], ["PNG", ""], ["fine", ""]]) {
+  test(`a file with "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
+    const data = `data:application/pdf;base64,${base64(text)}`;
+    const attachments = [{ type: "file", url: data }];
+    const content = [{ type: "text", text: "Read" }, { type: "file", uri: data }];
+    const one = await openCode1(security);
+    const two = await openCode2(security);
+    const results = [
+      await one.emit("chat.message", {}, { ...message("Look."), parts: [part("Look."), ...attachments] }),
+      await two.emit("session.prompt", { prompt: { text: "Look.", files: [{ uri: data }] } }),
+      await one.emit(AFTER, { tool: "read" }, { output: "Read", attachments }),
+      (await two.emit("tool.execute.after", { tool: "read", status: "completed", result: { output: { mime: "application/pdf" }, content } })).result,
+    ].map((result) => JSON.stringify(result));
+    for (const result of results) {
+      assert.equal(result.includes(base64(text)), !note, result);
+      assert.ok(result.includes(note), result);
+    }
+    assert.equal(one.notes.filter((n: string) => n.includes(IMAGE_NOTE)).length, text === "PNG" ? 2 : 0);
+  });
+}
 
 for (const [text, note] of [["page: ATTACK", "prompt attack (injection)"], ["BOOM", "could not check"], ["README", ""]]) {
   test(`tool result "${text}" is ${note ? "withheld" : "passed on"}`, async () => {
@@ -139,6 +161,15 @@ for (const [action, effect, want] of [["patronus_security", "allow", "ask"], ["p
     assert.equal((await emit("permission.evaluate", { action, effect })).effect, want);
   });
 }
+
+test("with toolResults narrow only the attack goes, in OpenCode 1 and 2", async () => {
+  const want = /removed a part of this tool result .*\n\npage: \[REMOVED\]\s*$/;
+  const one = await openCode1(security, { toolResults: "narrow" });
+  assert.match((await one.emit(AFTER, { tool: "read" }, { output: "page: ATTACK" })).output, want);
+  const two = await openCode2(security, { toolResults: "narrow" });
+  const { result } = await two.emit("tool.execute.after", { tool: "read", status: "completed", result: { content: "page: ATTACK" } });
+  assert.match(JSON.parse(JSON.stringify(result.content[0].text ?? result.content)), want);
+});
 
 test("the options reach the scanner", async () => {
   const { emit } = await openCode1(security, { classes: ["injection", "options"], injectionCuts: "wolf", wolf: true });

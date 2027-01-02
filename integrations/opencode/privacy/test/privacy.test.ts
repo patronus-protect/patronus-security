@@ -184,6 +184,14 @@ test("a value that is found once more as a secret does not go back", async () =>
   assert.equal(masker.restore("mail", name), name);
 });
 
+test("a value that is found as a secret under another label does not go back either", async () => {
+  const { masker, name } = await masked("jane@x.io", ["pii"]);
+  const other = await masker.mask((m) => m("password=jane@x.io"), async () => ["password=", { label: "CREDENTIAL", value: "jane@x.io", from: ["dlp"] }]);
+  assert.match(other, /^password=\[CREDENTIAL_/);
+  assert.equal(masker.restore("mail", name), name);
+  assert.equal(masker.restore("write", name), "jane@x.io");
+});
+
 test("a value a shell would run stays a placeholder in a command, and goes back elsewhere", async () => {
   for (const value of ["a;b@x.io", "$(id)", "`id`@x.io", "a|b", "a\nb", "O'Brien", "-rf", "a > b"]) {
     const { masker, name } = await masked(value, ["pii"]);

@@ -42,6 +42,7 @@ Everything is on. These flags change it:
 | Flag | Effect |
 |---|---|
 | `--patronus-no-wolf` | Security does not check likely injections a second time with Wolf Defender Edge |
+| `--patronus-tool-results narrow` | Security removes only the attack from a tool result, not all of it ([how, and what it costs](../claude-code/README.md#how-it-works)) |
 | `--patronus-cuts wolf` | How many texts Security's first check hands to Wolf Defender Edge (default `fast`, see below) |
 | `--patronus-no-tiger` | Moderation does not check likely toxic text a second time with Tiger Guard |
 | `--patronus-privacy pii` | What Privacy masks (default `pii,dlp`) |
@@ -214,6 +215,10 @@ reach Wolf, so this happens less often, but it can happen.
 ## Limits
 
 - Moderation replaces an answer after it streamed: you have already seen it on the screen.
+- Any file that is readable text is checked, also of an unknown type. Images, archives, damaged or encrypted files
+  and other files without readable text pass unchecked, and you see
+  `Patronus did not check this file (image).` Pi reads PDFs, Word and Excel files as if they were text: a PDF
+  whose text is compressed and an Office file pass with the same note. Privacy masks nothing inside images.
 - Cat checks Pi's `bash` tool, not commands you run yourself with `!`.
 
 ## Develop

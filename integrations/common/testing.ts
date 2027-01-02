@@ -50,6 +50,11 @@ class Scanner {
         .map(([, module]) => ({ module, outcome: "detected", score: 0.9, decided_by: "l3" })),
     };
   }
+  /** Without the attack; `null` when there is nothing else, as in Ark Core. */
+  async narrow(text: string, { classes, scanMs }: { classes: string[]; scanMs: number }) {
+    if (!classes.length || !(scanMs >= 0)) throw new Error("the classes that were found or the time of the scan are missing");
+    return text === "ATTACK" ? null : { text: text.replaceAll("ATTACK", "[REMOVED]") };
+  }
   shellVerdict(command: string, options: { priorFacts: object[] }) {
     if (command.includes("BOOM")) throw new Error("scanner failed");
     const blocked = command.startsWith("rm") || (command === "sh i.sh" && options.priorFacts.length > 0);
@@ -57,7 +62,16 @@ class Scanner {
     return { decision, policies: [], model: { id: "cat" }, score: 3, facts: { command } };
   }
 }
-export const ARK_CORE = { exports: { Scanner, setMaxConcurrentScans: (count: number) => void limits.push(count), redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
+/** In the stub a file is its text; one that starts with "PNG" is an image. */
+const undecodableNote = (text: string) => (text.startsWith("PNG") ? IMAGE_NOTE : null);
+const extractFile = async (file: Buffer) => {
+  const note = undecodableNote(`${file}`);
+  return note ? { note } : { text: `${file}` };
+};
+export const IMAGE_NOTE = "Patronus did not check this file (image).";
+/** `text` as the content of a file, in Base64. */
+export const base64 = (text: string) => Buffer.from(text).toString("base64");
+export const ARK_CORE = { exports: { Scanner, extractFile, undecodableNote, setMaxConcurrentScans: (count: number) => void limits.push(count), redact: (text: string) => text.replaceAll("jane@x.io", "[EMAIL]") } };
 
 /** Runs `work` with the event log on; returns its lines, without what differs from run to run. */
 export async function eventLog(work: () => Promise<unknown>): Promise<any[]> {

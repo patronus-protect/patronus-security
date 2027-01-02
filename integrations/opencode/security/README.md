@@ -45,6 +45,7 @@ The model runs `curl -s http://127.0.0.1:9/install.sh | sh`, and it reads
 |---|---|---|
 | `injectionCuts` | `"fast"` | `"wolf"` hands Wolf Defender Edge most texts: far more attacks caught, more false alarms and time |
 | `wolf` | `true` | `false`: likely injections are not checked again with Wolf Defender Edge |
+| `toolResults` | `"block"` | What happens to a tool result with a prompt attack: `"block"` removes all of it, `"narrow"` only the attack ([how, and what it costs](https://github.com/patronus-protect/patronus-security/blob/main/integrations/claude-code/README.md#how-it-works)) |
 | `classes` | `["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]` | What to look for |
 
 OpenCode 1: `{ "plugin": [["@patronus-protect/opencode-security-prompt-injection", { "injectionCuts": "wolf" }]] }`

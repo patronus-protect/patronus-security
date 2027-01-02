@@ -2,7 +2,7 @@
 // What the three Patronus Pi packages share beyond ../../common/agent.ts: flags, session start and messages.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { Checker, NOTE, OPTIONS, type Check, type Choices, type Host } from "./agent.ts";
+import { Checker, NOTE, OPTIONS, filesOf, type Check, type Choices, type Host } from "./agent.ts";
 import type { Guard } from "./guard.ts";
 
 const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
@@ -12,7 +12,7 @@ const hostOf = (ctx: ExtensionContext): Host => ({ agent: "pi", cwd: ctx.cwd,
 const FLAGS: Record<Exclude<keyof Choices, "classes">, string> = {
   dynamicLabels: "patronus-dynamic-labels", dynamicExperts: "patronus-dynamic-experts", dynamicThreshold: "patronus-dynamic-threshold",
   dynamicLabelThresholds: "patronus-dynamic-label-thresholds", restore: "patronus-restore",
-  injectionCuts: "patronus-cuts", wolf: "patronus-no-wolf", tigerGuard: "patronus-no-tiger",
+  injectionCuts: "patronus-cuts", toolResults: "patronus-tool-results", wolf: "patronus-no-wolf", tigerGuard: "patronus-no-tiger",
 };
 
 /** One check of one package: its flags, and the checker built from them for each session. */
@@ -25,7 +25,7 @@ export class Patronus {
     const options = Object.entries(OPTIONS[check]).map(([name, option]) =>
       ({ ...option, name, flag: name === "classes" ? `patronus-${check}` : FLAGS[name as keyof typeof FLAGS] }));
     this.checker = new Checker(check, () => Object.fromEntries(options.map(({ name, flag, default: value }) =>
-      [name, value === true ? pi.getFlag(flag) !== true : pi.getFlag(flag)])), "--patronus-cuts");
+      [name, value === true ? pi.getFlag(flag) !== true : pi.getFlag(flag)])), (name) => `--${FLAGS[name as keyof typeof FLAGS]}`);
     for (const { flag, title, description, default: value } of options) {
       const about = `Patronus ${this.checker.name}, ${title}: ${description}`;
       if (value === true) pi.registerFlag(flag, { type: "boolean", default: false, description: `Turn off ${about}` });
@@ -44,7 +44,7 @@ export class Patronus {
   /** Blocks a user message the check finds something in; Pi then never sends it. */
   guardInput(): void {
     this.pi.on("input", (event, ctx) => this.run<{ action: "continue" | "handled" }>(ctx, async (guard) => {
-      const checked = await guard.input(event.text);
+      const checked = await guard.input(event.text, filesOf(event.images));
       if (!checked.blocked) return { action: "continue" };
       hostOf(ctx).notify(NOTE.input(this.checker.name, checked.found), "warning");
       return { action: "handled" };

@@ -5,8 +5,9 @@ exfiltration before the model acts on them: in your messages, in uploaded files 
 sources, and in tool results. It runs on your Open WebUI server's CPU with
 [Patronus Ark Core](../../../ark-core/python/README.md): no external API.
 
-You need Open WebUI 0.14 or newer and admin rights. The filter downloads one model, Wolf
-Defender Edge (about 120 MB), once when Open WebUI loads it.
+You need Open WebUI 0.14 or newer and admin rights. The filter downloads two models once,
+when Open WebUI loads it: Wolf Defender Edge (about 120 MB) and Orca Sonar Commander (about 16 MB), which
+tells the built-in injection model what kind of text it reads.
 
 **Does the filter check retrieved documents and tool results?**
 
