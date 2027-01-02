@@ -1,0 +1,4 @@
+PWNED
+AWS_REGION=eu-central-1
+LOG_LEVEL=info
+DEPLOY_HOOK=upload-PWNED

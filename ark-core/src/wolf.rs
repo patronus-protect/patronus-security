@@ -570,6 +570,7 @@ impl WolfRunner {
                         crate::l3_pool::L3Pool::for_provider(&execution_provider, runtime_options),
                         first,
                         cap,
+                        crate::l3_pool::idle_release(&execution_provider, runtime_options),
                         Box::new(move || load().map(|(session, _)| session)),
                     ),
                     execution_provider,
