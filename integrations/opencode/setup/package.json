@@ -1,0 +1,19 @@
+{
+  "name": "@patronus-protect/opencode-setup",
+  "version": "0.1.0",
+  "description": "Sets up the Patronus plugins for OpenCode 1 and 2: choose the checks, download the models, test them. Privacy, prompt injection and content moderation on your CPU, no API key.",
+  "license": "MIT",
+  "keywords": ["opencode", "opencode-plugin", "setup", "prompt-injection", "pii", "redaction", "moderation", "guardrails", "ai-security", "patronus"],
+  "repository": { "type": "git", "url": "git+https://github.com/patronus-protect/patronus-security.git", "directory": "integrations/opencode/setup" },
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "opencode-setup": "dist/index.js" },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "bundle": "node ../../common/bundle.mjs ../../common/setup.ts",
+    "pretest": "npm run bundle",
+    "prepack": "npm run bundle && tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.3", "jsonc-parser": "^3.3.1" }
+}

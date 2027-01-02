@@ -34,14 +34,14 @@
     "README.md"
   ],
   "scripts": {
-    "bundle": "node ../common/bundle.mjs",
+    "bundle": "node ../common/bundle.mjs ../common/setup.ts",
     "typecheck": "npm run bundle && tsc --noEmit",
     "pretest": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts",
     "prepack": "npm run bundle && tsc"
   },
   "dependencies": {
-    "@patronus-protect/ark-core": "^0.2.2"
+    "@patronus-protect/ark-core": "^0.2.3"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

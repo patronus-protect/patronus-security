@@ -13,7 +13,7 @@ You need Claude Code 2.1.354 or newer and [Node](https://nodejs.org) 20 or newer
 (Apple silicon) or Windows (x86_64). The installer of Claude Code does not bring Node: `node --version` shows
 whether you have it.
 
-## Step 1: Install
+## Step 1: Install and set up
 
 ```bash
 claude plugin marketplace add patronus-protect/patronus-security
@@ -23,8 +23,35 @@ claude plugin marketplace add patronus-protect/patronus-security
 claude plugin install patronus@patronus
 ```
 
-Start Claude Code. The plugin starts a small Node program next to it, which downloads its models once from
-Hugging Face.
+Start Claude Code and run the setup:
+
+```text
+/patronus-setup
+```
+
+It asks what to check, which large models to use, how closely to look for prompt attacks, and what happens to a tool
+result with an attack in it. For web pages you do not trust, answer `wolf` to the question about prompt attacks. Then it downloads the models and tries each check:
+
+```text
+✓ Privacy: an email is masked
+✓ Security: a prompt attack is blocked
+✓ Moderation: an insult is blocked
+Patronus is active: Privacy, Security, Moderation.
+```
+
+The models come from Hugging Face, once. Without the large models there is less to download, and less is found:
+
+| Large model | Download | Without it |
+|---|---:|---|
+| Wolf Defender Edge, for Security | 141 MB, on top of 4 MB | 40 instead of 47 of 100 prompt attacks found, and no `wolf` setting ([quality](../../evaluations/guardrail-benchmark/reports/quality.md)) |
+| Tiger Guard, for Moderation | 272 MB | 66 instead of 77 of 100 toxic and 17 instead of 61 of 100 harmful texts found ([quality](../haystack/moderation/README.md#how-well-it-works)) |
+| mGLiNERx, for Privacy | about 320 MB | Used only with labels of your own (`dynamic_labels`) |
+
+The status line shows how far the download is. One that runs already goes on to its end, also when you leave its model out. To
+never start it, turn the model off when you install: `--config wolf=false --config tiger_guard=false`.
+
+Without the setup everything is on with the defaults below, and the download starts with Claude Code; your first message
+waits for it.
 
 ## Step 2: Try it
 
@@ -50,7 +77,7 @@ The message changes to what Claude reads: `I am [EMAIL_kfqt]. What is my address
 
 ## Step 3: Choose what is checked
 
-All three checks are on. Open `/config` in Claude Code to turn one off or to change an option, or set it when you install:
+Run `/patronus-setup` again to change your answers. For all options open `/config` in Claude Code, or set them when you install:
 
 ```bash
 claude plugin install patronus@patronus --config moderation=false
@@ -123,6 +150,8 @@ goes, often all of it: of 143 tool results with an attack from the AgentDojo ben
 when you skip permissions; where nobody can answer, as in `claude -p`, it does not run.
 
 **If a check fails**, the text is withheld, never passed on. This also holds when the Node program cannot start.
+The message says why, for example that Node is missing. Claude Code starts a program that failed again only after 15
+minutes: once Node is installed, run `/mcp reconnect plugin:patronus:patronus` to go on at once.
 
 ## Event log
 
@@ -166,26 +195,28 @@ secrets: a new file is readable only for you, and you should delete it when you 
 
 ## Speed and memory
 
-Loading takes about 5 seconds; only the first message waits for it. A `claude -p` call loads every time.
-After that the checks are quick (Ark Core 0.2.1, Linux x86_64, 8 cores, median of 40 calls, of 8 for the last two):
+Loading takes about 1 second; only the first message waits for it. A `claude -p` call loads every time.
+After that the checks are quick (Ark Core 0.2.3, Linux x86_64, 4 vCPUs, median of 40 calls, of 8 for the last two):
 
 | | Time |
 |---|---:|
-| A message of one sentence | 2.4 ms |
-| A shell command before it runs | 1.2 ms |
-| A line of an answer | 1.0 ms |
-| A source file of 6,400 characters that Claude reads | 6.3 ms |
-| `ls -l` output with 60 files | 3.3 ms |
+| A message of one sentence | 2.0 ms |
+| A shell command before it runs | 0.4 ms |
+| A line of an answer | 0.3 ms |
+| A source file of 6,400 characters that Claude reads | 20 ms |
+| `ls -l` output with 60 files | 4.0 ms |
 
 A text that looks like an attack is checked again with a larger model and takes longer.
 
-The program needs memory of its own in each open session:
+The program needs memory of its own in each open session, after loading and after 32 texts, 5 of them source files and
+documents of up to 16,000 characters:
 
-| | Memory |
-|---|---:|
-| All three checks | 590 MB |
-| Without Moderation | 420 MB |
-| Only Privacy | 170 MB |
+| | Loaded | After 32 texts |
+|---|---:|---:|
+| All three checks | 440 MB | 650 MB |
+| All three checks, `injection_cuts` set to `wolf` | 450 MB | 890 MB |
+| Without Moderation | 380 MB | 570 MB |
+| Only Privacy | 180 MB | 260 MB |
 
 How fast and how good the checks are on long texts: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),
 which runs the same ones.

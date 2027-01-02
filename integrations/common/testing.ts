@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Test helper of the packages for coding agents (not shipped): a stand-in for Ark Core.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { mock } from "node:test";
+import { setImmediate as settled } from "node:timers/promises";
 
 /** What the stub finds for the first of `dynamic_pii`'s labels. */
 const NAME = "Jane Doe";
@@ -15,7 +17,7 @@ export const scanned: string[] = [];
 /** Every limit of scans at once that was set, newest last. */
 export const limits: number[] = [];
 const held = new Map<string, Promise<void>>();
-/** Scans of texts with `word` wait until the returned function is called, as if the text were long. */
+/** Scans of texts with `word`, or with "LOAD" the loading of models, wait until the returned function is called. */
 export function hold(word: string): () => void {
   let release = () => {};
   held.set(word, new Promise((resolve) => (release = resolve)));
@@ -25,10 +27,11 @@ class Scanner {
   private readonly config: { categories: string[]; dynamic_pii?: { labels: string[] } };
   constructor(config: { categories: string[]; dynamic_pii?: { labels: string[] } }) {
     if (config.categories.includes("BOOM")) throw new Error("model missing");
+    if (config.categories.includes("OFFLINE")) throw new Error("asset error: https://huggingface.co/a/b: Connection refused (os error 111)");
     this.config = config;
     configs.push(config);
   }
-  static load = async (config: Scanner["config"]) => new Scanner(config);
+  static load = async (config: Scanner["config"]) => (await held.get("LOAD"), new Scanner(config));
   async scanAsync(text: string) {
     scanned.push(text);
     for (const [word, released] of held) if (text.includes(word)) await released;
@@ -88,6 +91,36 @@ export async function eventLog(work: () => Promise<unknown>): Promise<any[]> {
     if (Number.isNaN(Date.parse(ts)) || !(ms >= 0)) throw new Error(`no time in ${JSON.stringify({ ts, ms })}`);
     return event;
   });
+}
+
+/**
+ * A first start: `start` begins to load models into an empty folder, which then grows to `mb` MB and, a second
+ * later, holds all. `during` sees what the user sees while it loads.
+ */
+export async function firstStart(start: () => unknown, mb: number, during: () => unknown = () => {}): Promise<void> {
+  const release = hold("LOAD");
+  const folder = process.env.PATRONUS_MODEL_DIR = mkdtempSync(join(tmpdir(), "patronus-"));
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    await start();
+    mock.timers.tick(1000);
+    if (mb) for (const name of ["wolf", "tiger_guard"]) {
+      mkdirSync(join(folder, name));
+      writeFileSync(join(folder, name, "model"), Buffer.alloc(mb * 2 ** 20));
+    }
+    mock.timers.tick(1000);
+    await settled();
+    await during();
+    release();
+    await settled();
+    mock.timers.tick(1000);
+    await settled();
+  } finally {
+    release();
+    mock.timers.reset();
+    delete process.env.PATRONUS_MODEL_DIR;
+    rmSync(folder, { recursive: true });
+  }
 }
 
 /** `value` with every placeholder's random letters as `x`. */

@@ -175,3 +175,13 @@ def test_dry_run_uploads_nothing(root):
     integrations.publish(root, only={"haystack", "pi"}, dry_run=True, is_published=core_only, run=run, wait=listed)
     integrations.publish(root, only={"lm-studio"}, dry_run=True, run=run, wait=listed)
     assert run.commands == ["npm install --no-audit --no-fund", "npm publish --access public --dry-run"]
+
+
+def test_a_dry_run_packs_this_checkout_and_a_release_packs_main(monkeypatch):
+    packed, cloned = [], []
+    monkeypatch.setattr(integrations, "publish", lambda root, *_: packed.append(root))
+    monkeypatch.setattr(integrations.subprocess, "run", lambda command, **_: cloned.append(command))
+    integrations.publish_main(None, True)
+    assert (packed, cloned) == ([ROOT], [])
+    integrations.publish_main(None, False)
+    assert packed[1] != ROOT and "main" in cloned[0]

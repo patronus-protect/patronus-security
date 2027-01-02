@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { ARK_CORE, IMAGE_NOTE, base64, configs, scanned } from "../../../common/testing.ts";
+import { ARK_CORE, IMAGE_NOTE, base64, configs, firstStart, scanned } from "../../../common/testing.ts";
 import { openCode1, openCode2 } from "../../common/testing.ts";
 
 mock.module("@patronus-protect/ark-core", ARK_CORE);
@@ -178,4 +178,10 @@ test("the options reach the scanner", async () => {
   assert.equal(config.cascade.modules.injection.l1_model.cuts, "wolf");
   assert.ok("wolf" in config);
   assert.deepEqual(config.routing, { enabled: true });
+});
+
+test("OpenCode 1 shows how far the download of a first start is, and when it is done", async () => {
+  let notes: string[] = [];
+  await firstStart(async () => ({ notes } = await openCode1(security)), 3);
+  assert.deepEqual(notes, ["Patronus Security is downloading its models, once: 3 of 145 MB.", "Patronus Security is ready."]);
 });
