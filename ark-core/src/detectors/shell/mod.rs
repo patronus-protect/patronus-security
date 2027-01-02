@@ -16,6 +16,7 @@
 //! The text is never executed.
 
 mod bundle;
+pub mod continuation;
 pub mod facts;
 pub(crate) mod kf1;
 pub(crate) mod markers;

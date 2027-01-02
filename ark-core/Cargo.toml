@@ -42,6 +42,11 @@ unicode-normalization = "0.1"
 log = "0.4"
 ring = "0.17"
 thiserror = "1"
+# The text of files (`files`).
+calamine = { version = "0.41", default-features = false }
+lopdf = { version = "0.48", default-features = false }
+quick-xml = "0.43"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 # Same engine and version that cedarpy 4.12.2 wraps, so shell-risk policy results match the
 # Python reference by construction.
 cedar-policy = { version = "=4.12.0", default-features = false }
