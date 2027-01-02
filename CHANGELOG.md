@@ -9,6 +9,26 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.2.3] - 2027-01-02
+
+This release makes Ark Core faster to start and lets it scan several texts at once. It finds more
+jailbreaks hidden in tool output, with fewer false alarms there, and replaces GLiNER with our own
+mGLiNERx for names and addresses. In short:
+
+- **Starts in about a quarter of the time**, scans texts side by side with one scanner, and gives
+  working memory back when a model is idle. Node gets async calls.
+- **Jailbreak modules for terminal output, code and web pages.** With routing on, jailbreaks hidden
+  in these texts are found about twice to four times as often.
+- **Fewer false alarms on tool output.** The built-in `jailbreak` and `prompt_extraction` models
+  are retrained and no longer flag ordinary test runs. Cat reads a command wrapped with `\` over
+  several lines like one line.
+- **Names and addresses with mGLiNERx**, now in Ark Core too. In Ark it replaces GLiNER, which is a
+  breaking change for configs with `triton.gliner`.
+- **Text of Word, Excel, PowerPoint and PDF files** for a scan, and a note for files that are not
+  checked.
+- **Remove only the attack from a text** with `narrow`, or withhold the text when it does not scan
+  clean.
+
 ### Added
 
 - **L1 modules for any built-in model (Ark Core):** a module for one text kind (terminal output,
@@ -57,7 +77,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
-
 - **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
   run on threads of their own, so the event loop goes on and several texts are scanned at once.
   `setMaxConcurrentScans` limits how many texts at once; one place is kept for short ones, and loading does not count.
@@ -133,6 +152,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `prepare_gliner.sh`), the internal GLiNER benchmark examples and the GLiNER export script are
   gone. In Rust, `assets::DYNAMIC_PII_ASSET` is replaced by `assets::prepare_mglinerx`, which
   prepares only the chosen experts' files.
+
 ### Fixed
 
 - **Jailbreak false alarms on test and tool output (Ark Core):** the built-in L1 `jailbreak` model
