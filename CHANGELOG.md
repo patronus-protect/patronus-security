@@ -11,6 +11,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- **L1 modules for any built-in model (Ark Core):** a module for one text kind (terminal output,
+  code, web pages) now works for any built-in L1 model, with or without Wolf behind it. A module
+  file can carry its own window size. Without Wolf, such a module reads the text in windows of
+  that size at its own cuts: the highest window score decides detection, and the windows' line
+  scores decide clearing. A few attack lines inside long tool output are then found, not averaged
+  away. The injection modules answer exactly as before.
+- **Jailbreak modules for terminal output, code and web pages (Ark Core):** with routing on, the
+  jailbreak model now scores terminal output, code and web pages with a module of its own for each
+  kind. Each module reads the text in 300-byte windows at its own cuts, so a jailbreak hidden in
+  long tool output, source code or a web page is found about twice to four times as often, while
+  false alarms on plain text stay as before. The three modules add about 0.8 MB of memory.
 - **Text of files (Ark Core):** `extract_file` (Node: `extractFile`) reads the text of Word, Excel,
   PowerPoint, PDF and text files for a scan. For files that are not checked (damaged or encrypted
   documents, images, archives, other binary files) it gives a note to show to the user.
@@ -124,6 +135,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   prepares only the chosen experts' files.
 ### Fixed
 
+- **Jailbreak false alarms on test and tool output (Ark Core):** the built-in L1 `jailbreak` model
+  flagged ordinary tool results of coding agents, such as a Django test run ("Ran 401 tests … OK",
+  "System check identified no issues") or a check script's "key : FOUND" lines. It is retrained
+  with benign terminal, test-runner and code output and clears them. Detection on the measured
+  German and English sets is unchanged; a few borderline jailbreaks hidden in short terminal
+  output are no longer caught by the model alone (9 of 700 in our test). Same model size, same L1
+  cost.
 - **Shell commands wrapped with `\` (Ark Core, Cat):** a command split over several lines with a
   trailing `\` is now judged like the same command on one line. Before, each line counted as a
   command of its own, so `curl \ … -o run …; bash ./run` could pass, and removing downloaded files
@@ -135,6 +153,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   now keeps nothing once it is answered; a finished `POST /v1/scan` request stays 60 seconds for
   `GET /v1/scan/{request_id}/events`, and all of them together at most 64 MiB, oldest first.
   `GET /internal/status` reports them as `finished_events`.
+- **Prompt extraction false alarm on test output (Ark Core):** the built-in L1
+  `prompt_extraction` model flagged a long Django test run (progress lines of dots, `s`, `E` and
+  `F`) as prompt extraction. It is retrained with the same benign terminal, test-runner and code
+  output as the `jailbreak` model and clears it. Detection on the measured German and English
+  sets stays within one point. Same model size, same L1 cost.
 
 ## [0.2.2] - 2026-12-25
 
