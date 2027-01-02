@@ -74,6 +74,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: >-
           cargo test -p patronus-ark-core --features wolf --lib --
-          normalization:: wolf::windows:: cascade::chunks:: cascade::wolf_chunks:: mmbert_tokenizer:: redaction::
+          normalization:: wolf::windows:: cascade::chunks:: cascade::wolf_chunks:: mmbert_tokenizer:: redaction:: narrowing::
       - run: cargo test -p patronus-ark-core --test ceiling_properties
       - run: cargo test -p ark-distributed-protocol properties

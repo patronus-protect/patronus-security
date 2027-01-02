@@ -71,19 +71,9 @@ pub fn ensure_mmbert_compact_tokenizer_with(
         tokenizer_json.display(),
         tokenizer_json.is_file()
     );
-    let supported = supports_mmbert_mmbpe(tokenizer_json)?;
-    log::debug!(
-        "compact mmBERT tokenizer support checked; source_model={}; supported={}",
-        source_model,
-        supported
-    );
-    if !supported {
-        return Ok(None);
-    }
     let tokenizer_dir = tokenizer_json
         .parent()
         .ok_or_else(|| format!("tokenizer path has no parent: {}", tokenizer_json.display()))?;
-    fs::create_dir_all(tokenizer_dir)?;
 
     let compact_path = tokenizer_dir.join("tokenizer.mmbpe");
     let metadata_path = tokenizer_dir.join("tokenizer.mmbpe.meta.json");
@@ -102,6 +92,16 @@ pub fn ensure_mmbert_compact_tokenizer_with(
         return Ok(Some(compact_path));
     }
 
+    // Only now: this reads the whole tokenizer, a third of the load time of Wolf.
+    let supported = supports_mmbert_mmbpe(tokenizer_json)?;
+    log::debug!(
+        "compact mmBERT tokenizer support checked; source_model={}; supported={}",
+        source_model,
+        supported
+    );
+    if !supported {
+        return Ok(None);
+    }
     let _lock = super::file_lock::PathLock::acquire(
         lock_path.clone(),
         std::time::Instant::now() + std::time::Duration::from_secs(30),
@@ -476,6 +476,25 @@ pub(crate) mod tests {
         );
         assert_eq!(fs::read(&compact_path).unwrap(), original_compact);
         assert_eq!(fs::read(&metadata_path).unwrap(), original_metadata);
+
+        // A current cache is taken without reading the tokenizer again: here
+        // it belongs to a file that is no tokenizer.
+        let source = fs::read(&tokenizer_json).unwrap();
+        fs::write(&tokenizer_json, b"no tokenizer").unwrap();
+        let hash = |bytes: &[u8]| blake3::hash(bytes).to_hex().to_string();
+        let metadata = String::from_utf8(original_metadata.clone()).unwrap();
+        fs::write(
+            &metadata_path,
+            metadata.replace(&hash(&source), &hash(b"no tokenizer")),
+        )
+        .unwrap();
+        assert_eq!(
+            ensure_mmbert_compact_tokenizer_with("mmbert-test", &tokenizer_json, fake_converter)
+                .unwrap(),
+            Some(compact_path.clone())
+        );
+        fs::write(&tokenizer_json, source).unwrap();
+        fs::write(&metadata_path, &original_metadata).unwrap();
 
         fs::write(&compact_path, b"corrupt").unwrap();
         ensure_mmbert_compact_tokenizer_with("mmbert-test", &tokenizer_json, fake_converter)

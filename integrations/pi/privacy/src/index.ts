@@ -2,7 +2,7 @@
 // Patronus Privacy for Pi: masks personal data and secrets in every message before the model reads it.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { FILE_TOOLS, Masker, maskStrings } from "./shared/agent.ts";
+import { Masker, maskStrings } from "./shared/agent.ts";
 import { Patronus } from "./shared/patronus.ts";
 
 type Part = { type: string; text?: string; thinking?: string; arguments?: unknown };
@@ -29,7 +29,7 @@ function maskMessage(message: Message, maskText: (text: string) => string): Mess
 
 export default function (pi: ExtensionAPI) {
   const patronus = new Patronus(pi, "privacy");
-  const masker = new Masker();
+  const masker = new Masker(() => pi.getFlag("patronus-restore"));
 
   /** `messages` with their texts masked; if the check fails, every text becomes the note. */
   const mask = <T>(ctx: ExtensionContext, messages: T[]): Promise<T[]> => {
@@ -55,9 +55,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", ({ toolName, input }) => {
-    if (!FILE_TOOLS.includes(toolName)) return;
     try {
-      Object.assign(input, masker.restore(input));
+      Object.assign(input, masker.restore(toolName, input));
     } catch (error) {
       return { block: true, reason: (error as Error).message };
     }

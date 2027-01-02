@@ -49,7 +49,7 @@ fn assert_native_parity(direct: &[NativeResult], queued: &[patronus_ark::Securit
 
 #[test]
 fn core_preserves_gateway_native_decisions_and_source_evidence() {
-    let mut core = Scanner::new(ScannerConfig::default()).unwrap();
+    let core = Scanner::new(ScannerConfig::default()).unwrap();
     let gateway = SecurityGateway::new(GatewayConfig::new(
         SecurityCategory::DEFAULT_ACTIVE.to_vec(),
         SecurityLevel::L1,
@@ -147,7 +147,7 @@ fn native_policy_gates_and_scored_modes_preserve_complete_results() {
     policies.push(rules);
 
     for policy in policies {
-        let mut core = Scanner::new(policy.clone()).unwrap();
+        let core = Scanner::new(policy.clone()).unwrap();
         let gateway = SecurityGateway::new(
             GatewayConfig::new(SecurityCategory::DEFAULT_ACTIVE.to_vec(), SecurityLevel::L1)
                 .with_gates(policy.gates.clone()),
@@ -185,7 +185,7 @@ fn secret_overlap_preserves_pii_decisions_and_original_unicode_offsets() {
         "@orchard47.org'",
     ]
     .concat();
-    let mut core = Scanner::new(ScannerConfig {
+    let core = Scanner::new(ScannerConfig {
         categories: vec![SecurityCategory::Pii, SecurityCategory::Dlp],
         ..Default::default()
     })
@@ -246,7 +246,7 @@ fn secret_overlap_preserves_pii_decisions_and_original_unicode_offsets() {
 
 #[test]
 fn synchronous_limits_are_errors_not_clean_results() {
-    let mut core = Scanner::new(ScannerConfig {
+    let core = Scanner::new(ScannerConfig {
         categories: vec![SecurityCategory::Pii],
         max_input_bytes: Some(8),
         ..Default::default()
@@ -256,7 +256,7 @@ fn synchronous_limits_are_errors_not_clean_results() {
         core.scan("longer than eight bytes"),
         Err(ScanError::InputLimit { .. })
     ));
-    let mut core = Scanner::new(ScannerConfig {
+    let core = Scanner::new(ScannerConfig {
         categories: vec![SecurityCategory::Pii],
         max_findings: Some(1),
         ..Default::default()
@@ -310,7 +310,7 @@ fn every_requested_category_reports_one_final_result() {
             SecurityCategory::Exfiltration,
         ],
     ] {
-        let mut core = Scanner::new(ScannerConfig {
+        let core = Scanner::new(ScannerConfig {
             categories: requested.clone(),
             ..Default::default()
         })
@@ -353,7 +353,7 @@ fn one_core_config_gives_identical_l1_results_in_core_and_ark() {
     let categories = SecurityCategory::DEFAULT_ACTIVE.to_vec();
     let mut core_config = gates.clone();
     core_config["categories"] = serde_json::to_value(&categories).unwrap();
-    let mut core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
+    let core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
     let gateway = SecurityGateway::new(
         GatewayConfig::new(categories, SecurityLevel::L1)
             .with_gates(serde_json::from_value(gates).unwrap()),
@@ -399,7 +399,7 @@ fn one_core_config_gives_identical_l1_results_in_core_and_ark() {
 #[test]
 fn ark_equals_core_for_a_default_request_without_a_cascade_key() {
     let categories = SecurityCategory::DEFAULT_ACTIVE.to_vec();
-    let mut core = Scanner::new(ScannerConfig {
+    let core = Scanner::new(ScannerConfig {
         categories: categories.clone(),
         max_level: SecurityLevel::L1,
         ..ScannerConfig::default()
@@ -447,7 +447,7 @@ fn ark_runs_the_cascade_l1_model_like_core() {
         let categories = vec![SecurityCategory::Injection];
         let mut core_config = gates.clone();
         core_config["categories"] = serde_json::to_value(&categories).unwrap();
-        let mut core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
+        let core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
         let gateway = SecurityGateway::new(
             GatewayConfig::new(categories, SecurityLevel::L1)
                 .with_gates(serde_json::from_value(gates).unwrap()),
@@ -569,7 +569,7 @@ fn ark_runs_every_builtin_l1_model_like_core() {
         let mut core_config = gates.clone();
         core_config["categories"] = serde_json::json!([module]);
         core_config["max_level"] = serde_json::json!("L1");
-        let mut core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
+        let core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
         let gateway = SecurityGateway::new(
             GatewayConfig::new(vec![module], SecurityLevel::L1)
                 .with_gates(serde_json::from_value(gates).unwrap()),

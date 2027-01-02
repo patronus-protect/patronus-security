@@ -32,7 +32,7 @@ const held = (m: Held) => (Array.isArray(m) ? { role: m[0], content: [{ type: "t
 /** Guard with a stand-in for Cat, whose model is a download: it blocks DANGEROUS and records the facts it is given. */
 class StandInCat extends Guard {
   given: string[][] = [];
-  override command(command: string, prior: object[] = []) {
+  override async command(command: string, prior: object[] = []) {
     this.given.push(prior.map((f) => (f as { command: string }).command));
     const blocked = command === DANGEROUS;
     return { decision: blocked ? "block" as const : "allow" as const,
