@@ -208,20 +208,20 @@ An unusable value gives a warning and the default.
 
 ### Memory
 
-Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.2, on top of Node's own 86 MB, after
-loading and after 32 texts, one of them 16,000 characters long:
+Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.3, on top of the 61 MB of a Node process
+without them, after loading and after 32 texts, 5 of them source files and documents of up to 16,000 characters:
 
 | Packages and flags | Loaded | After 32 texts |
 |---|---:|---:|
-| Privacy | 99 MB | 149 MB |
-| Security | 209 MB | 293 MB |
-| Security with `--patronus-no-wolf` | 82 MB | 126 MB |
-| Security with `--patronus-cuts wolf` | 209 MB | 618 MB |
-| Moderation | 110 MB | 134 MB |
-| Moderation with `--patronus-no-tiger` | 19 MB | 42 MB |
-| All three | 309 MB | 465 MB |
-| All three with `--patronus-no-wolf --patronus-no-tiger` | 149 MB | 246 MB |
-| All three with `--patronus-cuts wolf` | 309 MB | 790 MB |
+| Privacy | 114 MB | 199 MB |
+| Security | 232 MB | 370 MB |
+| Security with `--patronus-no-wolf` | 122 MB | 175 MB |
+| Security with `--patronus-cuts wolf` | 233 MB | 644 MB |
+| Moderation | 139 MB | 139 MB |
+| Moderation with `--patronus-no-tiger` | 50 MB | 51 MB |
+| All three | 380 MB | 589 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 205 MB | 324 MB |
+| All three with `--patronus-cuts wolf` | 393 MB | 826 MB |
 
 Measured with the packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself.
 

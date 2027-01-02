@@ -110,12 +110,12 @@ expect a smaller lead on yours. More plugins, Bunker among them, false alarms an
 
 ## Speed and memory
 
-The checks run in threads of their own, so OpenCode goes on while they load (about 4 s) and while they
+The checks run in threads of their own, so OpenCode goes on while they load (about 1 s) and while they
 check a long text, and a short text or a shell command does not wait for a long one. The first message waits
 for the load. So does every `opencode run`, unless the background service of OpenCode 2 is running.
 
-All three packages together add about 610 MB to OpenCode's memory (Ark Core 0.2.1, Linux x86_64, after
-one short text). How fast and how good the checks are: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),
+All three packages together add about 370 MB to OpenCode's memory (OpenCode 1, Ark Core 0.2.3, Linux x86_64, after
+one short text), and more after long ones: see [Memory](../pi/README.md#memory). How fast and how good the checks are: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),
 which runs the same ones.
 
 ## Develop
