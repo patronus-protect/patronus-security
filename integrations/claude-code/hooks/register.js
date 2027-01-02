@@ -38,12 +38,47 @@ const NEVER_COUNT = "1000000";
 /** About the 25,000 tokens Claude Code itself allows for one read. */
 const MAX_READ = 100_000;
 
+const SETUP = "patronus-setup";
+
+/** Asks the questions, keeps the answers as the plugin's options, and tests the checks. */
+async function setUp($) {
+  const answers = [];
+  for (;;) {
+    const { question, options } = await ask($, "setup", { answers });
+    if (options) {
+      // Each one loads this module again; what runs already goes on.
+      const set = await Promise.all(Object.entries(options).map(([name, value]) => $.config.set({ key: `patronus.${name}`, value })));
+      const refused = set.find(({ deny }) => deny);
+      if (refused) return `Patronus could not save the settings: ${refused.deny}`;
+      const { lines } = await ask($, "test", {});
+      return [...lines, `Change this at any time with /${SETUP}.`].join("\n");
+    }
+    if (!question) return "Patronus did not understand the answer. Nothing was changed.";
+    try {
+      answers.push(await $.ui.ask(question.question, question));
+    } catch {
+      return "The setup was cancelled. Nothing was changed.";
+    }
+  }
+}
+
+/** Shows how far the downloads of a first start are. A prompt that cannot be checked tells why. */
+function showDownloads($) {
+  const timer = $.clock.every(1000, async () => {
+    const { loading, text } = await ask($, "status", {}).catch(() => ({}));
+    $.ui.status(text);
+    if (!loading) timer.cancel();
+  });
+}
+
 export function register(on, { privacy }) {
+  on("session.start", async ($, e, next) => {
+    showDownloads($);
+    await $.command.register({ name: SETUP, description: "Choose what Patronus checks, download its models and test them" });
+    if (privacy && !await $.env.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")) await $.env.set("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", NEVER_COUNT);
+    return next(e);
+  });
   if (privacy) {
-    on("session.start", async ($, e, next) => {
-      if (!await $.env.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")) await $.env.set("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", NEVER_COUNT);
-      return next(e);
-    });
     on("tool.call", { tool: "Read" }, async ($, e, next) => {
       // `allow_large` has the tokens counted too.
       const { allow_large, ...input } = e;
@@ -58,6 +93,8 @@ export function register(on, { privacy }) {
       return deny ? { deny } : next(input);
     }).catch(deny);
   }
+
+  on("command.run", { command: SETUP }, async ($) => ({ text: await setUp($).catch((error) => failed({ error })) }));
 
   /** The facts of allowed commands until they run. */
   const facts = new Map();
