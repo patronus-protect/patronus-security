@@ -3,7 +3,7 @@
 import { createConfigSchematics, type PluginContext } from "@lmstudio/sdk";
 import { resolve } from "node:path";
 
-import { DEFAULTS, Guard, INJECTION_CUTS, MODERATION_CLASSES, PRIVACY_CATEGORIES, SECURITY_CLASSES, parseLabelThresholds, parseThreshold, type InjectionCuts } from "./guard.ts";
+import { DEFAULTS, Guard, INJECTION_CUTS, MODERATION_CLASSES, PRIVACY_CATEGORIES, SECURITY_CLASSES, TOOL_RESULTS, parseLabelThresholds, parseThreshold, type InjectionCuts, type ToolResults } from "./guard.ts";
 import { confirmationSettings, guardedPrediction } from "./handler.ts";
 
 /** Switches per chat. */
@@ -37,6 +37,11 @@ export const globalConfig = createConfigSchematics()
     subtitle: "How many texts the first check hands to Wolf Defender: fast (default) the fewest, wolf most of them",
     options: [...INJECTION_CUTS],
   }, DEFAULTS.injectionCuts)
+  .field("toolResults", "select", {
+    displayName: "Attacks in tool results",
+    subtitle: "block (default) removes the whole tool result, narrow only the attack, which takes longer",
+    options: [...TOOL_RESULTS],
+  }, DEFAULTS.toolResults)
   .field("tigerGuard", "boolean", {
     displayName: "Tiger Guard",
     subtitle: "Check likely toxic or harmful text a second time with Tiger Guard (about 310 MB)",
@@ -50,6 +55,11 @@ export const globalConfig = createConfigSchematics()
     displayName: "Long texts in parallel",
     subtitle: "Wolf Defender and Tiger Guard read the windows of a long text side by side, on more cores",
   }, false)
+  .field("maxScans", "numeric", {
+    displayName: "Texts at once",
+    subtitle: "How many texts are checked at the same time; 0: the default, 2",
+    int: true, min: 0,
+  }, 0)
   .field("download", "boolean", {
     displayName: "Download models",
     subtitle: "Off: never download; a missing model is an error",
@@ -124,8 +134,9 @@ export async function main(context: PluginContext): Promise<void> {
     const guard = new Guard({
       privacy: chat.get("privacy"), security: chat.get("security"), moderation: chat.get("moderation"),
       shell: chat.get("shell"), wolf: global.get("wolf"),
-      injectionCuts: global.get("injectionCuts") as InjectionCuts, tigerGuard: global.get("tigerGuard"),
+      injectionCuts: global.get("injectionCuts") as InjectionCuts, toolResults: global.get("toolResults") as ToolResults, tigerGuard: global.get("tigerGuard"),
       onnxThreads: global.get("onnxThreads") || undefined, parallelWindows: global.get("parallelWindows"),
+      maxScans: global.get("maxScans") || undefined,
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
       privacyCategories: PRIVACY_CATEGORIES.filter((c) => global.get(`privacyCategories.${c}` as const)),
       dynamicLabels: global.get("dynamicLabels"), dynamicExperts: global.get("dynamicExperts"),

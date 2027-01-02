@@ -82,6 +82,33 @@ Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
 Spans are replaced back to front so earlier offsets stay valid. `redact` also takes the reports
 of Ark's `SecurityGateway`: they carry the same `native` results.
 
+For a text in which `scan` found an attack, `scanner.narrow(text)` returns the text with only the
+attack replaced by `[REMOVED]`, or `None` when that does not scan clean, or not in time; then
+withhold the text. `classes` names the attack classes `scan` found, which the search starts with.
+`scan_ms` is how long that scan took: narrowing may take as long, at least 1.5 and at most 5 seconds
+(1.5 without it; `timeout_ms` sets another limit).
+
+## Scan a file
+
+`extract_file(file)` returns `(text, note)`. Word, Excel, PowerPoint, PDF and text files give their
+`text` to scan. Damaged or encrypted documents, images, archives and other binary files are not
+checked: they give the `note` to show instead.
+
+```python
+from pathlib import Path
+from patronus_ark_core import extract_file
+
+text, note = extract_file(Path("photo.png").read_bytes())
+print(note)
+```
+
+```text
+Patronus did not check this file (image).
+```
+
+Text inside pictures, and files embedded in a document, are not read. `undecodable_note(text)` gives
+the same note when a tool hands over a binary file as text, and `None` for other text.
+
 ## Normalize text
 
 `normalize_text(text, configs=None)` returns the text normalized for scanning: HTML entities
@@ -455,10 +482,8 @@ timed out: scan deadline exceeded
   `GatedOffError`. Never a partial report. `max_findings` limits evidence spans the same way.
 - The first scan in a new process prepares shared rule tables and takes longer; give it a
   generous budget.
-- Calls release the GIL and run on the calling thread. One scanner serves one call at a time;
-  simultaneous calls wait their turn. A `ScanControl` is checked before that wait and again when
-  the scan starts, not during the wait: a deadline that passes while a call waits raises
-  `DeadlineExceededError` once the scanner is free. Use a pool of scanners for parallel work.
+- Calls release the GIL and run on the calling thread. Threads can use one scanner at once; only
+  `reload_shell` and `reload_tool` wait for the running calls and hold new ones back.
 - A `Scanner` pickles as its config, for `multiprocessing` and the like: unpickling builds a new
   scanner from that config, loading its models again.
 - `ScannerConfig`, `WolfConfig`, `ShellConfig`, `ShellVerdict`, `ToolConfig`, `ToolCall`,

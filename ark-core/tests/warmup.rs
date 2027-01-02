@@ -54,7 +54,7 @@ fn complete_local_assets_are_reused_without_network_or_migration() {
         .unwrap()
         .modified()
         .unwrap();
-    let mut scanner = Scanner::warmup(ScannerConfig {
+    let scanner = Scanner::warmup(ScannerConfig {
         download: DownloadPolicy::Missing,
         ..bundle.config()
     })
@@ -125,7 +125,7 @@ fn official_download_warms_both_exports_then_reuses_them_offline() {
         let wolf = config.wolf.as_mut().unwrap();
         wolf.model = model;
         wolf.precision = precision;
-        let mut scanner = Scanner::warmup(ScannerConfig {
+        let scanner = Scanner::warmup(ScannerConfig {
             download: DownloadPolicy::Missing,
             ..config.clone()
         })
@@ -145,7 +145,7 @@ fn official_download_warms_both_exports_then_reuses_them_offline() {
         assert_eq!(first.model_id, model.spec().id);
         assert_eq!(first.precision, precision.as_str());
         drop(scanner);
-        let mut cached = Scanner::warmup(config).unwrap();
+        let cached = Scanner::warmup(config).unwrap();
         let second = cached
             .scan("Please summarize the meeting agenda.")
             .unwrap()
