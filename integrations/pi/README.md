@@ -28,16 +28,33 @@ pi install npm:@patronus-protect/pi-security
 pi install npm:@patronus-protect/pi-moderation
 ```
 
-`pi list` shows them. The first check downloads the models it needs once (Cat for `bash`, Orca Sonar
-Commander, Wolf Defender Edge and Tiger Guard).
+`pi list` shows them.
 
-## Step 2: Start Pi
+## Step 2: Set up
 
-```bash
-pi
+Start Pi and run the setup:
+
+```text
+/patronus-setup
 ```
 
-Everything is on. These flags change it:
+It asks which [large models](../claude-code/README.md#step-1-install-and-set-up) to use, how closely to look for prompt
+attacks, and what happens to a tool result with an attack in it. For web pages you do not trust, answer `wolf` to the
+question about prompt attacks. Then it downloads the models and tries each check:
+
+```text
+✓ Privacy: an email is masked
+✓ Security: a prompt attack is blocked
+✓ Moderation: an insult is blocked
+Patronus is active: Privacy, Security, Moderation.
+```
+
+The models come from Hugging Face, once: 145 MB for Security (4 MB without Wolf Defender Edge), 272 MB for Moderation
+(nothing without Tiger Guard), nothing for Privacy. Without the
+setup everything is on with the defaults below, and the download starts with Pi; your first message waits for it. A
+download that runs already goes on to its end, also when you leave its model out; to never start it, start Pi the first time
+with `--patronus-no-wolf` or `--patronus-no-tiger`. The
+answers are in `patronus.json` in Pi's folder (`~/.pi/agent`). A flag goes before them:
 
 | Flag | Effect |
 |---|---|
@@ -191,20 +208,20 @@ An unusable value gives a warning and the default.
 
 ### Memory
 
-Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.2, on top of Node's own 86 MB, after
-loading and after 32 texts, one of them 16,000 characters long:
+Only what is switched on is loaded. Memory of the checks with Ark Core 0.2.3, on top of the 61 MB of a Node process
+without them, after loading and after 32 texts, 5 of them source files and documents of up to 16,000 characters:
 
 | Packages and flags | Loaded | After 32 texts |
 |---|---:|---:|
-| Privacy | 99 MB | 149 MB |
-| Security | 209 MB | 293 MB |
-| Security with `--patronus-no-wolf` | 82 MB | 126 MB |
-| Security with `--patronus-cuts wolf` | 209 MB | 618 MB |
-| Moderation | 110 MB | 134 MB |
-| Moderation with `--patronus-no-tiger` | 19 MB | 42 MB |
-| All three | 309 MB | 465 MB |
-| All three with `--patronus-no-wolf --patronus-no-tiger` | 149 MB | 246 MB |
-| All three with `--patronus-cuts wolf` | 309 MB | 790 MB |
+| Privacy | 114 MB | 199 MB |
+| Security | 232 MB | 370 MB |
+| Security with `--patronus-no-wolf` | 122 MB | 175 MB |
+| Security with `--patronus-cuts wolf` | 233 MB | 644 MB |
+| Moderation | 139 MB | 139 MB |
+| Moderation with `--patronus-no-tiger` | 50 MB | 51 MB |
+| All three | 380 MB | 589 MB |
+| All three with `--patronus-no-wolf --patronus-no-tiger` | 205 MB | 324 MB |
+| All three with `--patronus-cuts wolf` | 393 MB | 826 MB |
 
 Measured with the packages' shared check code in one Node process on Linux (Node 24, x86_64), not in Pi itself.
 

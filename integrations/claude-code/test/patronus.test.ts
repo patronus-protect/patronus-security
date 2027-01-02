@@ -20,9 +20,20 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
   const ask = patronus(options, "/");
   const hooks: { event: string; tools?: string[]; hook: Function; failed?: Function }[] = [];
   const toasts: string[] = [];
+  const config = new Map<string, unknown>();
+  /** Each question of the setup, and what the user answers; without an answer the user dismisses it. */
+  const asked: string[] = [];
+  const answers: string[] = [];
   const statuses: (string | undefined)[] = [];
   const $ = {
-    ui: { toast: (message: string) => toasts.push(message), status: (line?: string) => void statuses.push(line) },
+    ui: { toast: (message: string) => toasts.push(message), status: (line?: string) => void statuses.push(line),
+      ask: async (question: string) => {
+        asked.push(question);
+        if (!answers.length) throw new Error("dismissed");
+        return answers.shift();
+      } },
+    command: { register: async () => {} },
+    config: { set: async ({ key, value }: { key: string; value: unknown }) => (config.set(key, value), { value }) },
     clock: { every: (ms: number, run: () => void) => { const timer = setInterval(run, ms); return { cancel: () => clearInterval(timer) }; } },
     env: { get: async (name: string) => env[name], set: async (name: string, value: string) => void (env[name] = value) },
     // Like Claude Code, it rejects when the program is not there.
@@ -60,7 +71,8 @@ function claudeCode(options: Record<string, string> = {}, connected = true, env:
   };
   const row = async (door: string, content: unknown, more: { name?: string } = {}) =>
     (await emit("session.append", { door, message: { name: more.name, content } })).message.content;
-  return { ask, emit, env, row, statuses, toasts };
+    const setUp = async (...given: string[]) => (answers.push(...given), (await emit("command.run", { command: "patronus-setup" })).text);
+  return { ask, asked, config, emit, env, row, setUp, statuses, toasts };
 }
 
 test("a message is masked, or blocked with the reason", async () => {
@@ -279,4 +291,52 @@ test("a first start shows how far the downloads are in the status line, until al
   const line = "Patronus Security is downloading its models, once: 3 of 145 MB. Patronus Moderation is downloading its models, once: 3 of 272 MB.";
   await firstStart(() => (code = claudeCode(), code.emit("session.start", {})), 3, () => assert.equal(code.statuses.at(-1), line));
   assert.deepEqual([code!.statuses.at(-1), code!.toasts], [undefined, ["Patronus Security is ready.", "Patronus Moderation is ready."]]);
+});
+
+test("the setup saves the answers, uses them at once, and tests each check", async () => {
+  const { asked, config, emit, setUp } = claudeCode({ moderation: "false" });
+  const before = same(await emit("prompt.submit", { text: "Mail jane@x.io" }));
+  const text = await setUp("Privacy, Security (downloads 145 MB)", "Wolf Defender Edge: recommended", "wolf: finds more", "narrow: only the attack");
+  assert.equal(asked.length, 4);
+  assert.deepEqual(Object.fromEntries(config), { "patronus.privacy": true, "patronus.security": true, "patronus.moderation": false,
+    "patronus.wolf": true, "patronus.injection_cuts": "wolf", "patronus.tool_results": "narrow" });
+  assert.deepEqual(configs.at(-1).cascade.modules.injection.l1_model.cuts, "wolf");
+  assert.equal(text.split("\n").length, 4);
+  // The placeholders of the conversation still hold.
+  assert.deepEqual(same(await emit("prompt.submit", { text: "Mail jane@x.io" })), before);
+});
+
+test("each large model can be left out; without Wolf its cuts are not a question", async () => {
+  const { asked, config, setUp } = claudeCode();
+  const before = configs.length;
+  await setUp("Privacy, Security, Moderation", "none: downloads 4 MB", "block");
+  assert.equal(asked.length, 3);
+  assert.deepEqual([config.get("patronus.wolf"), config.get("patronus.tiger_guard")], [false, false]);
+  assert.equal(configs.slice(before).some((scanner) => scanner.wolf || scanner.tiger_guard), false);
+  await setUp("Security, Moderation", "Tiger Guard: without Wolf Defender Edge", "block");
+  assert.deepEqual([config.get("patronus.wolf"), config.get("patronus.tiger_guard")], [false, true]);
+});
+
+test("a download that the setup makes needless is no longer shown", async () => {
+  let code: ReturnType<typeof claudeCode>;
+  let done: Promise<string>;
+  await firstStart(() => (code = claudeCode(), code.emit("session.start", {})), 3, async () => {
+    done = code.setUp("Privacy, Security, Moderation", "none", "block");
+    await new Promise(setImmediate);
+    mock.timers.tick(1000);
+    assert.deepEqual(await code.ask("status", {}), { loading: true, text: undefined });
+  });
+  assert.match(await done!, /Patronus is/);
+  assert.deepEqual(await code!.ask("status", {}), { loading: false, text: undefined });
+});
+
+test("without Security there is no question about attacks; a dismissed or unknown answer changes nothing", async () => {
+  const { asked, config, setUp } = claudeCode();
+  assert.match(await setUp("just moderation", "Tiger Guard"), /Patronus is/);
+  assert.equal(asked.length, 2);
+  config.clear();
+  assert.match(await setUp("Security"), /cancelled/);
+  assert.match(await setUp("no idea"), /did not understand/);
+  assert.match(await setUp("Moderation", "whatever"), /did not understand/);
+  assert.equal(config.size, 0);
 });
