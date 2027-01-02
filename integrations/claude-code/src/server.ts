@@ -3,7 +3,9 @@
 // over stdin and stdout, and offers one tool, which only the plugin sees and not the model.
 import { createInterface } from "node:readline";
 
-const TOOL = { name: "check", description: "Used by the Patronus plugin only.", inputSchema: { type: "object" }, _meta: { ui: { visibility: ["app"] } } };
+const TOOL = { name: "check", description: "Used by the Patronus plugin only.", inputSchema: { type: "object" },
+  // Without the size, Claude Code puts an error in place of a long answer, such as a masked file.
+  _meta: { ui: { visibility: ["app"] }, "anthropic/maxResultSizeChars": 500_000 } };
 
 // Loaded like this, a missing dependency is the answer to each check. Claude Code starts a program that ends
 // early only again after 15 minutes, and does not say why.

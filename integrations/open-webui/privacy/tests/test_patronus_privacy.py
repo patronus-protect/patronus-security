@@ -213,7 +213,14 @@ def test_an_empty_scanner_config_keeps_the_defaults():
     flt = PRIVACY.Filter()
     flt.valves.scanner_config = " "
     assert flt._scanner_config() == PRIVACY.privacy_config(
-        ["pii", "dlp"], download="never" if PRIVACY._offline() else "missing")
+        ["pii", "dlp"], cache_root=PRIVACY._model_dir(), download="never" if PRIVACY._offline() else "missing")
+
+
+def test_threads_and_model_dir_reach_the_model():
+    flt = PRIVACY.Filter()
+    flt.valves.dynamic_labels, flt.valves.threads, flt.valves.model_dir = "person", 2, "/models"
+    config = flt._scanner_config()
+    assert (config["onnx_runtime"], config["cache_root"]) == ({"intra_threads": 2}, "/models")
 
 
 @pytest.mark.parametrize("value, reason", [

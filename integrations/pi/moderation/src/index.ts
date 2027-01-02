@@ -15,9 +15,9 @@ export default function (pi: ExtensionAPI) {
     if (message.role !== "assistant") return;
     const replaced = (text: string) => ({ message: { ...message,
       content: [{ type: "text" as const, text }, ...message.content.filter((p) => p.type !== "text")] } });
-    return patronus.run(ctx, (guard) => {
+    return patronus.run<ReturnType<typeof replaced> | undefined>(ctx, async (guard) => {
       const text = textOf(message.content);
-      const checked = text ? guard.answer(text) : undefined;
+      const checked = text ? await guard.answer(text) : undefined;
       return checked?.blocked ? replaced(NOTE.answer(checked.found)) : undefined;
     }, replaced);
   });
