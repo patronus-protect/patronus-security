@@ -10,7 +10,7 @@ use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
     files::{self, FileText},
-    parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
+    narrowing, parse_each, DynamicPiiRequestConfig, ScanControl, ScanError, Scanner as CoreScanner,
     SecurityCategory, TEXT_CATEGORIES,
 };
 use serde_json::Value;
@@ -93,6 +93,22 @@ pub struct RedactOptions {
     pub replacement: Option<String>,
 }
 
+/// Options of `Scanner.narrow`.
+#[napi(object)]
+pub struct NarrowOptions {
+    /// What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text.
+    pub replacement: Option<String>,
+    /// The attack classes `scan` found, which the search starts with. Default: all of them.
+    /// The result is scanned for all attack classes in any case.
+    pub classes: Option<Vec<String>>,
+    /// How long the scan that found the attack took, in milliseconds: the time limit then, but at
+    /// least 1500 and at most 5000. Default 1500.
+    pub scan_ms: Option<u32>,
+    /// The time limit in milliseconds, instead of the one from `scanMs`.
+    pub timeout_ms: Option<u32>,
+    /// The `metadata` of the scan that found the attack.
+    pub metadata: Option<Value>,
+}
 /// A text up to this many bytes, about one window of the models, counts as short.
 const SHORT_BYTES: usize = 2048;
 
@@ -159,6 +175,32 @@ fn scan_of(
     Ok((stop, scan))
 }
 
+/// A search for the attacks in `text`, ready to run on any thread, and what stops it.
+fn narrow_of(
+    scanner: &Arc<CoreScanner>,
+    text: String,
+    options: NarrowOptions,
+) -> Result<(ScanControl, impl FnOnce() -> Result<Value> + Send + 'static)> {
+    let classes: Vec<SecurityCategory> =
+        serde_json::from_value(Value::from(options.classes.unwrap_or_default()))
+            .map_err(invalid)?;
+    let millis = |ms: u32| Duration::from_millis(ms.into());
+    let timeout = options.timeout_ms.map(millis);
+    let timeout = timeout.unwrap_or_else(|| narrowing::timeout(options.scan_ms.map(millis)));
+    let control = ScanControl::with_timeout(timeout).map_err(scan_error)?;
+    let (scanner, stop) = (Arc::clone(scanner), control.clone());
+    let narrow = move || {
+        let replacement = options.replacement.as_deref();
+        let replacement = replacement.unwrap_or(narrowing::REPLACEMENT);
+        let metadata = options.metadata.as_ref();
+        let spare = |bytes| lanes::spare(bytes > SHORT_BYTES);
+        let narrowed =
+            scanner.narrow_attacks(&text, replacement, &classes, metadata, &control, spare);
+        serde_json::to_value(&narrowed).map_err(|error| Error::from_reason(error.to_string()))
+    };
+    Ok((stop, narrow))
+}
+
 /// How many `scanAsync` calls run at once in this process; the others wait, oldest first.
 /// Default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048
 /// bytes. `Scanner.load` does not count.
@@ -198,10 +240,30 @@ impl Scanner {
         options: Option<ScanOptions>,
     ) -> Result<JsObject> {
         let long = text.len() > SHORT_BYTES;
-        let (control, scan) = scan_of(&self.inner, text, options)?;
-        lanes::run(&env, long, control, scan)
+        lanes::run(&env, long, scan_of(&self.inner, text, options))
     }
 
+    /// `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
+    /// checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
+    /// `null` when the result does not scan clean, or not in time: withhold the text. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
+    #[napi(
+        ts_return_type = "Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>"
+    )]
+    pub fn narrow(
+        &self,
+        env: Env,
+        text: String,
+        options: Option<NarrowOptions>,
+    ) -> Result<JsObject> {
+        let options = options.unwrap_or(NarrowOptions {
+            replacement: None,
+            classes: None,
+            scan_ms: None,
+            timeout_ms: None,
+            metadata: None,
+        });
+        lanes::run(&env, true, narrow_of(&self.inner, text, options))
+    }
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
     #[napi]
     pub fn shell_verdict(

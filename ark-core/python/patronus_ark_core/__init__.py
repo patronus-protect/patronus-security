@@ -14,7 +14,7 @@ from .errors import (
 )
 from .redaction import redact
 from .types import (
-    EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
+    EvidenceSpan, Narrowed, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
     ScanGates, TigerGuardConfig, L3PoolOptions, L3WindowOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, LongTextConfig,
     ModuleConfig, L1ModelConfig, L1ModuleFile, LanguageCuts, ModuleDecision,
@@ -38,7 +38,7 @@ __all__ = [
     "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
     "GatedOffError", "__version__", "redact", "extract_file", "undecodable_note", "normalize_text", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
-    "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
+    "AssetReadiness", "ModelPaths", "EvidenceSpan", "Narrowed", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
     "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3PoolOptions", "L3WindowOptions",
     "WolfExecutionOptions",  # deprecated alias of L3WindowOptions until 0.3.0
     "OnnxRuntimeOptions",

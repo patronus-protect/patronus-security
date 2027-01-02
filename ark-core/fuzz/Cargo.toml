@@ -70,6 +70,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "narrowing"
+path = "fuzz_targets/narrowing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "file_text"
 path = "fuzz_targets/file_text.rs"
 test = false

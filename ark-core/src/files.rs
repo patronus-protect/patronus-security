@@ -16,6 +16,8 @@ use zip::ZipArchive;
 /// What a parsed file may unpack to, and the text taken from it, in bytes.
 const MAX_BYTES: usize = 64 << 20;
 const MAX_ENTRIES: usize = 10_000;
+/// What a PDF page may unpack to, in bytes: it is read into many times as much memory.
+const MAX_PAGE_BYTES: usize = 16 << 20;
 /// How long the pages of a PDF may take: many pages can share one large part.
 const MAX_PAGES_TIME: Duration = Duration::from_secs(10);
 /// From this share of unreadable characters on, a text is no text. PDFs that a
@@ -158,7 +160,8 @@ fn signature(text: &str) -> Option<&'static str> {
 
 /// The text of the pages, and of notes and form fields, which no page holds.
 fn pdf(file: &[u8]) -> Option<String> {
-    let mut document = lopdf::Document::load_mem(file).ok()?;
+    let options = lopdf::LoadOptions::with_max_decompressed_size(MAX_BYTES);
+    let mut document = lopdf::Document::load_mem_with_options(file, options).ok()?;
     // lopdf reserves memory for as many pages as the file claims to have.
     for object in document.objects.values_mut() {
         if let Ok(entries) = object.as_dict_mut() {
@@ -169,28 +172,38 @@ fn pdf(file: &[u8]) -> Option<String> {
     let started = Instant::now();
     let mut text = String::new();
     for page in pages {
-        text += &document.extract_text(&[page]).ok()?;
+        text += &document
+            .extract_text_with_limit(&[page], MAX_PAGE_BYTES)
+            .ok()?;
         text.push('\n');
         (text.len() <= MAX_BYTES && started.elapsed() <= MAX_PAGES_TIME).then_some(())?;
     }
     for object in document.objects.values() {
-        annotations(object, &mut text);
+        annotations(&document, object, &mut text);
+        (text.len() <= MAX_BYTES).then_some(())?;
     }
-    (text.len() <= MAX_BYTES).then_some(text)
+    Some(text)
 }
 
-fn annotations(object: &lopdf::Object, text: &mut String) {
+fn annotations(document: &lopdf::Document, object: &lopdf::Object, text: &mut String) {
     match object {
-        lopdf::Object::Array(items) => items.iter().for_each(|item| annotations(item, text)),
+        lopdf::Object::Array(items) => items
+            .iter()
+            .for_each(|item| annotations(document, item, text)),
         // A signature holds its bytes in `Contents`, too.
         lopdf::Object::Dictionary(entries) if !entries.has(b"ByteRange") => {
             for (key, value) in entries {
-                match (key.as_slice(), value) {
-                    (b"Contents" | b"V", lopdf::Object::String(..)) => {
-                        text.extend(lopdf::decode_text_string(value));
-                        text.push('\n');
+                // The string may be an object of its own. Many notes can share
+                // a large one: the limit is checked before each.
+                let string = document.dereference(value).map(|(_, string)| string);
+                match (key.as_slice(), string) {
+                    (b"Contents" | b"V", Ok(string @ lopdf::Object::String(..))) => {
+                        if text.len() <= MAX_BYTES {
+                            text.extend(lopdf::decode_text_string(string));
+                            text.push('\n');
+                        }
                     }
-                    _ => annotations(value, text),
+                    _ => annotations(document, value, text),
                 }
             }
         }
@@ -354,7 +367,8 @@ mod tests {
         ])
     }
 
-    /// A PDF with a page per content stream and one note.
+    /// A PDF with a page per content stream and two notes on each, one with its
+    /// text in an object of its own.
     fn pdf_of(pages: &[&[u8]], note: &str) -> Vec<u8> {
         let mut document = lopdf::Document::with_version("1.5");
         let tree = document.new_object_id();
@@ -362,6 +376,7 @@ mod tests {
             "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
             "Encoding" => "WinAnsiEncoding",
         });
+        let shared = document.add_object(Object::string_literal(note.repeat(2)));
         let kids: Vec<Object> = pages
             .iter()
             .map(|content| {
@@ -369,10 +384,15 @@ mod tests {
                 let page = document.add_object(dictionary! {
                     "Type" => "Page", "Parent" => tree, "Contents" => content,
                     "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
-                    "Annots" => vec![dictionary! {
-                        "Type" => "Annot", "Subtype" => "Text",
-                        "Contents" => Object::string_literal(note),
-                    }.into()],
+                    "Annots" => vec![
+                        dictionary! {
+                            "Type" => "Annot", "Subtype" => "Text",
+                            "Contents" => Object::string_literal(note),
+                        }.into(),
+                        dictionary! {
+                            "Type" => "Annot", "Subtype" => "Text", "Contents" => shared,
+                        }.into(),
+                    ],
                 });
                 page.into()
             })
@@ -498,9 +518,18 @@ mod tests {
             "A note.",
         );
         let text = text_of(&file);
-        for part in ["First page.", ATTACK, "A note."] {
+        for part in ["First page.", ATTACK, "A note.", "A note.A note."] {
             assert!(text.contains(part), "{part:?} in {text:?}");
         }
+    }
+
+    #[test]
+    fn a_pdf_page_that_unpacks_to_too_much_is_not_analysed() {
+        let mut content = page(ATTACK.as_bytes());
+        content.resize(MAX_PAGE_BYTES + 1, b' ');
+        let file = pdf_of(&[&content], "");
+        assert!(file.len() < 1 << 20);
+        assert_eq!(extract(&file), FileText::NotAnalysed("PDF"));
     }
 
     #[test]

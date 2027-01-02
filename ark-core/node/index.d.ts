@@ -45,6 +45,25 @@ export interface RedactOptions {
   /** The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`. */
   replacement?: string
 }
+/** Options of `Scanner.narrow`. */
+export interface NarrowOptions {
+  /** What stands in place of an attack. Default `"[REMOVED]"`. It is scanned with the text. */
+  replacement?: string
+  /**
+   * The attack classes `scan` found, which the search starts with. Default: all of them.
+   * The result is scanned for all attack classes in any case.
+   */
+  classes?: Array<string>
+  /**
+   * How long the scan that found the attack took, in milliseconds: the time limit then, but at
+   * least 1500 and at most 5000. Default 1500.
+   */
+  scanMs?: number
+  /** The time limit in milliseconds, instead of the one from `scanMs`. */
+  timeoutMs?: number
+  /** The `metadata` of the scan that found the attack. */
+  metadata?: any
+}
 /**
  * How many `scanAsync` calls run at once in this process; the others wait, oldest first.
  * Default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048
@@ -85,6 +104,12 @@ export declare class Scanner {
    * on. `timeoutMs` includes the wait for a free place.
    */
   scanAsync(text: string, options?: ScanOptions | undefined | null): Promise<any>
+  /**
+   * `text`, in which `scan` found an attack, with only the attacks replaced: `{text, masked,
+   * checks}`, where `masked` holds the replaced bytes and `checks` counts the scans it took.
+   * `null` when the result does not scan clean, or not in time: withhold the text. It runs on a thread of its own, like `scanAsync`, and on more while places are free.
+   */
+  narrow(text: string, options?: NarrowOptions | undefined | null): Promise<{ text: string; masked: Array<{ start: number; end: number }>; checks: number } | null>
   /** Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`. */
   shellVerdict(command: string, options?: ShellOptions | undefined | null): any
   /**

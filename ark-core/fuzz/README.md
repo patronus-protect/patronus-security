@@ -7,7 +7,8 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
 - `text_views_decode`: fragments are slices of the text, hex and base64 decoding never panic, ROT13
   twice is the identity.
 - `shell_segments`: the shell facts of any command (segment parser, heredocs, deobfuscation) never
-  panic and survive their JSON document.
+  panic and survive their JSON document; joining wrapped lines only drops blanks, newlines and
+  backslashes.
 - `tool_facts_json`: text facts, tool calls and tool facts from any JSON are parsed or refused, never
   a panic; parsed facts survive their canonical document.
 - `orca_text`: Orca Sonar Commander's structural features, text parts, cues and markers (its JSON,
@@ -21,6 +22,8 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   their text or are not analysed, never a panic.
 - `l1_model_pack`: packed L1 models and their modules (`fasttext_packed`, `fasttext_module`) from any
   bytes are parsed or refused at load, never a panic; a module the model accepts scores without one.
+- `narrowing`: narrowing any text to its attacks never panics; the result holds no attack and changes only
+  the masked bytes.
 
 The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
 (`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
