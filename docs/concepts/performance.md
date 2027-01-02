@@ -47,6 +47,11 @@ copy of its weights. Clean mapped pages do not count towards the process footpri
 operating system can drop and re-read them under memory pressure. The cache needs about as much
 space as before; keep both files together when you copy a cache.
 
+A session keeps the working memory of the longest text it has read. On the CPU, Wolf, Tiger Guard and
+mGLiNERx give it back when the model has not run for ten seconds: one new session, loaded in the
+background, replaces all the model has loaded. `onnx_runtime.release_idle_memory` switches this off, as the
+HTTP API does by default.
+
 ## Repeats: the model-output cache
 
 The optional [model-output cache](architecture.md#the-model-output-cache) is the largest latency
