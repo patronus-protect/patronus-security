@@ -73,8 +73,8 @@ fn scanner_reports_orca_and_keeps_the_rules() {
         },
         ..ScannerConfig::default()
     };
-    let mut routed = Scanner::new(on).unwrap();
-    let mut plain = Scanner::new(ScannerConfig::default()).unwrap();
+    let routed = Scanner::new(on).unwrap();
+    let plain = Scanner::new(ScannerConfig::default()).unwrap();
     for golden in goldens() {
         let text = golden["text"].as_str().unwrap();
         let report = routed.scan(text).unwrap();
@@ -106,7 +106,7 @@ fn sensitive_document_is_one_of_orcas_topics() {
         "routing": {"enabled": true, "block_path": block_path()},
     }))
     .unwrap();
-    let mut scanner = Scanner::new(config).unwrap();
+    let scanner = Scanner::new(config).unwrap();
     for golden in goldens() {
         let text = golden["text"].as_str().unwrap();
         let report = scanner.scan(text).unwrap();

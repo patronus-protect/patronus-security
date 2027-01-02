@@ -232,6 +232,16 @@ fn executed_paths(segments: &[Vec<String>]) -> Vec<String> {
     out
 }
 
+/// The file of a recorded download: its path, or for a URL (`curl -LO URL`) the last part of the URL's path, if any.
+fn saved_file(download: &str) -> Option<&str> {
+    let Some((_, address)) = download.split_once("://") else {
+        return Some(download);
+    };
+    let path = address.split(['?', '#']).next()?;
+    let (_, name) = path.rsplit_once('/')?;
+    (!name.is_empty()).then_some(name)
+}
+
 /// Links to earlier commands: uploads of secret-filled paths, runs of downloads.
 pub(super) fn link_prior(
     pipes: &[Pipeline],
@@ -248,6 +258,7 @@ pub(super) fn link_prior(
     let downloaded: BTreeSet<String> = prior_facts
         .iter()
         .flat_map(|pf| &pf.downloads)
+        .filter_map(|p| saved_file(p))
         .map(|p| norm_linked(p, ctx))
         .collect();
     let mut flows = Vec::new();
