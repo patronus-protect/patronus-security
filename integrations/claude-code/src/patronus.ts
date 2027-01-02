@@ -23,15 +23,20 @@ export function patronus(options: Record<string, string | undefined>, cwd: strin
   const host = { agent: "claude-code", cwd, notify: (message: string) => void (warnings.includes(message) || warnings.push(message)) };
   /** The checks that still load, each with how far its download is. */
   const loading = new Map<Check, string | undefined>();
+  const checkers = new Map<Check, Checker>();
   const start = (check: Check) => {
+    // After the setup: what still loads with the settings from before is not shown any more.
+    checkers.get(check)?.reset();
+    loading.delete(check);
     if (options[check] === "false") return undefined;
     const choices = Object.fromEntries(Object.entries(OPTIONS[check]).map(([name, option]) => {
       const value = options[optionName(check, name)];
       return [name, option.default === true ? value !== "false" : value];
     }));
     const checker = new Checker(check, () => choices, (name) => optionName(check, name));
+    checkers.set(check, checker);
     loading.set(check, undefined);
-    void checker.load({ ...host, progress: (text) => void loading.set(check, text) }).finally(() => loading.delete(check));
+    void checker.load({ ...host, progress: (text) => void loading.set(check, text) }).finally(() => checkers.get(check) === checker && loading.delete(check));
     return { name: checker.name, run: <T>(work: (guard: Guard) => Promise<T>, failed: (note: string) => T) => checker.run(host, work, failed) };
   };
   let [privacy, security, moderation] = CHECKS.map(start);
