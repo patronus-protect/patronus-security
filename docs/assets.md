@@ -83,7 +83,7 @@ Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_cont
 
 ## Download Size Snapshot
 
-Snapshot generated: `2026-12-28T15:08:19+00:00`.
+Snapshot generated: `2027-01-02T09:17:27+00:00`.
 
 The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above), and `dynamic-pii` counts mGLiNERx without experts: each expert its config switches on adds its two graphs.
 

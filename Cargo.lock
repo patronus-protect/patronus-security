@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "ark-api"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ark-coordinator",
  "ark-distributed-protocol",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "ark-coordinator"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ark-distributed-protocol",
  "axum",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "ark-distributed-protocol"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "axum",
  "patronus-ark-core",
@@ -2407,7 +2407,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "patronus-ark"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "flate2",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -2472,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-core-python"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "patronus-ark-core",
  "pyo3",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-example-extension"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "patronus-ark-extension-abi",
  "serde_json",
@@ -2490,11 +2490,11 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-extension-abi"
-version = "0.2.2"
+version = "0.2.3"
 
 [[package]]
 name = "patronus-ark-python"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "patronus-ark",
  "patronus-ark-core",
