@@ -1,5 +1,5 @@
 from .types import (
-    AssetReadiness, DynamicPiiRequest, ModelPaths, NativeCategory, NativeResult, ScanReport,
+    AssetReadiness, DynamicPiiRequest, ModelPaths, Narrowed, NativeCategory, NativeResult, ScanReport,
     ScannerConfig, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict,
 )
@@ -26,6 +26,17 @@ class Scanner:
         """`metadata`: the request's JSON metadata, which `metadata` conditions of the
         conditional gates read. `dynamic_pii`: this scan's dynamic PII labels, thresholds
         and experts, replacing the config's."""
+        ...
+    def narrow(
+        self, text: str, *, replacement: str | None = None,
+        classes: list[NativeCategory] | None = None, scan_ms: int | None = None,
+        timeout_ms: int | None = None, metadata: dict[str, object] | None = None,
+    ) -> Narrowed | None:
+        """`text`, in which `scan` found an attack, with only the attacks replaced (by
+        `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. `scan_ms`:
+        how long that scan took, which is the time limit then, but at least 1500 and at most 5000
+        (default 1500); `timeout_ms` sets another one. `metadata`: that of the scan. `None` when the result does
+        not scan clean, or not in time: withhold the text."""
         ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,

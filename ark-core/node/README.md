@@ -60,11 +60,14 @@ once per model folder (`cache_root`).
 |---|---|
 | `new Scanner(config?)` | builds a scanner from a Core configuration (the Python package's `ScannerConfig`); loads rules and models once, so build one per configuration and reuse it |
 | `scanner.scan(text, { categories?, timeoutMs?, metadata? })` | the scan report; `metadata` is read by the conditional gates |
+| `await scanner.narrow(text, { replacement?, classes?, scanMs?, timeoutMs? })` | for a text in which `scan` found an attack: `{ text, masked, checks }` with only the attack replaced, `"[REMOVED]"` by default, or `null` when that does not scan clean, or not in time; then withhold the text. `classes` are the attack classes `scan` found, all by default, and `scanMs` is how long that scan took: narrowing may take as long, at least 1.5 and at most 5 seconds (1.5 without it; `timeoutMs` sets another limit) |
+| `Scanner.load(config?)`, `scanner.scanAsync(text, options?)` | promises of the same, on threads of their own: the event loop goes on, and several texts are scanned at once |
+| `setMaxConcurrentScans(count)` | how many texts `scanAsync` scans at once in the process (loading a scanner does not count); default: one per CPU core, at least 2. From 2 on, one place is kept for texts of up to 2,048 bytes, so they do not wait for documents. When the process ends, running calls are stopped; a model that is loading holds the end up until it is loaded, at most 10 seconds |
 | `scanner.shellVerdict(command, { cwd?, home?, repoRoot?, dialect?, priorFacts?, withFacts? })` | Cat's verdict: `allow`, `ask` or `block`, with the policies |
 | `scanner.toolVerdict(call, { prior?, knownTargets? })` | Husky's verdict on a tool call |
 | `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default; `pii`, `dlp` and `dynamic_pii` unless `categories` names others (`dynamic_pii` and `dynamic-pii` both work) |
 | `await extractFile(buffer)` | `{ text }` of a Word, Excel, PowerPoint, PDF or text file, or `{ note }`: what to show for a file that is not checked (damaged or encrypted documents, images, archives, other binary files) |
 | `undecodableNote(text)` | the same note when a tool hands over a binary file as text; `null` for other text |
 
-All calls but `extractFile` are synchronous and run on the calling thread. A bad configuration or option throws an
+All other calls but `scanner.narrow` are synchronous and run on the calling thread. A bad configuration or option throws an
 error with `code` `"InvalidArg"`.
