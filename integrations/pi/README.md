@@ -43,7 +43,7 @@ attacks, and what happens to a tool result with an attack in it. For web pages y
 question about prompt attacks. Then it downloads the models and tries each check:
 
 ```text
-✓ Privacy: an email is masked
+✓ Privacy: a test text is masked
 ✓ Security: a prompt attack is blocked
 ✓ Moderation: an insult is blocked
 Patronus is active: Privacy, Security, Moderation.

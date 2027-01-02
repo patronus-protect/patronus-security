@@ -340,3 +340,7 @@ test("without Security there is no question about attacks; a dismissed or unknow
   assert.match(await setUp("Moderation", "whatever"), /did not understand/);
   assert.equal(config.size, 0);
 });
+
+test("the setup's test also works for a Privacy that looks only for secrets", async () => {
+  assert.match(await claudeCode({ privacy_classes: "dlp" }).setUp("Privacy"), /✓ Privacy/);
+});

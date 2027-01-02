@@ -16,7 +16,7 @@ npx @patronus-protect/opencode-setup
 4. It tries each check:
 
 ```text
-✓ Privacy: an email is masked
+✓ Privacy: a test text is masked
 ✓ Security: a prompt attack is blocked
 ✓ Moderation: an insult is blocked
 Patronus is active: Privacy, Security, Moderation.
