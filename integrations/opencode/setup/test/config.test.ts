@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { configure } from "../src/config.ts";
 
 const [SECURITY, MODERATION, PRIVACY] = ["opencode-security-prompt-injection", "opencode-moderation", "opencode-privacy-pii-redaction"].map((name) => `@patronus-protect/${name}`);
-const ALL = { checks: ["privacy", "security", "moderation"], injectionCuts: "fast", toolResults: "block" } as const;
+const DEFAULT = { security: { wolf: true, injectionCuts: "fast", toolResults: "block" }, moderation: { tigerGuard: true } };
+const ALL = { checks: ["privacy", "security", "moderation"], settings: DEFAULT };
 const set = (text: string, version: 1 | 2, more: object = {}) => configure(text, version, { ...ALL, ...more } as any);
 
 test("the plugins stand in the order in which they have to read a text, under the key of each version", () => {
@@ -14,10 +15,16 @@ test("the plugins stand in the order in which they have to read a text, under th
 });
 
 test("only what differs from the defaults is written, in the form of each version", () => {
-  const more = { checks: ["security"], injectionCuts: "wolf", toolResults: "narrow" };
+  const more = { checks: ["security"], settings: { security: { wolf: true, injectionCuts: "wolf", toolResults: "narrow" } } };
   const options = { injectionCuts: "wolf", toolResults: "narrow" };
   assert.deepEqual(JSON.parse(set("", 1, more)), { plugin: [[SECURITY, options]] });
   assert.deepEqual(JSON.parse(set("", 2, more)), { plugins: [{ package: SECURITY, options }] });
+});
+
+test("a large model that is left out is turned off, and back on by the next setup", () => {
+  const without = set("", 1, { settings: { security: { ...DEFAULT.security, wolf: false }, moderation: { tigerGuard: false } } });
+  assert.deepEqual(JSON.parse(without), { plugin: [[SECURITY, { wolf: false }], [MODERATION, { tigerGuard: false }], PRIVACY] });
+  assert.deepEqual(JSON.parse(set(without, 1)), { plugin: [SECURITY, MODERATION, PRIVACY] });
 });
 
 test("comments, other plugins, other options and a pinned version stay; a second run changes nothing", () => {

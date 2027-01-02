@@ -63,7 +63,7 @@ async function setup(version, answers) {
 
 for (const version of [1, 2]) {
   test(`OpenCode ${version}: the setup writes the plugins and tries each check`, async () => {
-    const { output, code, config } = await setup(version, ["", "2", "", "y"]);
+    const { output, code, config } = await setup(version, ["", "", "2", "", "y"]);
     assert.match(output, /Patronus is active: Privacy, Security, Moderation\./);
     assert.equal(code, 0);
     const [security, ...others] = config()[version === 1 ? "plugin" : "plugins"];
@@ -72,8 +72,15 @@ for (const version of [1, 2]) {
   });
 }
 
+test("the setup can leave out the large models, and the checks still work", async () => {
+  const { output, code, config } = await setup(1, ["", "4", "", "y"]);
+  assert.match(output, /Patronus is active: Privacy, Security, Moderation\./);
+  assert.equal(code, 0);
+  assert.deepEqual(config().plugin.slice(0, 2).map(([, options]) => options), [{ wolf: false }, { tigerGuard: false }]);
+});
+
 test("the setup writes nothing without a yes", async () => {
-  const { output, config } = await setup(1, ["", "", "", "n"]);
+  const { output, config } = await setup(1, ["", "", "", "", "n"]);
   assert.match(output, /Nothing was changed/);
   assert.throws(config, /ENOENT/);
 });

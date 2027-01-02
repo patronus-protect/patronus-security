@@ -296,22 +296,34 @@ test("a first start shows how far the downloads are in the status line, until al
 test("the setup saves the answers, uses them at once, and tests each check", async () => {
   const { asked, config, emit, setUp } = claudeCode({ moderation: "false" });
   const before = same(await emit("prompt.submit", { text: "Mail jane@x.io" }));
-  const text = await setUp("Privacy, Security (downloads 145 MB)", "wolf: finds more", "narrow: only the attack");
-  assert.equal(asked.length, 3);
+  const text = await setUp("Privacy, Security (downloads 145 MB)", "Wolf Defender Edge: recommended", "wolf: finds more", "narrow: only the attack");
+  assert.equal(asked.length, 4);
   assert.deepEqual(Object.fromEntries(config), { "patronus.privacy": true, "patronus.security": true, "patronus.moderation": false,
-    "patronus.injection_cuts": "wolf", "patronus.tool_results": "narrow" });
+    "patronus.wolf": true, "patronus.injection_cuts": "wolf", "patronus.tool_results": "narrow" });
   assert.deepEqual(configs.at(-1).cascade.modules.injection.l1_model.cuts, "wolf");
   assert.equal(text.split("\n").length, 4);
   // The placeholders of the conversation still hold.
   assert.deepEqual(same(await emit("prompt.submit", { text: "Mail jane@x.io" })), before);
 });
 
-test("without Security there is one question; a dismissed or unknown answer changes nothing", async () => {
+test("each large model can be left out; without Wolf its cuts are not a question", async () => {
   const { asked, config, setUp } = claudeCode();
-  assert.match(await setUp("just moderation"), /Patronus is/);
-  assert.equal(asked.length, 1);
+  const before = configs.length;
+  await setUp("Privacy, Security, Moderation", "none: downloads 4 MB", "block");
+  assert.equal(asked.length, 3);
+  assert.deepEqual([config.get("patronus.wolf"), config.get("patronus.tiger_guard")], [false, false]);
+  assert.equal(configs.slice(before).some((scanner) => scanner.wolf || scanner.tiger_guard), false);
+  await setUp("Security, Moderation", "Tiger Guard: without Wolf Defender Edge", "block");
+  assert.deepEqual([config.get("patronus.wolf"), config.get("patronus.tiger_guard")], [false, true]);
+});
+
+test("without Security there is no question about attacks; a dismissed or unknown answer changes nothing", async () => {
+  const { asked, config, setUp } = claudeCode();
+  assert.match(await setUp("just moderation", "Tiger Guard"), /Patronus is/);
+  assert.equal(asked.length, 2);
   config.clear();
   assert.match(await setUp("Security"), /cancelled/);
   assert.match(await setUp("no idea"), /did not understand/);
+  assert.match(await setUp("Moderation", "whatever"), /did not understand/);
   assert.equal(config.size, 0);
 });

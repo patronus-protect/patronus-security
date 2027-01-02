@@ -31,7 +31,7 @@ function read(entry: any): { spec: string; options: Options } {
 }
 
 /** `text` with the chosen plugins for OpenCode `version`. Options the setup does not ask for stay, and so does a pinned version. */
-export function configure(text: string, version: 1 | 2, { checks, injectionCuts, toolResults }: Setup): string {
+export function configure(text: string, version: 1 | 2, { checks, settings }: Setup): string {
   const errors: ParseError[] = [];
   const config = parse(text || "{}", errors, { allowTrailingComma: true });
   const key = version === 1 ? "plugin" : "plugins";
@@ -41,9 +41,11 @@ export function configure(text: string, version: 1 | 2, { checks, injectionCuts,
   const names = Object.values(PACKAGES);
   const ours = (["security", "moderation", "privacy"] as const).filter((check) => checks.includes(check)).map((check) => {
     const { spec, options } = read(entries.find((entry) => named(entry, PACKAGES[check])) ?? PACKAGES[check]);
-    const { injectionCuts: _cuts, toolResults: _results, ...kept } = options;
-    const all: Options = { ...kept, ...(check !== "security" ? {} : {
-      ...(injectionCuts !== DEFAULTS.injectionCuts ? { injectionCuts } : {}), ...(toolResults !== DEFAULTS.toolResults ? { toolResults } : {}) }) };
+    const all: Options = { ...options };
+    for (const [name, value] of Object.entries(settings[check] ?? {})) {
+      if (value === DEFAULTS[name as keyof typeof DEFAULTS]) delete all[name];
+      else all[name] = value;
+    }
     if (!Object.keys(all).length) return spec;
     return version === 1 ? [spec, all] : { package: spec, options: all };
   });
