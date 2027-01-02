@@ -60,4 +60,6 @@ test("a plugin is named with its tag, as OpenCode 1 otherwise installs it a seco
   assert.deepEqual(specs(""), [S, M, P]);
   assert.deepEqual(specs(JSON.stringify({ plugin: [SECURITY, `${MODERATION}@0.1.0`, [PRIVACY, { dynamicLabels: ["person"] }]] })),
     [S, `${MODERATION}@0.1.0`, P]);
+  const pinned = JSON.stringify({ plugin: [[`${PRIVACY}@0.1.0`, {}]] });
+  assert.deepEqual(configured(pinned, 1).packages, [S, M, `${PRIVACY}@0.1.0`]);
 });

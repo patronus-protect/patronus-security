@@ -32,10 +32,10 @@ function read(entry: any): { spec: string; options: Options } {
 }
 
 /**
- * `text` with the chosen plugins for OpenCode `version`, and the options each of them then has. Options the setup
- * does not ask for stay, and so does a pinned version.
+ * `text` with the chosen plugins for OpenCode `version`, their packages, and the options each of them then has. Options
+ * the setup does not ask for stay, and so does a pinned version.
  */
-export function configure(text: string, version: 1 | 2, { checks, settings }: Setup): { text: string; options: Partial<Record<Check, Options>> } {
+export function configure(text: string, version: 1 | 2, { checks, settings }: Setup): { text: string; packages: string[]; options: Partial<Record<Check, Options>> } {
   const errors: ParseError[] = [];
   const config = parse(text || "{}", errors, { allowTrailingComma: true });
   const key = version === 1 ? "plugin" : "plugins";
@@ -59,5 +59,5 @@ export function configure(text: string, version: 1 | 2, { checks, settings }: Se
   });
   const others = entries.filter((entry) => !names.some((name) => named(entry, name)));
   const edits = modify(text || "{}\n", [key], [...others, ...ours], { formattingOptions: { insertSpaces: true, tabSize: 2 } });
-  return { text: applyEdits(text || "{}\n", edits), options: result };
+  return { text: applyEdits(text || "{}\n", edits), packages: ours.map((entry) => read(entry).spec), options: result };
 }

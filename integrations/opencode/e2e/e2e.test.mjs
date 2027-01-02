@@ -48,15 +48,16 @@ function agent(version) {
   return Object.assign(prompt, { file: (name) => readFileSync(join(cwd, name), "utf8"), list: () => run("session", "list") });
 }
 
-/** Runs the setup with these answers: what it printed, its exit code, and the configuration it wrote. */
-async function setup(version, answers) {
+/** Runs the setup with these answers, and an npm that can download the plugins or not: what it printed, its exit code, and the configuration it wrote. */
+async function setup(version, answers, npm = "true") {
   const [bin, config] = ["bin", "config"].map((name) => mkdtempSync(join(tmpdir(), `opencode-setup-${name}-`)));
   symlinkSync(process.env[`OPENCODE_${version}`], join(bin, "opencode"));
+  symlinkSync(`/usr/bin/${npm}`, join(bin, "npm"));
   const child = spawn(process.execPath, [join(SCOPE, "opencode-setup/dist/index.js")],
-    { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: config }, stdio: ["pipe", "pipe", "inherit"], timeout: 60_000 });
+    { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: config }, stdio: ["pipe", "pipe", "pipe"], timeout: 60_000 });
   child.stdin.end(answers.map((answer) => `${answer}\n`).join(""));
   let output = "";
-  child.stdout.on("data", (chunk) => (output += chunk));
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (output += chunk));
   const code = await new Promise((resolve) => child.on("close", resolve));
   return { output, code, config: () => JSON.parse(readFileSync(join(config, "opencode", "opencode.json"), "utf8")) };
 }
@@ -82,6 +83,13 @@ test("the setup can leave out the large models, and the checks still work", asyn
 test("the setup writes nothing without a yes", async () => {
   const { output, config } = await setup(1, ["", "", "", "", "n"]);
   assert.match(output, /Nothing was changed/);
+  assert.throws(config, /ENOENT/);
+});
+
+test("the setup writes nothing while npm cannot download a plugin", async () => {
+  const { output, code, config } = await setup(1, ["", "", "", "", "y"], "false");
+  assert.match(output, /npm cannot download .*opencode-security-prompt-injection@latest.*Nothing was changed/);
+  assert.equal(code, 1);
   assert.throws(config, /ENOENT/);
 });
 
