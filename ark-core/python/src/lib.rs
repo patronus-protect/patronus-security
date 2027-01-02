@@ -3,6 +3,8 @@
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
+    files::{self, FileText},
+    narrowing,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     parse_each, warmup, DownloadPolicy, DynamicPiiRequestConfig, ScanControl as Control, ScanError,
     Scanner as CoreScanner, ScannerConfig, SecurityCategory, TEXT_CATEGORIES,
@@ -194,6 +196,44 @@ impl Scanner {
         let report = py.import_bound("json")?.call_method1("loads", (output,))?;
         report.call_method1("setdefault", ("wolf", py.None()))?;
         Ok(report.unbind())
+    }
+
+    /// `text`, in which `scan` found an attack, with only the attacks
+    /// replaced (`Scanner::narrow_attacks`).
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (text, *, replacement=None, classes=None, scan_ms=None, timeout_ms=None, metadata=None))]
+    fn narrow(
+        &self,
+        py: Python<'_>,
+        text: String,
+        replacement: Option<String>,
+        classes: Option<&Bound<'_, PyAny>>,
+        scan_ms: Option<u64>,
+        timeout_ms: Option<u64>,
+        metadata: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyObject> {
+        let classes: Vec<SecurityCategory> = self::config(py, classes)?;
+        let metadata: Option<serde_json::Value> = metadata
+            .map(|metadata| self::config(py, Some(metadata.as_any())))
+            .transpose()?;
+        let timeout = timeout_ms.map(Duration::from_millis);
+        let timeout =
+            timeout.unwrap_or_else(|| narrowing::timeout(scan_ms.map(Duration::from_millis)));
+        let control = Control::with_timeout(timeout).map_err(scan_error)?;
+        let output = py.allow_threads(move || {
+            let replacement = replacement.as_deref().unwrap_or(narrowing::REPLACEMENT);
+            // The calling thread does all scans: Python has no limit for more to keep to.
+            let alone = |_| None::<()>;
+            let scanner = self.read()?;
+            let metadata = metadata.as_ref();
+            let narrowed =
+                scanner.narrow_attacks(&text, replacement, &classes, metadata, &control, alone);
+            serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+        })?;
+        Ok(py
+            .import_bound("json")?
+            .call_method1("loads", (output,))?
+            .unbind())
     }
 
     /// Replace Cat's user policies and allowlist at runtime with those of
@@ -486,6 +526,23 @@ fn pii_rule_ids() -> Vec<&'static str> {
         .collect()
 }
 
+/// `(text, note)` of a file: the text to scan, or the note to show in place of
+/// a check; the other one is `None`.
+#[pyfunction]
+fn extract_file(py: Python<'_>, file: &[u8]) -> (Option<String>, Option<String>) {
+    match py.allow_threads(|| files::extract(file)) {
+        FileText::Text(text) => (Some(text), None),
+        FileText::NotAnalysed(kind) => (None, Some(files::note(kind))),
+    }
+}
+
+/// The note of `extract_file` for `text` that a tool made from the bytes of a
+/// binary file; `None` for other text, which can be scanned.
+#[pyfunction]
+fn undecodable_note(text: &str) -> Option<String> {
+    files::undecodable(text).map(files::note)
+}
+
 #[pymodule]
 fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Scanner>()?;
@@ -494,6 +551,8 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_text, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_file, m)?)?;
+    m.add_function(wrap_pyfunction!(undecodable_note, m)?)?;
     m.add_function(wrap_pyfunction!(prepare_assets, m)?)?;
     m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;

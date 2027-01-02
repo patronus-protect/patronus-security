@@ -157,6 +157,20 @@ class ScanReport(TypedDict):
     """Only when the config's `routing` is on and L1 ran."""
 
 
+class ByteRange(TypedDict):
+    start: int
+    end: int
+
+
+class Narrowed(TypedDict):
+    text: str
+    """The text with its attacks replaced; this text scanned clean."""
+    masked: list[ByteRange]
+    """What was replaced, as bytes of the original text."""
+    checks: int
+    """The scans it took."""
+
+
 Decision = Literal["allow", "ask", "block"]
 
 
@@ -237,6 +251,9 @@ class OnnxRuntimeOptions(TypedDict, total=False):
     intra_threads: int | None
     inter_threads: int | None
     spinning: bool | None
+    release_idle_memory: bool
+    """Whether Wolf, Tiger Guard and mGLiNERx on the CPU give the working memory of long texts back
+    after ten seconds without a run (default on)."""
 
 
 class L3PoolOptions(TypedDict, total=False):
