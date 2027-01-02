@@ -185,26 +185,28 @@ secrets: a new file is readable only for you, and you should delete it when you 
 
 ## Speed and memory
 
-Loading takes about 5 seconds; only the first message waits for it. A `claude -p` call loads every time.
-After that the checks are quick (Ark Core 0.2.1, Linux x86_64, 8 cores, median of 40 calls, of 8 for the last two):
+Loading takes about 1 second; only the first message waits for it. A `claude -p` call loads every time.
+After that the checks are quick (Ark Core 0.2.3, Linux x86_64, 4 vCPUs, median of 40 calls, of 8 for the last two):
 
 | | Time |
 |---|---:|
-| A message of one sentence | 2.4 ms |
-| A shell command before it runs | 1.2 ms |
-| A line of an answer | 1.0 ms |
-| A source file of 6,400 characters that Claude reads | 6.3 ms |
-| `ls -l` output with 60 files | 3.3 ms |
+| A message of one sentence | 2.0 ms |
+| A shell command before it runs | 0.4 ms |
+| A line of an answer | 0.3 ms |
+| A source file of 6,400 characters that Claude reads | 20 ms |
+| `ls -l` output with 60 files | 4.0 ms |
 
 A text that looks like an attack is checked again with a larger model and takes longer.
 
-The program needs memory of its own in each open session:
+The program needs memory of its own in each open session, after loading and after 32 texts, 5 of them source files and
+documents of up to 16,000 characters:
 
-| | Memory |
-|---|---:|
-| All three checks | 590 MB |
-| Without Moderation | 420 MB |
-| Only Privacy | 170 MB |
+| | Loaded | After 32 texts |
+|---|---:|---:|
+| All three checks | 440 MB | 650 MB |
+| All three checks, `injection_cuts` set to `wolf` | 450 MB | 890 MB |
+| Without Moderation | 380 MB | 570 MB |
+| Only Privacy | 180 MB | 260 MB |
 
 How fast and how good the checks are on long texts: [Patronus for Pi](../pi/README.md#how-well-and-how-fast-it-works),
 which runs the same ones.
