@@ -8,9 +8,24 @@ Three plugins for OpenCode 1 and 2. They run on your CPU: no API key, nothing se
 | [Security](security/README.md) | Blocks prompt attacks in messages and tool results, and dangerous shell commands |
 | [Moderation](moderation/README.md) | Blocks toxic and harmful messages, and answers |
 
-## Step 1: Install
+## Step 1: Install and set up
 
-Add the packages you want to `opencode.json`. OpenCode installs them at the next start.
+```bash
+npx @patronus-protect/opencode-setup
+```
+
+You need [Node](https://nodejs.org) 20 or newer for it. It asks what to check, how closely to look for prompt attacks, and
+what happens to a tool result with an attack in it. For web pages you do not trust, choose `wolf` in the second question.
+Then it adds the plugins to OpenCode's global configuration, after your yes, downloads the models and tries each check:
+
+```text
+✓ Privacy: an email is masked
+✓ Security: a prompt attack is blocked
+✓ Moderation: an insult is blocked
+Patronus is active: Privacy, Security, Moderation.
+```
+
+To do it by hand, add the packages you want to `opencode.json`. OpenCode installs them at the next start.
 
 OpenCode 1:
 
@@ -24,7 +39,9 @@ OpenCode 2:
 { "plugins": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
 ```
 
-Security and Moderation download their models from Hugging Face on first use.
+The models come from Hugging Face, once: 145 MB for Security, 272 MB for Moderation, nothing for Privacy. Without the setup the
+download starts with OpenCode, and your first message waits for it. OpenCode 1 shows how far it is; OpenCode 2 gives plugins
+no way to show it.
 
 ## Step 2: Try it
 

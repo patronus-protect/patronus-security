@@ -2,7 +2,7 @@
 // End to end: OpenCode 1 and 2 from npm with the packed packages, against a fake model. Run: e2e/run.sh.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { pdf } from "../../common/e2e/files.mjs";
 
 const FAKE = `http://127.0.0.1:${process.env.E2E_PORT}`;
 const SCOPE = join(process.env.PLUGINS, "node_modules/@patronus-protect");
-const plugins = readdirSync(SCOPE).filter((name) => name.startsWith("opencode-")).map((name) => `file://${join(SCOPE, name)}`);
+const plugins = readdirSync(SCOPE).filter((name) => name.startsWith("opencode-") && name !== "opencode-setup").map((name) => `file://${join(SCOPE, name)}`);
 
 function project(version) {
   const folder = mkdtempSync(join(tmpdir(), `opencode-${version}-`));
@@ -47,6 +47,36 @@ function agent(version) {
   };
   return Object.assign(prompt, { file: (name) => readFileSync(join(cwd, name), "utf8"), list: () => run("session", "list") });
 }
+
+/** Runs the setup with these answers: what it printed, its exit code, and the configuration it wrote. */
+async function setup(version, answers) {
+  const [bin, config] = ["bin", "config"].map((name) => mkdtempSync(join(tmpdir(), `opencode-setup-${name}-`)));
+  symlinkSync(process.env[`OPENCODE_${version}`], join(bin, "opencode"));
+  const child = spawn(process.execPath, [join(SCOPE, "opencode-setup/dist/index.js")],
+    { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: config }, stdio: ["pipe", "pipe", "inherit"], timeout: 60_000 });
+  child.stdin.end(answers.map((answer) => `${answer}\n`).join(""));
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  return { output, code, config: () => JSON.parse(readFileSync(join(config, "opencode", "opencode.json"), "utf8")) };
+}
+
+for (const version of [1, 2]) {
+  test(`OpenCode ${version}: the setup writes the plugins and tries each check`, async () => {
+    const { output, code, config } = await setup(version, ["", "2", "", "y"]);
+    assert.match(output, /Patronus is active: Privacy, Security, Moderation\./);
+    assert.equal(code, 0);
+    const [security, ...others] = config()[version === 1 ? "plugin" : "plugins"];
+    const [spec, options] = version === 1 ? security : [security.package, security.options];
+    assert.deepEqual([spec, options, others.length], ["@patronus-protect/opencode-security-prompt-injection", { injectionCuts: "wolf" }, 2]);
+  });
+}
+
+test("the setup writes nothing without a yes", async () => {
+  const { output, config } = await setup(1, ["", "", "", "n"]);
+  assert.match(output, /Nothing was changed/);
+  assert.throws(config, /ENOENT/);
+});
 
 for (const version of [1, 2]) {
   const opencode = agent(version);

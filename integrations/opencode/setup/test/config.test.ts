@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { configure } from "../src/config.ts";
+
+const [SECURITY, MODERATION, PRIVACY] = ["opencode-security-prompt-injection", "opencode-moderation", "opencode-privacy-pii-redaction"].map((name) => `@patronus-protect/${name}`);
+const ALL = { checks: ["privacy", "security", "moderation"], injectionCuts: "fast", toolResults: "block" } as const;
+const set = (text: string, version: 1 | 2, more: object = {}) => configure(text, version, { ...ALL, ...more } as any);
+
+test("the plugins stand in the order in which they have to read a text, under the key of each version", () => {
+  assert.deepEqual(JSON.parse(set("", 1)), { plugin: [SECURITY, MODERATION, PRIVACY] });
+  assert.deepEqual(JSON.parse(set("{}", 2)), { plugins: [SECURITY, MODERATION, PRIVACY] });
+});
+
+test("only what differs from the defaults is written, in the form of each version", () => {
+  const more = { checks: ["security"], injectionCuts: "wolf", toolResults: "narrow" };
+  const options = { injectionCuts: "wolf", toolResults: "narrow" };
+  assert.deepEqual(JSON.parse(set("", 1, more)), { plugin: [[SECURITY, options]] });
+  assert.deepEqual(JSON.parse(set("", 2, more)), { plugins: [{ package: SECURITY, options }] });
+});
+
+test("comments, other plugins, other options and a pinned version stay; a second run changes nothing", () => {
+  const text = `{
+  // my model
+  "model": "x/y",
+  "plugins": [
+    "other",
+    { "package": "${PRIVACY}@0.1.0", "options": { "classes": ["dlp"] } },
+    { "package": "${SECURITY}", "options": { "injectionCuts": "wolf" } },
+  ],
+}
+`;
+  const once = set(text, 2, { checks: ["privacy", "security"] });
+  assert.match(once, /\/\/ my model\n  "model": "x\/y"/);
+  assert.deepEqual(JSON.parse(/"plugins": (\[[^]*\])/.exec(once)![1]), ["other", SECURITY, { package: `${PRIVACY}@0.1.0`, options: { classes: ["dlp"] } }]);
+  assert.equal(set(once, 2, { checks: ["privacy", "security"] }), once);
+});
+
+test("a file that is no configuration is refused", () => {
+  for (const text of ["{ broken", "[]", '{ "plugin": "x" }']) assert.throws(() => set(text, 1), /not a configuration/);
+});
