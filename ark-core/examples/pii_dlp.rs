@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config: ScannerConfig = serde_json::from_value(serde_json::json!({
         "categories": ["pii", "dlp"],
     }))?;
-    let mut scanner = Scanner::new(config)?;
+    let scanner = Scanner::new(config)?;
 
     let report = scanner.scan(TEXT)?;
     for result in &report.native {
