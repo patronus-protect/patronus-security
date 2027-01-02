@@ -350,15 +350,16 @@ impl InjectionRuleCatalogPipeline {
     /// Compiles the rules that `allows_rule` (rule id, family) enables, so
     /// that no scan under these gates compiles one; a rule other gates enable
     /// later is compiled on its first scan.
-    pub fn prepare(&self, allows_rule: impl Fn(&str, &str) -> bool) {
-        for compiled in &self.catalogs {
-            for index in &compiled.regexes {
-                let rule = &compiled.catalog.rules[*index];
-                if allows_rule(rule.rule_id(), &rule.family) {
-                    rule.regexes();
-                }
-            }
-        }
+    pub fn prepare(&self, allows_rule: impl Fn(&str, &str) -> bool + Sync) {
+        use rayon::prelude::*;
+        self.catalogs
+            .par_iter()
+            .flat_map(|compiled| {
+                let rule = |index: &usize| &compiled.catalog.rules[*index];
+                compiled.regexes.par_iter().map(rule)
+            })
+            .filter(|rule| allows_rule(rule.rule_id(), &rule.family))
+            .for_each(|rule| _ = rule.regexes());
     }
 
     /// Whether any rule reports under this pipeline's category.

@@ -276,13 +276,13 @@ impl ThreatPipeline {
     /// Compiles the rules of `category` that `allows_rule` enables, so that
     /// no scan under these gates compiles one; a rule other gates enable
     /// later is compiled on its first scan.
-    pub fn prepare(&self, category: SecurityCategory, allows_rule: impl Fn(&str) -> bool) {
+    pub fn prepare(&self, category: SecurityCategory, allows_rule: impl Fn(&str) -> bool + Sync) {
+        use rayon::prelude::*;
         let (_, rules) = catalog();
-        for rule in rules {
-            if rule.category == category && allows_rule(&rule.rule.id) {
-                rule.regexes();
-            }
-        }
+        rules
+            .par_iter()
+            .filter(|rule| rule.category == category && allows_rule(&rule.rule.id))
+            .for_each(|rule| _ = rule.regexes());
     }
 
     /// Run the rules of one attack class (`category`) with the cuts of

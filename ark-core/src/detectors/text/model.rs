@@ -187,6 +187,30 @@ impl CategoryModel {
         }
     }
 
+    /// The highest window score and the highest window line bag of a text
+    /// ([`FastTextModel::max_window_and_line_bag`], windows of `window` bytes
+    /// one every half window) from the same hashes as [`Self::logit_hashed`],
+    /// with the facts of the whole text. `None` for the K26 form and for a
+    /// text without words.
+    pub fn max_window_and_line_bag<'h>(
+        &self,
+        text: &str,
+        facts: &TextFacts,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, TextHashes>,
+        window: usize,
+    ) -> Option<(f64, f64)> {
+        match self {
+            Self::TfidfLr(_) => None,
+            Self::FastText(model) => model.max_window_and_line_bag(
+                text,
+                &hashes(model.char_ngrams()),
+                |emit| fact_tokens(facts).iter().for_each(|token| emit(token)),
+                window,
+                (window / 2).max(1),
+            ),
+        }
+    }
+
     /// [`Self::score`] with the token features fed by `tokens` instead of
     /// the facts (the ablation's word-only and n-gram-only stages).
     pub fn score_tokens(
