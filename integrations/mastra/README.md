@@ -50,7 +50,7 @@ export const agent = new Agent({
 })
 ```
 
-The first check downloads the models (about 400 MB, Wolf Defender Edge and Tiger Guard included) into
+The first check downloads the models (about 420 MB, Wolf Defender Edge, Tiger Guard and Orca Sonar Commander included) into
 `~/.cache/patronus_ark` and loads them, which takes a few seconds. Later checks take milliseconds.
 `mastra build` needs no extra bundler settings.
 
@@ -108,6 +108,10 @@ tripwire: {"reason":"patronus-moderation found toxic_language", ...}
 - `threads`, `parallelWindows` (only Security and Moderation): ONNX threads per model run and whether Wolf
   Defender and Tiger Guard read the windows of a long text side by side. Unset: Ark Core's defaults, one
   thread and one window after the other. `{ threads: 2, parallelWindows: true }` is what ark-api runs.
+- `maxScans`: how many texts all processors of the app check at once. Unset: 2, a long text
+  and a short one; with all checks on, that needs up to about 760 MB. A server with many long documents and enough
+  memory can set more: about 690 MB for each further long text that Wolf Defender reads at the same time. With 1, a
+  short text waits behind a long one; that keeps fewer CPU cores busy but saves hardly any memory.
 - `getShellCommand` (Security): the command of a tool call. A command Cat would ask about counts as blocked.
 
 Checks run synchronously. With `stream()`, the answer is checked after its text has streamed.
@@ -137,8 +141,8 @@ reaches the model as `[person]`.
   label. Default 0.5. Lower finds more and masks more by mistake.
 
 The first check downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while it is
-used. It reads every text, not only unclear ones. **The check runs in your app's own thread, so a long text
-holds up other requests until it is done.**
+used. It reads every text, not only unclear ones. The checks run in threads of
+their own, so other requests go on meanwhile.
 
 ## How well it works
 

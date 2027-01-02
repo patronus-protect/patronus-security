@@ -68,6 +68,11 @@ def test_what_dynamic_labels_find_is_masked_too(monkeypatch):
     assert out.payload["messages"][0]["content"] == "Mail [EMAIL], password=[CREDENTIAL]"
 
 
+def test_threads_reach_the_model():
+    guardrail = privacy(**{"dynamic-labels": ["person"], "threads": 2, "download": "never", "cache-dir": "/none"})
+    assert guardrail.scanner_config()["onnx_runtime"] == {"intra_threads": 2}
+
+
 def test_dynamic_settings_reach_privacy_config_and_need_labels():
     settings = {"dynamic-labels": ["person"], "dynamic-experts": ["A"], "dynamic-threshold": 0,
                 "dynamic-label-thresholds": {"person": 0.7}}
