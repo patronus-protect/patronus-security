@@ -219,13 +219,14 @@ def test_a_check_past_timeout_ms_stops_the_request(flt):
         flt._scanner = scanner
 
 
-def test_cuts_threads_and_parallel_windows_reach_the_scanner(flt):
+def test_cuts_routing_threads_and_parallel_windows_reach_the_scanner(flt):
     flt.valves.wolf = True
     flt.valves.threads, flt.valves.parallel_windows = 2, True
     config = flt._scanner_config()
     assert config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
     assert config["onnx_runtime"] == {"intra_threads": 2}
     assert config["wolf"] == {"model": "edge", "execution": {"parallel_windows": True}}
+    assert config["routing"] == {"enabled": True}
 
 
 @pytest.mark.parametrize("off", ["wolf", "injection"])

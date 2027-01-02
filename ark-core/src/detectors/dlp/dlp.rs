@@ -766,12 +766,13 @@ impl DlpPipeline {
     /// these gates compiles one; a rule other gates enable later, or one
     /// another rule consults (a token rule whose checksum or shape decides a
     /// generic match), is compiled on first use.
-    pub fn prepare(&self, allows_rule: impl Fn(&str) -> bool) {
-        for (index, id) in self.rule_ids.iter().enumerate() {
-            if allows_rule(id) {
-                self.rule(index);
-            }
-        }
+    pub fn prepare(&self, allows_rule: impl Fn(&str) -> bool + Sync) {
+        use rayon::prelude::*;
+        self.rule_ids
+            .par_iter()
+            .enumerate()
+            .filter(|(_, id)| allows_rule(id))
+            .for_each(|(index, _)| _ = self.rule(index));
     }
 
     /// Whether rule `index` is compiled; see [`Self::prepare`].

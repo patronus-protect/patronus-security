@@ -127,7 +127,7 @@ where
 /// The catalogue's rule gate under `gates`: the rules map, and the family
 /// keys for each rule's own family (one rule id can carry several). The
 /// disabled families are read once per scan here, not per rule or match.
-fn catalog_rule_gate(gates: &ScanGateMatrix) -> impl Fn(&str, &str) -> bool + '_ {
+fn catalog_rule_gate(gates: &ScanGateMatrix) -> impl Fn(&str, &str) -> bool + Sync + '_ {
     let off = gates.disabled_families();
     move |id, family| gates.allows_rule(id) && !off.contains(&family)
 }

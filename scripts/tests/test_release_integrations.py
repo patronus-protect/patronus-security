@@ -79,6 +79,13 @@ def test_bump_twice_changes_nothing_and_never_lowers_core(root):
     assert {name: read(root, name) for name in FILES} == before
 
 
+def test_bump_renews_a_lockfile(root):
+    (root / "integrations/pi/security/npm-shrinkwrap.json").write_text("{}")
+    calls = []
+    integrations.bump("0.3.0", root, is_published=everything, run=lambda command, **options: calls.append((command, options["cwd"])))
+    assert calls == [(["npm", "install", "--package-lock-only", "--no-audit", "--no-fund"], root / "integrations/pi/security")]
+
+
 def test_only_limits_the_bump(root):
     integrations.bump("0.3.0", root, only={"haystack"}, is_published=everything)
     assert read(root, "open-webui/privacy/patronus_privacy.py") == FILES["open-webui/privacy/patronus_privacy.py"]
