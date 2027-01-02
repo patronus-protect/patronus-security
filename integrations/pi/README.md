@@ -28,16 +28,29 @@ pi install npm:@patronus-protect/pi-security
 pi install npm:@patronus-protect/pi-moderation
 ```
 
-`pi list` shows them. The first check downloads the models it needs once (Cat for `bash`, Orca Sonar
-Commander, Wolf Defender Edge and Tiger Guard).
+`pi list` shows them.
 
-## Step 2: Start Pi
+## Step 2: Set up
 
-```bash
-pi
+Start Pi and run the setup:
+
+```text
+/patronus-setup
 ```
 
-Everything is on. These flags change it:
+It asks how closely to look for prompt attacks, and what happens to a tool result with an attack in it. For web pages
+you do not trust, answer `wolf` to the first question. Then it downloads the models and tries each check:
+
+```text
+✓ Privacy: an email is masked
+✓ Security: a prompt attack is blocked
+✓ Moderation: an insult is blocked
+Patronus is active: Privacy, Security, Moderation.
+```
+
+The models come from Hugging Face, once: 145 MB for Security, 272 MB for Moderation, nothing for Privacy. Without the
+setup everything is on with the defaults below, and the download starts with Pi; your first message waits for it. The
+answers are in `patronus.json` in Pi's folder (`~/.pi/agent`). A flag goes before them:
 
 | Flag | Effect |
 |---|---|
