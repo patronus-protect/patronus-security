@@ -11,6 +11,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- **Text of files (Ark Core):** `extract_file` (Node: `extractFile`) reads the text of Word, Excel,
+  PowerPoint, PDF and text files for a scan. For files that are not checked (damaged or encrypted
+  documents, images, archives, other binary files) it gives a note to show to the user.
 - **mGLiNERx engine (Ark Core, Rust):** Ark Core can load mGLiNERx, a multilingual model that
   finds personal data by label, and run it in FP16 with any of its ten specialist experts. Only
   the experts you load are read; without any, the shared span head scores every label. Each label
@@ -33,12 +36,29 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `security_config` takes `routing` and the cuts by the names the integrations use (`fast`, `wolf`,
   `wolf_hard`; `default` and `hard` still work). Cuts are now left out where Wolf does not run,
   instead of raising an error.
+- **Remove only the attack from a text (Ark Core):** `Scanner::narrow_attacks` in Rust, `Scanner.narrow`
+  in Python and Node (a promise there). For a text a scan flagged, it returns the text with the attack, and up to about
+  128 words around it, replaced by `[REMOVED]`. It halves the text again and again and goes into the half with the attack; the other
+  halves are scanned as well, in Node beside the search while places are free. The text is given back only once it
+  scans clean without the attacks. When that is not possible, or not in time, there is no result, and the
+  caller withholds the text. It may take as long as the scan before it (`scanMs`,
+  `scan_ms`), at least 1.5 and at most 5 seconds; scans without it cost nothing more.
 - **Triton client for any server (Ark Core, Rust):** `wolf::TritonClient::at` connects to the
   Triton server of any `TritonVars`, and `infer_tensors` sends tensors of their own shapes,
   checking each output by its number of values.
 
+- **Async calls in Node (Ark Core):** `Scanner.load` and `scanner.scanAsync` return promises and
+  run on threads of their own, so the event loop goes on and several texts are scanned at once.
+  `setMaxConcurrentScans` limits how many texts at once; one place is kept for short ones, and loading does not count.
+
 ### Changed
 
+- **Faster start (Ark Core):** a scanner loads in about a quarter of the time. What the L1 rules
+  require of a text is worked out when Ark Core is built, not at every start; the rules compile on
+  several cores while the models load; and different models load at the same time.
+- **Parallel scans with one scanner (Ark Core):** `Scanner::scan` and its variants take `&self`, and
+  the Python and Node scanners no longer run one call at a time. Threads scan with one scanner at
+  once, so a long text no longer holds up a short one or a shell command.
 - **Less memory after long texts (Ark Core):** on the CPU, Wolf, Tiger Guard and mGLiNERx give the
   working memory of long texts back when they have not run for ten seconds.
   `onnx_runtime.release_idle_memory: false` keeps it, and is the default of the HTTP API.

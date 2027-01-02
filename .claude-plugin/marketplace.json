@@ -1,0 +1,18 @@
+{
+  "name": "patronus",
+  "owner": {
+    "name": "Patronus Protect",
+    "url": "https://github.com/patronus-protect"
+  },
+  "plugins": [
+    {
+      "name": "patronus",
+      "source": {
+        "source": "npm",
+        "package": "@patronus-protect/claude-code"
+      },
+      "description": "Privacy, Security and Moderation for Claude Code, on your computer",
+      "homepage": "https://github.com/patronus-protect/patronus-security/tree/main/integrations/claude-code"
+    }
+  ]
+}

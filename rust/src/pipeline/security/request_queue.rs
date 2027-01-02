@@ -2212,7 +2212,7 @@ mod tests {
     fn tiger_guard_answers_in_ark_as_in_core() {
         let fixture = TigerFixture::new("in-ark");
         let core_json = fixture.config();
-        let mut core =
+        let core =
             patronus_ark_core::Scanner::new(serde_json::from_value(core_json.clone()).unwrap())
                 .unwrap();
         // Tiger Guard runs on its own model under either L3 strategy.
