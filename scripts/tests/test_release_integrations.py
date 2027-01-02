@@ -66,6 +66,14 @@ def test_bump_raises_core_and_the_own_version_of_published_packages(root):
     assert read(root, "pi/node_modules/x/package.json") == FILES["pi/node_modules/x/package.json"]
 
 
+@pytest.mark.parametrize("unreleased, version", [("## Unreleased", "## 0.1.1"), ("## [Unreleased]", "## [0.1.1]")])
+def test_bump_releases_what_the_changelog_lists_as_unreleased(root, unreleased, version):
+    changelog = root / "integrations/haystack/privacy/CHANGELOG.md"
+    changelog.write_text(f"# Changelog\n\n{unreleased}\n\n- New setting.\n\n## 0.1.0\n")
+    integrations.bump("0.3.0", root, is_published=everything)
+    assert changelog.read_text() == f"# Changelog\n\n{version}\n\n- Requires Ark Core 0.3.0 or newer.\n- New setting.\n\n## 0.1.0\n"
+
+
 def test_an_unpublished_package_keeps_its_version(root):
     integrations.bump("0.3.0", root, only={"pi"}, is_published=core_only)
     assert '"version": "0.1.0"' in read(root, "pi/security/package.json")

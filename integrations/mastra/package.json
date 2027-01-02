@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/mastra",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Mastra processors that mask personal data and stop prompt attacks, toxic text and dangerous shell commands locally with Patronus Ark Core",
   "license": "MIT",
   "type": "module",
@@ -38,7 +38,7 @@
     "typecheck": "npm run bundle && tsc --noEmit"
   },
   "dependencies": {
-    "@patronus-protect/ark-core": "^0.2.2"
+    "@patronus-protect/ark-core": "^0.2.3"
   },
   "peerDependencies": {
     "@mastra/core": "^1.87.0"

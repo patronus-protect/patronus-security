@@ -3,10 +3,10 @@ title: Patronus Privacy & DLP
 author: Patronus
 author_url: https://github.com/patronus-protect/patronus-security
 funding_url: https://github.com/patronus-protect/patronus-security
-version: 0.1.2
+version: 0.1.3
 license: MIT
 description: Finds personal data and secrets on your own server and masks them before any model sees them. Local CPU, no external API.
-requirements: patronus-ark-core>=0.2.2
+requirements: patronus-ark-core>=0.2.3
 """
 # SPDX-License-Identifier: MIT
 import asyncio
