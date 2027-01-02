@@ -108,7 +108,10 @@ def add_changelog(path: Path, version: str, core: str) -> None:
     text = path.read_text()
     first = text.index("## ")
     title = f"[{version}]" if text.startswith("## [", first) else version
-    path.write_text(f"{text[:first]}## {title}\n\n- Requires Ark Core {core} or newer.\n\n{text[first:]}")
+    # What is listed as unreleased comes out with this version.
+    unreleased = re.match(r"## \[?Unreleased\]?\n\n", text[first:])
+    rest = text[first + unreleased.end():] if unreleased else f"\n{text[first:]}"
+    path.write_text(f"{text[:first]}## {title}\n\n- Requires Ark Core {core} or newer.\n{rest}")
 
 
 def bump(core: str, root: Path = ROOT, only: set[str] | None = None, is_published=published, run=subprocess.run) -> list[str]:

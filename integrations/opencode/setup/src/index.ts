@@ -47,12 +47,13 @@ async function main(): Promise<void> {
   if (!chosen) return console.log("\nThe setup was cancelled. Nothing was changed.");
   const path = configPath();
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-  let after: string;
+  let configured: ReturnType<typeof configure>;
   try {
-    after = configure(before, version, chosen);
+    configured = configure(before, version, chosen);
   } catch (error) {
     throw new Error(`${path} cannot be changed: ${(error as Error).message}. Nothing was changed.`);
   }
+  const { text: after, options } = configured;
   if (after !== before) {
     console.log(`\n${path} will be:\n\n${after}`);
     if (!/^(y|yes)?$/i.test(await answer("Write it? [Y/n]: ") ?? "no")) return console.log("Nothing was changed.");
@@ -61,7 +62,7 @@ async function main(): Promise<void> {
   }
   const progress = new Map<Check, string | undefined>();
   const host = { agent: "opencode", cwd: process.cwd(), notify: () => {} };
-  const checkers = new Map(chosen.checks.map((check) => [check, new Checker(check, () => chosen.settings[check] ?? {})]));
+  const checkers = new Map(chosen.checks.map((check) => [check, new Checker(check, () => options[check] ?? {})]));
   console.log();
   const loaded = [...checkers].map(([check, checker]) => checker.load({ ...host, progress: (text) => {
     progress.set(check, text);

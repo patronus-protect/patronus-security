@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Requires Ark Core 0.2.3 or newer.
+- Orca Sonar Commander (about 16 MB) tells the built-in injection model what kind of text it reads. On by default with Wolf.
+
 ## 0.1.2
 
 - Requires Ark Core 0.2.2 or newer.

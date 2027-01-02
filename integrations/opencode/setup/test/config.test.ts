@@ -7,7 +7,8 @@ import { configure } from "../src/config.ts";
 const [SECURITY, MODERATION, PRIVACY] = ["opencode-security-prompt-injection", "opencode-moderation", "opencode-privacy-pii-redaction"].map((name) => `@patronus-protect/${name}`);
 const DEFAULT = { security: { wolf: true, injectionCuts: "fast", toolResults: "block" }, moderation: { tigerGuard: true } };
 const ALL = { checks: ["privacy", "security", "moderation"], settings: DEFAULT };
-const set = (text: string, version: 1 | 2, more: object = {}) => configure(text, version, { ...ALL, ...more } as any);
+const configured = (text: string, version: 1 | 2, more: object = {}) => configure(text, version, { ...ALL, ...more } as any);
+const set = (...args: Parameters<typeof configured>) => configured(...args).text;
 
 test("the plugins stand in the order in which they have to read a text, under the key of each version", () => {
   assert.deepEqual(JSON.parse(set("", 1)), { plugin: [SECURITY, MODERATION, PRIVACY] });
@@ -42,6 +43,11 @@ test("comments, other plugins, other options and a pinned version stay; a second
   assert.match(once, /\/\/ my model\n  "model": "x\/y"/);
   assert.deepEqual(JSON.parse(/"plugins": (\[[^]*\])/.exec(once)![1]), ["other", SECURITY, { package: `${PRIVACY}@0.1.0`, options: { classes: ["dlp"] } }]);
   assert.equal(set(once, 2, { checks: ["privacy", "security"] }), once);
+});
+
+test("the options to load and test are those that OpenCode will use, with the ones that stay", () => {
+  const text = JSON.stringify({ plugin: [[PRIVACY, { dynamicLabels: ["person"] }], [SECURITY, { wolf: false }]] });
+  assert.deepEqual(configured(text, 1).options, { security: {}, moderation: {}, privacy: { dynamicLabels: ["person"] } });
 });
 
 test("a file that is no configuration is refused", () => {

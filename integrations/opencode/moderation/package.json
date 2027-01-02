@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/opencode-moderation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Content moderation with local models: withholds toxic and harmful messages, and keeps toxic answers from the model. Runs on your CPU, no API key. For OpenCode 1 and 2.",
   "license": "MIT",
   "keywords": ["opencode", "opencode-plugin", "opencode-ai", "opencode-v1", "opencode-v2", "coding-agent", "moderation", "content-moderation", "toxicity", "toxic", "harmful-content", "content-safety", "safety", "ai-safety", "guardrails", "offline", "patronus"],
@@ -14,5 +14,5 @@
     "prepack": "npm run bundle",
     "test": "node --test --experimental-test-module-mocks test/*.test.ts"
   },
-  "dependencies": { "@patronus-protect/ark-core": "^0.2.2" }
+  "dependencies": { "@patronus-protect/ark-core": "^0.2.3" }
 }

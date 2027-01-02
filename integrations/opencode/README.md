@@ -20,7 +20,7 @@ happens to a tool result with an attack in it. For web pages you do not trust, c
 Then it adds the plugins to OpenCode's global configuration, after your yes, downloads the models and tries each check:
 
 ```text
-✓ Privacy: an email is masked
+✓ Privacy: a test text is masked
 ✓ Security: a prompt attack is blocked
 ✓ Moderation: an insult is blocked
 Patronus is active: Privacy, Security, Moderation.

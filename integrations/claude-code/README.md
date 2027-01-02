@@ -33,7 +33,7 @@ It asks what to check, which large models to use, how closely to look for prompt
 result with an attack in it. For web pages you do not trust, answer `wolf` to the question about prompt attacks. Then it downloads the models and tries each check:
 
 ```text
-✓ Privacy: an email is masked
+✓ Privacy: a test text is masked
 ✓ Security: a prompt attack is blocked
 ✓ Moderation: an insult is blocked
 Patronus is active: Privacy, Security, Moderation.

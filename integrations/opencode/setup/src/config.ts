@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
 
+import type { Check } from "./shared/agent.ts";
 import { DEFAULTS } from "./shared/guard.ts";
 import type { Setup } from "./shared/setup.ts";
 
@@ -30,8 +31,11 @@ function read(entry: any): { spec: string; options: Options } {
   return { spec: String(spec), options: options ?? {} };
 }
 
-/** `text` with the chosen plugins for OpenCode `version`. Options the setup does not ask for stay, and so does a pinned version. */
-export function configure(text: string, version: 1 | 2, { checks, settings }: Setup): string {
+/**
+ * `text` with the chosen plugins for OpenCode `version`, and the options each of them then has. Options the setup
+ * does not ask for stay, and so does a pinned version.
+ */
+export function configure(text: string, version: 1 | 2, { checks, settings }: Setup): { text: string; options: Partial<Record<Check, Options>> } {
   const errors: ParseError[] = [];
   const config = parse(text || "{}", errors, { allowTrailingComma: true });
   const key = version === 1 ? "plugin" : "plugins";
@@ -39,6 +43,7 @@ export function configure(text: string, version: 1 | 2, { checks, settings }: Se
   if (errors.length || typeof config !== "object" || Array.isArray(config) || !Array.isArray(entries)) throw new Error("it is not a configuration of OpenCode");
   const named = (entry: unknown, name: string) => [name, `${name}@`].some((start, i) => i ? read(entry).spec.startsWith(start) : read(entry).spec === start);
   const names = Object.values(PACKAGES);
+  const result: Partial<Record<Check, Options>> = {};
   const ours = (["security", "moderation", "privacy"] as const).filter((check) => checks.includes(check)).map((check) => {
     const { spec, options } = read(entries.find((entry) => named(entry, PACKAGES[check])) ?? PACKAGES[check]);
     const all: Options = { ...options };
@@ -46,9 +51,11 @@ export function configure(text: string, version: 1 | 2, { checks, settings }: Se
       if (value === DEFAULTS[name as keyof typeof DEFAULTS]) delete all[name];
       else all[name] = value;
     }
+    result[check] = all;
     if (!Object.keys(all).length) return spec;
     return version === 1 ? [spec, all] : { package: spec, options: all };
   });
   const others = entries.filter((entry) => !names.some((name) => named(entry, name)));
-  return applyEdits(text || "{}\n", modify(text || "{}\n", [key], [...others, ...ours], { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
+  const edits = modify(text || "{}\n", [key], [...others, ...ours], { formattingOptions: { insertSpaces: true, tabSize: 2 } });
+  return { text: applyEdits(text || "{}\n", edits), options: result };
 }
