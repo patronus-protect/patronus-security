@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mock, test } from "node:test";
 
 import { ARK_CORE, IMAGE_NOTE, base64, configs, eventLog, firstStart, hold, limits } from "../../../common/testing.ts";
 import { fakePi } from "../../common/testing.ts";
 
+// Not the folder of a Pi on this computer.
+const folder = process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-"));
 mock.module("@patronus-protect/ark-core", ARK_CORE);
 const { default: security } = await import("../src/index.ts");
 
@@ -66,10 +71,10 @@ test("a message stays on the screen while it waits for the models, and only then
 test("a first start tells how far the download is, and when it is done; later ones are silent", async () => {
   const { emit, widgets, notes } = setup();
   await firstStart(() => emit("session_start"), 3, () => assert.deepEqual([widgets, notes],
-    [[["Patronus Security is downloading its models, once: 3 of 145 MB."]], []]));
-  assert.deepEqual([widgets.slice(1), notes], [[undefined], ["Patronus Security is ready."]]);
+    [[undefined, ["Patronus Security is downloading its models, once: 3 of 145 MB."]], []]));
+  assert.deepEqual([widgets.slice(2), notes], [[undefined], ["Patronus Security is ready."]]);
   await firstStart(() => emit("session_start"), 0);
-  assert.deepEqual([widgets.length, notes.length], [2, 1]);
+  assert.deepEqual([widgets.slice(3), notes.length], [[undefined], 1]);
 });
 
 test("without a screen a first start is told in two lines", async () => {
@@ -80,6 +85,35 @@ test("without a screen a first start is told in two lines", async () => {
   await firstStart(() => emit("session_start"), 3);
   log.mock.restore();
   assert.deepEqual(said, ["Patronus Security is downloading its models, once: 3 of 145 MB.", "Patronus Security is ready."]);
+});
+
+test("the setup keeps the answers for the next start, a flag goes before them, and a cancelled one changes nothing", async () => {
+  const file = join(folder, "patronus.json");
+  const cuts = () => configs.at(-1).cascade.modules.injection.l1_model.cuts;
+  const { answers, emit, notes, run } = setup();
+  await emit("session_start");
+  answers.push("Wolf Defender Edge", "wolf", "narrow");
+  await run("patronus-setup");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { wolf: true, injectionCuts: "wolf", toolResults: "narrow" });
+  assert.equal(cuts(), "wolf");
+  assert.match(notes.at(-1)!, /Security: .*\nPatronus is .*\nNot installed: pi install npm:@patronus-protect\/pi-privacy\n/);
+  await run("patronus-setup");
+  assert.match(notes.at(-1)!, /cancelled/);
+  for (const [flags, text, want] of [[{}, undefined, "wolf"], [{ "patronus-cuts": "wolf_hard" }, undefined, "wolf_hard"], [{}, "{ broken", "fast"]] as const) {
+    if (text) writeFileSync(file, text);
+    const { pi, emit } = fakePi(flags);
+    security(pi);
+    process.env.PATRONUS_THREADS = `${want.length}`;  // so that no scanner from before is used again
+    await emit("session_start");
+    await emit("tool_result", result("README"));
+    delete process.env.PATRONUS_THREADS;
+    assert.equal(cuts(), want);
+  }
+  answers.push("none", "block");
+  await run("patronus-setup");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).wolf, false);
+  assert.equal("wolf" in configs.at(-1), false);
+  writeFileSync(file, "{}");
 });
 
 test("an image passes with a note; a binary file read as text and a file with an attack do not pass as fine", async () => {

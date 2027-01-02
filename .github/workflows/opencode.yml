@@ -54,5 +54,5 @@ jobs:
       - name: Each package carries the shared code
         run: |
           for package in */src/index.ts; do
-            npm pack --dry-run --json -w ${package%%/*} | grep -q '"path": "src/shared/guard.ts"'
+            npm pack --dry-run --json -w ${package%%/*} | grep -qE '"path": "(src|dist)/shared/guard\.[jt]s"'
           done
