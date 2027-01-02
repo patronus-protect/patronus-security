@@ -27,10 +27,12 @@ export type PatronusOptions<TCategory, TStrategy> = {
   threads?: number;
   /** Wolf Defender and Tiger Guard read the windows of a long text side by side; unset: one after the other. */
   parallelWindows?: boolean;
+  /** How many texts all processors of the app scan at once, a positive whole number; unset: 3, or 2 with fewer than 3 CPU cores. */
+  maxScans?: number;
   /** Ark Core configuration keys laid over this processor's own; `null` removes a key. */
   scannerConfig?: Record<string, unknown>;
 };
-type Models = Pick<PatronusOptions<never, never>, 'download' | 'modelDir' | 'threads' | 'parallelWindows'>;
+type Models = Pick<PatronusOptions<never, never>, 'download' | 'modelDir' | 'threads' | 'parallelWindows' | 'maxScans'>;
 export type PatronusTripwireMetadata = { processorId: string; found: string[] };
 
 const OFF = { privacy: false, security: false, moderation: false, shell: false };
@@ -54,7 +56,8 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
   constructor(strategy: Strategy, settings: Partial<Settings>, models: Models = {}) {
     this.strategy = strategy;
     this.guard = new Guard({ ...OFF, ...settings, download: models.download !== 'never',
-      modelDir: models.modelDir ?? '', onnxThreads: models.threads, parallelWindows: models.parallelWindows });
+      modelDir: models.modelDir ?? '', onnxThreads: models.threads, parallelWindows: models.parallelWindows,
+      maxScans: models.maxScans });
   }
   protected flag(found: string[], abort: Abort) {
     const message = `${this.id} found ${found.join(', ')}`;
@@ -62,22 +65,23 @@ abstract class PatronusProcessor<TId extends string> implements Processor<TId, P
     console.warn(`[${this.id}] ${message}`);
   }
   /** `text` after a check: masked on `redact`; aborts on `block`. */
-  private check(text: string, abort: Abort, how: 'input' | 'toolResult' | 'answer') {
-    const { text: masked, found } = this.guard[how](text);
+  private async check(text: string, abort: Abort, how: 'input' | 'toolResult' | 'answer') {
+    const { text: masked, found } = await this.guard[how](text);
     if (found.length && this.strategy === 'redact') return masked;
     if (found.length) this.flag(found, abort);
     return text;
   }
-  protected checkMessages({ messages, abort }: MessageArgs, role: 'user' | 'assistant'): Message[] {
+  protected checkMessages({ messages, abort }: MessageArgs, role: 'user' | 'assistant'): Promise<Message[]> {
     const how = role === 'user' ? 'input' : 'answer';
-    const checkPart = (part: Message['content']['parts'][number]) =>
-      part.type === 'text' ? { ...part, text: this.check(part.text, abort, how) } : part;
-    return messages.map(m => (m.role === role ? { ...m, content: { ...m.content, parts: m.content.parts.map(checkPart) } } : m));
+    const checkPart = async (part: Message['content']['parts'][number]) =>
+      part.type === 'text' ? { ...part, text: await this.check(part.text, abort, how) } : part;
+    return Promise.all(messages.map(async m =>
+      m.role === role ? { ...m, content: { ...m.content, parts: await Promise.all(m.content.parts.map(checkPart)) } } : m));
   }
   /** Checks a tool result before the model reads it. */
-  protected checkToolResult({ result, toolCallId, toolName, args, messageList, abort }: ToolResultArgs) {
+  protected async checkToolResult({ result, toolCallId, toolName, args, messageList, abort }: ToolResultArgs) {
     const text = typeof result === 'string' ? result : JSON.stringify(result ?? null);
-    const checked = this.check(text, abort, 'toolResult');
+    const checked = await this.check(text, abort, 'toolResult');
     if (checked === text) return;
     const masked = typeof result === 'string' ? checked : parsed(checked);
     messageList.updateToolInvocation({
@@ -133,12 +137,12 @@ export class PatronusSecurityProcessor extends PatronusProcessor<'patronus-secur
   processInput = (args: MessageArgs) => this.checkMessages(args, 'user');
   processToolResult = (args: ToolResultArgs) => this.checkToolResult(args);
   /** Cat's verdict on each shell command before its tool runs; `ask` counts as a finding. */
-  processOutputStep = ({ toolCalls, messages, state, abort }: ProcessOutputStepArgs<PatronusTripwireMetadata>) => {
+  processOutputStep = async ({ toolCalls, messages, state, abort }: ProcessOutputStepArgs<PatronusTripwireMetadata>) => {
     const priorFacts = ((state.shellFacts as object[] | undefined) ??= []);
     for (const call of this.getShellCommand ? (toolCalls ?? []) : []) {
       const command = this.getShellCommand!(call);
       if (command === undefined) continue;
-      const { policies, facts } = this.guard.command(command, priorFacts);
+      const { policies, facts } = await this.guard.command(command, priorFacts);
       if (policies.length) this.flag(policies, abort);
       if (facts) priorFacts.push(facts);
     }

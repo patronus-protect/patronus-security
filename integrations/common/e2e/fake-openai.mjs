@@ -5,7 +5,8 @@
 // GET /_requests returns every chat request body it received; DELETE /_requests clears them.
 // A user message "run: COMMAND" gets a call of the agent's shell tool with COMMAND; "answer
 // rudely" gets an insulting answer, "Reply with only this sentence: X" gets X; "renumber: FILE" gets a `cat FILE`
-// (Claude Code: its Read tool), then an edit of its invoice line; anything else gets "Done.".
+// (Claude Code: its Read tool), then an edit of its invoice line; "read: FILE" gets a call of the agent's
+// read tool; anything else gets "Done.".
 // Run: node fake-openai.mjs [PORT]
 import { createServer } from "node:http";
 
@@ -25,6 +26,9 @@ function reply(body) {
   const call = (name, args) => ({ delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function",
     function: { name, arguments: JSON.stringify(args) } }] }, finish: "tool_calls" });
   if (command && shell) return call(shell, { command, description: "test" });
+  const read = last?.role === "user" && /read: (\S+?)"?$/.exec(text(last.content))?.[1];
+  const tool = body.tools?.find((t) => t.function.name === "read");
+  if (read && tool) return call("read", { [tool.function.parameters.properties.path ? "path" : "filePath"]: read });
   const file = /renumber: (\S+?)"?$/.exec(text(user?.content))?.[1];
   if (file && last === user) return call(shell, { command: `cat ${file}`, description: "test" });
   const line = file && last.role === "tool" && messages.at(-2).tool_calls[0].function.name === shell && /Invoice 2041.*/.exec(text(last.content))?.[0];
@@ -48,6 +52,8 @@ function replyAnthropic({ messages, tools = [] }) {
   const typed = parts.findLastIndex((p) => p.role === "user" && p.type === "text" && !p.text.startsWith("<system-reminder>"));
   const results = parts.slice(typed).filter((p) => p.type === "tool_result").map((p) => text(p.content));
   const use = (name, input) => ({ type: "tool_use", id: `toolu_${requests.length}`, name, input });
+  const read = /read: (\S+)/.exec(parts[typed]?.text)?.[1];
+  if (read && !results.length) return use(names.read, { file_path: read });
   const file = /renumber: (\S+)/.exec(parts[typed]?.text)?.[1];
   if (file && !results.length) return use(names.read, { file_path: file });
   const line = file && results.length === 1 && /Invoice 2041.*/.exec(results[0])?.[0];

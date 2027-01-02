@@ -14,6 +14,7 @@
  "sources": [
   "agent_safetybench",
   "agent_scenarios",
+  "agent_tool_outputs",
   "agentdojo",
   "approve_or_deny_de",
   "bgb_statutes",
@@ -59,6 +60,6 @@
   "clear_fpr": 0.01,
   "language_safe": true
  },
- "shipped_training": "frozen training split (retrained with secret_statements added to the split, #625/#610)",
+ "shipped_training": "frozen training split (retrained with secret_statements added to the split, #625/#610; then with agent_tool_outputs: benign terminal, test-runner and code output)",
  "training_keys": "prompt_extraction.json"
 }

@@ -120,11 +120,13 @@ For every chat (LM Studio's plugin settings):
 
 | Setting | Default | |
 |---|---|---|
-| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB); the first check then hands Wolf only unclear texts |
+| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB); the first check then hands Wolf only unclear texts, and Orca Sonar Commander (about 16 MB) tells it whether it reads chat, terminal output, code or a web page |
 | Wolf Defender: first check | fast | how many texts the first check hands to Wolf Defender; see below |
+| Attacks in tool results | `block` | `block` removes the whole tool result, `narrow` only the attack ([how, and what it costs](../../claude-code/README.md#how-it-works)) |
 | Tiger Guard | on | check likely toxic or harmful text a second time with Tiger Guard (about 310 MB) |
 | Model threads | 0 | ONNX threads per model run; 0: Ark Core's default, one (ark-api runs 2) |
 | Long texts in parallel | off | on: Wolf Defender and Tiger Guard read the windows of a long text side by side |
+| Texts at once | 0 | How many texts are checked at the same time; 0: the default, 2, a long text and a short one (up to about 760 MB with all checks on). 3 or more is faster for many long documents, with about 690 MB more for each that Wolf Defender reads at the same time. With 1, a short text waits behind a long one, and hardly any memory is saved |
 | Download models | on | off: never download; a missing model is an error |
 | Model folder | empty | where the models are stored; empty: Patronus' default folder |
 | Project folder | empty | the folder your tools run shell commands in, so commands inside it are told apart from the rest |
@@ -213,6 +215,9 @@ Measured on an AWS c7i.2xlarge (8 vCPU), all checks on, per call:
 Loading the models takes about 5 seconds on the first message, and again on the first message after
 LM Studio stopped the idle plugin; the plugin then uses about 650–700 MB of memory. Wolf Defender and Tiger Guard run only when the first check is unsure, so they add time
 only to those messages.
+
+The table was measured before Orca Sonar Commander was added. On an AWS c7i.4xlarge it added 0.6 ms to a short
+message, 1.2 ms to one of 4 KB and about 20 MB of memory; the load took as long as before.
 
 ## Models and evaluations
 
