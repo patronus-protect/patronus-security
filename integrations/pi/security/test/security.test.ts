@@ -92,9 +92,9 @@ test("the setup keeps the answers for the next start, a flag goes before them, a
   const cuts = () => configs.at(-1).cascade.modules.injection.l1_model.cuts;
   const { answers, emit, notes, run } = setup();
   await emit("session_start");
-  answers.push("wolf", "narrow");
+  answers.push("Wolf Defender Edge", "wolf", "narrow");
   await run("patronus-setup");
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { injectionCuts: "wolf", toolResults: "narrow" });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { wolf: true, injectionCuts: "wolf", toolResults: "narrow" });
   assert.equal(cuts(), "wolf");
   assert.match(notes.at(-1)!, /Security: .*\nPatronus is .*\nNot installed: pi install npm:@patronus-protect\/pi-privacy\n/);
   await run("patronus-setup");
@@ -109,6 +109,11 @@ test("the setup keeps the answers for the next start, a flag goes before them, a
     delete process.env.PATRONUS_THREADS;
     assert.equal(cuts(), want);
   }
+  answers.push("none", "block");
+  await run("patronus-setup");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).wolf, false);
+  assert.equal("wolf" in configs.at(-1), false);
+  writeFileSync(file, "{}");
 });
 
 test("an image passes with a note; a binary file read as text and a file with an attack do not pass as fine", async () => {
