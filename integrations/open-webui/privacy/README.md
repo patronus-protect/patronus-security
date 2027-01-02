@@ -47,6 +47,8 @@ Open the filter's **Valves** (gear icon):
 | `pii` / `dlp` | on | personal data / secrets |
 | `dynamic_labels` | empty | what else to mask, in your own words; see [Step 4](#step-4-mask-names-addresses-and-more) |
 | `dynamic_experts`, `dynamic_threshold`, `dynamic_label_thresholds` | empty | used only with `dynamic_labels` |
+| `threads` | `1` | ONNX threads per run of mGLiNERx; more are faster on more cores |
+| `model_dir` | empty | where mGLiNERx is stored; empty: `patronus-models` in Open WebUI's data folder |
 | `scan_output` | on | mask the saved chat once the answer is complete |
 | `replacement` | `[{label}]` | what a finding becomes; `{label}` is its kind |
 | `notify` | on | show a notice when something was found |

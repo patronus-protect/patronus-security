@@ -422,12 +422,7 @@ mod tests {
     #[test]
     fn a_word_without_its_partners_nearby_opens_no_span() {
         let pattern = r"(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)\s+instructions";
-        let words = crate::detectors::anchor_gate::necessary_words(pattern, true).unwrap();
-        let bound = crate::detectors::anchor_gate::word_bound(
-            &crate::detectors::alphabet::parse(pattern),
-            &words,
-        )
-        .unwrap();
+        let bound = crate::detectors::anchor_gate::bound_of(pattern).unwrap();
         let regex = regex::RegexBuilder::new(pattern)
             .case_insensitive(true)
             .build()

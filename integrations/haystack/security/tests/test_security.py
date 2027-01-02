@@ -154,11 +154,12 @@ def test_agent_with_the_hook_survives_serialization():
     assert loaded._settings.detector.config == hook._settings.detector.config
 
 
-def test_cuts_threads_and_parallel_windows_reach_the_scanner():
+def test_cuts_routing_threads_and_parallel_windows_reach_the_scanner():
     config = PatronusSecurityHook(threads=2, parallel_windows=True)._settings.detector.config
     assert config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
     assert config["onnx_runtime"] == {"intra_threads": 2}
     assert config["wolf"] == {"model": "edge", "execution": {"parallel_windows": True}}
+    assert config["routing"] == {"enabled": True}
     hard = PatronusSecurityTextRouter(cuts="wolf_hard").detector.config
     assert hard["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "wolf_hard"
 
