@@ -16,15 +16,18 @@ components:
             categories:
             - pii
             - dlp
+            download: missing
             dynamic_experts: []
             dynamic_label_thresholds: null
             dynamic_labels: []
             dynamic_threshold: null
             label_actions:
               IBAN: block
+            model_dir: null
             on_error: stop
             replacement: '[{label}]'
             scanner_config: null
+            threads: 1
             timeout_ms: null
           type: haystack_integrations.hooks.patronus_privacy.privacy_hook.PatronusPrivacyHook
         - init_parameters:
@@ -94,24 +97,30 @@ components:
     init_parameters:
       categories:
       - dlp
+      download: missing
       dynamic_experts: []
       dynamic_label_thresholds: null
       dynamic_labels: []
       dynamic_threshold: null
+      model_dir: null
       replacement: '[{label}]'
       scanner_config: null
+      threads: 1
       timeout_ms: null
     type: haystack_integrations.components.preprocessors.patronus_privacy.cleaners.PatronusDocumentCleaner
   extractor:
     init_parameters:
       categories:
       - pii
+      download: missing
       dynamic_experts: []
       dynamic_label_thresholds: null
       dynamic_labels: []
       dynamic_threshold: null
+      model_dir: null
       scanner_config:
         pii_mode: strict
+      threads: 1
       timeout_ms: null
     type: haystack_integrations.components.extractors.patronus_privacy.entity_extractor.PatronusEntityExtractor
   moderation_documents:
@@ -175,12 +184,15 @@ components:
     init_parameters:
       categories:
       - pii
+      download: missing
       dynamic_experts: []
       dynamic_label_thresholds: null
       dynamic_labels: []
       dynamic_threshold: null
+      model_dir: null
       replacement: <{label}>
       scanner_config: null
+      threads: 1
       timeout_ms: 1000
     type: haystack_integrations.components.preprocessors.patronus_privacy.cleaners.PatronusTextCleaner
 connection_type_validation: true

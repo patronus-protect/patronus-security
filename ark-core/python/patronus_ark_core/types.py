@@ -157,6 +157,20 @@ class ScanReport(TypedDict):
     """Only when the config's `routing` is on and L1 ran."""
 
 
+class ByteRange(TypedDict):
+    start: int
+    end: int
+
+
+class Narrowed(TypedDict):
+    text: str
+    """The text with its attacks replaced; this text scanned clean."""
+    masked: list[ByteRange]
+    """What was replaced, as bytes of the original text."""
+    checks: int
+    """The scans it took."""
+
+
 Decision = Literal["allow", "ask", "block"]
 
 
