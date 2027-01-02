@@ -8,7 +8,7 @@ from haystack import Document, component, default_from_dict, default_to_dict
 from haystack_integrations.common.patronus_privacy import (
     DEFAULT_CATEGORIES,
     DEFAULT_REPLACEMENT,
-    DynamicSettings,
+    ModelSettings,
     Finder,
 )
 
@@ -19,7 +19,7 @@ class _Cleaner:
     def __init__(
         self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, replacement: str = DEFAULT_REPLACEMENT,
         scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
-        **dynamic: Unpack[DynamicSettings],
+        **model: Unpack[ModelSettings],
     ) -> None:
         """
         :param categories: What to mask: `"pii"` (personal data such as e-mail addresses, phone numbers, IBANs) and
@@ -30,12 +30,12 @@ class _Cleaner:
             other value replaces it. `None`: the defaults.
         :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
             `None`: no limit.
-        :param dynamic: `dynamic_labels` and the other settings of `DynamicSettings`: what else to find, with the model
-            mGLiNERx. None by default.
+        :param model: `dynamic_labels` and the other settings of `ModelSettings`: what else to find, with the model
+            mGLiNERx (none by default), and how that model runs.
         :raises ValueError: If `categories` is empty and there are no `dynamic_labels`, if it names an unknown category,
             or if an expert or a threshold is given without `dynamic_labels`.
         """
-        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms, **dynamic)
+        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms, **model)
 
     def warm_up(self) -> None:
         """Build the scanner. A pipeline calls this before the first run; `run()` does it too if needed."""
