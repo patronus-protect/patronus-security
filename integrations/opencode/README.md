@@ -45,6 +45,9 @@ Edge), 272 MB for Moderation (nothing without Tiger Guard), nothing for Privacy.
 download starts with OpenCode, and your first message waits for it. OpenCode 1 shows how far it is; OpenCode 2 gives plugins
 no way to show it.
 
+OpenCode 1 also installs packages of its own at its very first start with any plugin, ours or not. In our test that took about a
+minute, and OpenCode does not say so.
+
 ## Step 2: Try it
 
 Send this message:
