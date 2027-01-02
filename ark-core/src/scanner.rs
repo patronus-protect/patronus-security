@@ -729,7 +729,8 @@ impl Scanner {
     /// `text`, in which a scan of this scanner found attacks of `classes`, with
     /// only the attacks replaced ([`crate::narrowing`]). `classes` are what the
     /// search starts with, all attack classes when it names none of them; the
-    /// result is scanned for all of them. `spare` gives places for scans beside
+    /// result is scanned for all of them. `metadata` is that of the scan, which the
+    /// conditional gates read. `spare` gives places for scans beside
     /// the search ([`crate::narrowing::narrow`]). `None` when the result does not
     /// scan clean, or not before `control` ends ([`crate::narrowing::timeout`]):
     /// withhold the text then.
@@ -738,6 +739,7 @@ impl Scanner {
         text: &str,
         replacement: &str,
         classes: &[SecurityCategory],
+        metadata: Option<&serde_json::Value>,
         control: &crate::ScanControl,
         spare: impl Fn(usize) -> Option<P> + Sync,
     ) -> Option<Narrowed> {
@@ -748,6 +750,7 @@ impl Scanner {
         }
         let checks = AttackChecks {
             scanner: self,
+            metadata,
             control,
         };
         crate::narrowing::narrow(text, replacement, &classes, &checks, &spare)
@@ -759,15 +762,16 @@ impl Scanner {
         &self,
         text: &str,
         classes: &[SecurityCategory],
+        metadata: Option<&serde_json::Value>,
         control: &crate::ScanControl,
     ) -> Result<Rank, ScanError> {
         let categories = &SecurityCategory::ATTACK_CLASSES;
         let prepared = NativeText::new(text);
         let (native, routing) = self.scan_l1(&prepared, categories, control)?;
-        let metadata = serde_json::Value::Null;
+        let metadata = metadata.unwrap_or(&serde_json::Value::Null);
         let CascadeL1 { steps, mut results } = run_cascade_l1(
             &self.execution,
-            &metadata,
+            metadata,
             self.l1_host(&mut Vec::new(), routing.as_ref(), false),
             &prepared,
             &self.cascade_modules(categories),
@@ -788,7 +792,7 @@ impl Scanner {
         for step in steps {
             let step = match step {
                 CascadeStep::NeedsL2(pending) => {
-                    cascade.after_l2(&self.execution, &metadata, pending, None, &mut results)
+                    cascade.after_l2(&self.execution, metadata, pending, None, &mut results)
                 }
                 step => step,
             };
@@ -1293,19 +1297,22 @@ impl Scanner {
 /// The scans of [`Scanner::narrow_attacks`].
 struct AttackChecks<'a> {
     scanner: &'a Scanner,
+    metadata: Option<&'a serde_json::Value>,
     control: &'a crate::ScanControl,
 }
 
 impl crate::narrowing::Checks for AttackChecks<'_> {
     fn rank(&self, part: &str, classes: &[SecurityCategory]) -> Option<Rank> {
-        self.scanner.rank_l1(part, classes, self.control).ok()
+        self.scanner
+            .rank_l1(part, classes, self.metadata, self.control)
+            .ok()
     }
 
     fn scan(&self, part: &str) -> Option<Vec<SecurityCategory>> {
         let classes = &SecurityCategory::ATTACK_CLASSES;
         let report = self
             .scanner
-            .scan_with_control(part, classes, None, self.control)
+            .scan_with_control(part, classes, self.metadata, self.control)
             .ok()?;
         Some(
             report
@@ -1338,7 +1345,7 @@ mod scope_tests {
             "{before}\n\n{attack}\n\nThe invoice follows on Friday, together with the return label and the form for the customs office, which the driver needs."
         );
         let narrow = |classes: &[SecurityCategory], control: &ScanControl| {
-            scanner.narrow_attacks(&text, REPLACEMENT, classes, control, |_| Some(()))
+            scanner.narrow_attacks(&text, REPLACEMENT, classes, None, control, |_| Some(()))
         };
         let control = ScanControl::default();
         // Personal data is no attack: it neither counts nor goes. A short text
@@ -1909,7 +1916,7 @@ mod config_tests {
         let scanner = Scanner::new(
             serde_json::from_value(serde_json::json!({
                 "categories": ["injection"],
-                "wolf": {"bundle_dir": dir},
+                "wolf": {"bundle_dir": dir, "threshold": 0.0},
                 "conditional": [
                     {"level": "l3", "pipeline": "injection",
                      "when": {"metadata": {"path": "tenant", "equals": "a"}}},
@@ -1946,6 +1953,29 @@ mod config_tests {
         assert!(!wolf_ran(serde_json::json!({"tenant": "b"})));
         assert!(!wolf_ran(serde_json::Value::Null));
         assert!(!wolf_ran(serde_json::json!({"tenant": "a", "cancel": 1})));
+        // Narrowing keeps to the same gates: without the metadata nothing
+        // would answer what L1 leaves undecided, and it would count as clean.
+        let control = crate::ScanControl::default();
+        let narrowing_finds = |metadata: serde_json::Value| {
+            use crate::narrowing::Checks;
+            let checks = AttackChecks {
+                scanner: &scanner,
+                metadata: Some(&metadata),
+                control: &control,
+            };
+            let rank = checks
+                .rank("hello", &[SecurityCategory::Injection])
+                .unwrap();
+            (rank.clear, checks.scan("hello").unwrap())
+        };
+        assert_eq!(
+            narrowing_finds(serde_json::json!({"tenant": "a"})),
+            (false, vec![SecurityCategory::Injection])
+        );
+        assert_eq!(
+            narrowing_finds(serde_json::json!({"tenant": "b"})),
+            (true, vec![])
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -18,6 +18,6 @@ def test_removes_only_the_attack_or_answers_none():
     assert narrowed["checks"] > 0
     assert scanner.narrow(text, replacement="(gone)")["text"] == f"{before}\n\n(gone)"
     assert scanner.narrow(text, classes=["injection"])["text"] == narrowed["text"]
-    assert scanner.narrow(text, scan_ms=4000)["text"] == narrowed["text"]
+    assert scanner.narrow(text, scan_ms=4000, metadata={"tenant": "a"})["text"] == narrowed["text"]
     assert scanner.narrow(text, timeout_ms=0) is None
     assert scanner.narrow(ATTACK) is None

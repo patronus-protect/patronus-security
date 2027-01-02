@@ -21,9 +21,17 @@ type Job = Box<dyn FnOnce() + Send>;
 type Resolver<T> = Box<dyn FnOnce(Env) -> Result<T> + Send>;
 
 struct Call {
+    env: EnvId,
     long: bool,
     control: ScanControl,
     job: Job,
+}
+
+/// Which environment of Node a call belongs to: the main thread or a worker thread.
+type EnvId = usize;
+
+fn id(env: &Env) -> EnvId {
+    env.raw() as EnvId
 }
 
 struct Lanes {
@@ -32,14 +40,14 @@ struct Lanes {
     threads: usize,
     running_long: usize,
     /// What stops the running calls.
-    controls: BTreeMap<u64, ScanControl>,
+    controls: BTreeMap<u64, (EnvId, ScanControl)>,
     calls: u64,
     /// The scans that wait, oldest first.
     waiting: VecDeque<Call>,
-    /// The threads that load a scanner.
-    loading: usize,
+    /// The loads that run.
+    loading: Vec<EnvId>,
     /// The loads whose thread has not begun.
-    loads: VecDeque<Job>,
+    loads: VecDeque<(EnvId, Job)>,
 }
 
 static LANES: Mutex<Lanes> = Mutex::new(Lanes {
@@ -49,11 +57,11 @@ static LANES: Mutex<Lanes> = Mutex::new(Lanes {
     controls: BTreeMap::new(),
     calls: 0,
     waiting: VecDeque::new(),
-    loading: 0,
+    loading: Vec::new(),
     loads: VecDeque::new(),
 });
-/// Signalled when a thread ends.
-static THREAD_ENDED: Condvar = Condvar::new();
+/// Signalled when a call ends.
+static CALL_ENDED: Condvar = Condvar::new();
 
 fn lanes() -> MutexGuard<'static, Lanes> {
     LANES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -93,19 +101,25 @@ fn work() {
         let mut state = lanes();
         // A lowered limit ends the threads above it.
         let next = (state.threads <= state.limit()).then(|| state.next());
-        let Some(Call { long, control, job }) = next.flatten() else {
+        let Some(Call {
+            env,
+            long,
+            control,
+            job,
+        }) = next.flatten()
+        else {
             state.threads -= 1;
-            THREAD_ENDED.notify_all();
             return;
         };
         let id = state.calls;
         state.calls += 1;
-        state.controls.insert(id, control);
+        state.controls.insert(id, (env, control));
         drop(state);
         job();
         let mut state = lanes();
         state.running_long -= usize::from(long);
         state.controls.remove(&id);
+        CALL_ENDED.notify_all();
     }
 }
 
@@ -135,35 +149,46 @@ impl Drop for Place {
 
 /// One thread that loads one scanner.
 fn work_load() {
-    let job = lanes().loads.pop_front();
-    if let Some(job) = job {
-        job();
+    let mut state = lanes();
+    let Some((env, job)) = state.loads.pop_front() else {
+        return; // its environment has ended
+    };
+    state.loading.push(env);
+    drop(state);
+    job();
+    let mut state = lanes();
+    if let Some(index) = state.loading.iter().position(|&other| other == env) {
+        state.loading.swap_remove(index);
     }
-    lanes().loading -= 1;
-    THREAD_ENDED.notify_all();
+    CALL_ENDED.notify_all();
 }
 
-/// Stops the scans and waits for them and for scanners that load: the process crashes if ONNX
-/// Runtime still runs while the process frees its data.
-fn end() {
+/// Stops the scans of `env` and waits for them and for its scanners that load: the process
+/// crashes if ONNX Runtime still runs while the process frees its data.
+fn end(env: EnvId) {
     let mut state = lanes();
-    state.waiting.clear();
-    state.loads.clear();
-    let controls: Vec<ScanControl> = state.controls.values().cloned().collect();
-    drop(state);
-    controls.iter().for_each(ScanControl::cancel);
-    let _ = THREAD_ENDED
-        .wait_timeout_while(lanes(), END_WAIT, |state| state.threads + state.loading > 0);
+    state.waiting.retain(|call| call.env != env);
+    state.loads.retain(|&(owner, _)| owner != env);
+    let running = |state: &Lanes| state.controls.values().any(|&(owner, _)| owner == env);
+    for (owner, control) in state.controls.values() {
+        if *owner == env {
+            control.cancel();
+        }
+    }
+    let _ = CALL_ENDED.wait_timeout_while(state, END_WAIT, |state| {
+        running(state) || state.loading.contains(&env)
+    });
 }
 
 /// Runs [`end`] at `process.exit()` and when a worker thread of Node that uses the addon ends.
 #[module_exports]
 fn init(_exports: JsObject, mut env: Env) -> Result<()> {
-    env.add_env_cleanup_hook((), |()| end())?;
+    let id = id(&env);
+    env.add_env_cleanup_hook(id, end)?;
     let process: JsObject = env.get_global()?.get_named_property("process")?;
     let on: JsFunction = process.get_named_property("on")?;
-    let listener = env.create_function_from_closure("patronusEnd", |_| {
-        end();
+    let listener = env.create_function_from_closure("patronusEnd", move |_| {
+        end(id);
         Ok(())
     })?;
     on.call(
@@ -207,24 +232,36 @@ pub fn load<T: ToNapiValue + Send + 'static>(
 ) -> Result<JsObject> {
     let (job, promise) = promise(env, call)?;
     let mut state = lanes();
-    state.loads.push_back(job);
-    state.loading += 1;
+    state.loads.push_back((id(env), job));
     drop(state);
     spawn(work_load);
     Ok(promise)
 }
 
 /// A promise of what `call` returns, a scan that runs in a lane; `long`: it may take long;
-/// `control` stops it.
+/// the control stops it. An error in place of the scan rejects the promise.
 pub fn run<T: ToNapiValue + Send + 'static>(
     env: &Env,
     long: bool,
-    control: ScanControl,
-    call: impl FnOnce() -> Result<T> + Send + 'static,
+    scan: Result<(ScanControl, impl FnOnce() -> Result<T> + Send + 'static)>,
 ) -> Result<JsObject> {
+    let (control, call) = match scan {
+        Ok(scan) => scan,
+        Err(error) => {
+            let (reject, promise) = promise::<T>(env, || Err(error))?;
+            reject();
+            return Ok(promise);
+        }
+    };
     let (job, promise) = promise(env, call)?;
+    let env = id(env);
     let mut state = lanes();
-    state.waiting.push_back(Call { long, control, job });
+    state.waiting.push_back(Call {
+        env,
+        long,
+        control,
+        job,
+    });
     if state.threads < state.limit() {
         state.threads += 1;
         drop(state);

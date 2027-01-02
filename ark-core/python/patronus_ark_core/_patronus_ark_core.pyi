@@ -30,12 +30,12 @@ class Scanner:
     def narrow(
         self, text: str, *, replacement: str | None = None,
         classes: list[NativeCategory] | None = None, scan_ms: int | None = None,
-        timeout_ms: int | None = None,
+        timeout_ms: int | None = None, metadata: dict[str, object] | None = None,
     ) -> Narrowed | None:
         """`text`, in which `scan` found an attack, with only the attacks replaced (by
         `[REMOVED]`). `classes`: the attack classes `scan` found, all by default. `scan_ms`:
         how long that scan took, which is the time limit then, but at least 1500 and at most 5000
-        (default 1500); `timeout_ms` sets another one. `None` when the result does
+        (default 1500); `timeout_ms` sets another one. `metadata`: that of the scan. `None` when the result does
         not scan clean, or not in time: withhold the text."""
         ...
     def shell_verdict(

@@ -199,7 +199,8 @@ impl Scanner {
 
     /// `text`, in which `scan` found an attack, with only the attacks
     /// replaced (`Scanner::narrow_attacks`).
-    #[pyo3(signature = (text, *, replacement=None, classes=None, scan_ms=None, timeout_ms=None))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (text, *, replacement=None, classes=None, scan_ms=None, timeout_ms=None, metadata=None))]
     fn narrow(
         &self,
         py: Python<'_>,
@@ -208,8 +209,12 @@ impl Scanner {
         classes: Option<&Bound<'_, PyAny>>,
         scan_ms: Option<u64>,
         timeout_ms: Option<u64>,
+        metadata: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyObject> {
         let classes: Vec<SecurityCategory> = self::config(py, classes)?;
+        let metadata: Option<serde_json::Value> = metadata
+            .map(|metadata| self::config(py, Some(metadata.as_any())))
+            .transpose()?;
         let timeout = timeout_ms.map(Duration::from_millis);
         let timeout =
             timeout.unwrap_or_else(|| narrowing::timeout(scan_ms.map(Duration::from_millis)));
@@ -219,7 +224,9 @@ impl Scanner {
             // The calling thread does all scans: Python has no limit for more to keep to.
             let alone = |_| None::<()>;
             let scanner = self.read()?;
-            let narrowed = scanner.narrow_attacks(&text, replacement, &classes, &control, alone);
+            let metadata = metadata.as_ref();
+            let narrowed =
+                scanner.narrow_attacks(&text, replacement, &classes, metadata, &control, alone);
             serde_json::to_string(&narrowed).map_err(|e| PyRuntimeError::new_err(e.to_string()))
         })?;
         Ok(py
