@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "categories": CLASSES,
         "max_level": "L1",
     }))?;
-    let mut scanner = Scanner::new(config)?;
+    let scanner = Scanner::new(config)?;
     println!("== rules");
     for text in INPUTS {
         let report = scanner.scan(text)?;
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "max_level": "L1",
         "cascade": { "modules": modules },
     }))?;
-    let mut scanner = Scanner::new(config)?;
+    let scanner = Scanner::new(config)?;
     println!("\n== rules + L1 models");
     for text in INPUTS {
         let report = scanner.scan(text)?;

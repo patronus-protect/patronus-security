@@ -5,6 +5,7 @@ use crate::{
     detectors::NativeDetection, threat::NativeText, LayerResult, NativeResult, ScanControl,
     ScanError, SecurityCategory,
 };
+use rayon::prelude::*;
 use std::{
     collections::HashMap,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -43,15 +44,18 @@ pub struct NativeEngine {
 impl NativeEngine {
     /// Initialize only configured native categories; other categories have no
     /// native producers. An empty selection creates no pipelines.
+    ///
+    /// The rules load on the rayon pool. A lock that rayon's jobs wait for must
+    /// not itself start such work: its thread could pick up a job that waits
+    /// for the lock it holds. So the pipelines, each built under a lock, build
+    /// on one thread, and their rules are compiled after them ([`Self::prepare`]).
     pub fn new(categories: &[SecurityCategory]) -> Self {
         let mut groups = std::array::from_fn(|_| Vec::new());
-        for &category in categories {
-            if let Some(group) = index(category).map(|i| &mut groups[i]) {
-                if group.is_empty() {
-                    *group = registry::producers(category);
-                }
-            }
-        }
+        groups
+            .par_iter_mut()
+            .zip(NATIVE_CATEGORIES)
+            .filter(|(_, category)| categories.contains(category))
+            .for_each(|(group, category)| *group = registry::producers(category));
         Self { groups }
     }
 
@@ -62,11 +66,11 @@ impl NativeEngine {
     /// builds anything; a scan under other gates builds what they enable on
     /// first use. What is built stays, also after a gate change turns it off.
     pub fn prepare(&self, gates: &ScanGateMatrix) {
-        for producer in self.groups.iter().flatten() {
-            if producer.enabled(gates) {
-                producer.prepare(gates);
-            }
-        }
+        self.groups
+            .par_iter()
+            .flatten()
+            .filter(|producer| producer.enabled(gates))
+            .for_each(|producer| producer.prepare(gates));
     }
 
     /// Add `producer` after the producers of its category, for tests.

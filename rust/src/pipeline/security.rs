@@ -399,7 +399,7 @@ mod cascade_queue_tests {
             assert!(!reads_chunks(options));
         }
         // An L1-only scan decides as Core's scanner under the same config.
-        let mut core = patronus_ark_core::Scanner::new(
+        let core = patronus_ark_core::Scanner::new(
             serde_json::from_value(serde_json::json!({
                 "categories": ["injection"],
                 "max_level": "L1",

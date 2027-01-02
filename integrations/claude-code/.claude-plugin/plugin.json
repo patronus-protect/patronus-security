@@ -1,0 +1,148 @@
+{
+  "name": "patronus",
+  "description": "Masks personal data and secrets before Claude reads them, blocks prompt injection and dangerous shell commands, and withholds toxic content. Runs on your computer, no API key.",
+  "author": {
+    "name": "Patronus Protect",
+    "url": "https://github.com/patronus-protect"
+  },
+  "homepage": "https://github.com/patronus-protect/patronus-security/tree/main/integrations/claude-code",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "privacy",
+    "prompt-injection",
+    "pii",
+    "dlp",
+    "moderation",
+    "guardrails"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.354"
+  },
+  "mcpServers": {
+    "patronus": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/server.js"
+      ],
+      "env": {
+        "privacy": "${user_config.privacy}",
+        "security": "${user_config.security}",
+        "moderation": "${user_config.moderation}",
+        "privacy_classes": "${user_config.privacy_classes}",
+        "dynamic_labels": "${user_config.dynamic_labels}",
+        "dynamic_experts": "${user_config.dynamic_experts}",
+        "dynamic_threshold": "${user_config.dynamic_threshold}",
+        "dynamic_label_thresholds": "${user_config.dynamic_label_thresholds}",
+        "restore": "${user_config.restore}",
+        "security_classes": "${user_config.security_classes}",
+        "injection_cuts": "${user_config.injection_cuts}",
+        "tool_results": "${user_config.tool_results}",
+        "wolf": "${user_config.wolf}",
+        "moderation_classes": "${user_config.moderation_classes}",
+        "tiger_guard": "${user_config.tiger_guard}"
+      }
+    }
+  },
+  "userConfig": {
+    "privacy": {
+      "type": "boolean",
+      "title": "Privacy",
+      "description": "Mask personal data and secrets before the model reads them",
+      "default": true
+    },
+    "security": {
+      "type": "boolean",
+      "title": "Security",
+      "description": "Block prompt attacks and dangerous shell commands",
+      "default": true
+    },
+    "moderation": {
+      "type": "boolean",
+      "title": "Moderation",
+      "description": "Withhold toxic and harmful messages and answers",
+      "default": true
+    },
+    "privacy_classes": {
+      "type": "string",
+      "title": "Privacy: what to mask",
+      "description": "pii (personal data), dlp (secrets), or both, comma-separated",
+      "default": "pii,dlp"
+    },
+    "dynamic_labels": {
+      "type": "string",
+      "title": "Privacy: more to mask",
+      "description": "What else to mask, in your own words, comma-separated, such as person,street address; downloads the model mGLiNERx (about 320 MB)",
+      "default": ""
+    },
+    "dynamic_experts": {
+      "type": "string",
+      "title": "Privacy: mGLiNERx experts",
+      "description": "Specialists to load as well, comma-separated, A to I and K",
+      "default": ""
+    },
+    "dynamic_threshold": {
+      "type": "string",
+      "title": "Privacy: lowest mGLiNERx score",
+      "description": "The lowest score that counts, 0 to 1; lower masks more, also by mistake. Empty: Ark Core's default",
+      "default": ""
+    },
+    "dynamic_label_thresholds": {
+      "type": "string",
+      "title": "Privacy: lowest score per label",
+      "description": "Comma-separated, such as person=0.7",
+      "default": ""
+    },
+    "restore": {
+      "type": "string",
+      "title": "Privacy: what tools get back",
+      "description": "Personal data a tool gets in place of its placeholder: pii and your own labels, comma-separated, or none. Secrets only go back into files",
+      "default": "pii,person,name,first name,last name,address,street address,city"
+    },
+    "security_classes": {
+      "type": "string",
+      "title": "Security: what to look for",
+      "description": "Comma-separated; exfiltration is also available",
+      "default": "injection,jailbreak,prompt_extraction,tool_poisoning"
+    },
+    "injection_cuts": {
+      "type": "string",
+      "title": "Security: injection cuts",
+      "description": "How many texts the first check hands to Wolf Defender Edge: fast, wolf, wolf_hard",
+      "default": "fast",
+      "options": [
+        "fast",
+        "wolf",
+        "wolf_hard"
+      ]
+    },
+    "tool_results": {
+      "type": "string",
+      "title": "Security: attacks in tool results",
+      "description": "block removes the whole tool result, narrow only the attack, which takes longer",
+      "default": "block",
+      "options": [
+        "block",
+        "narrow"
+      ]
+    },
+    "wolf": {
+      "type": "boolean",
+      "title": "Security: Wolf Defender Edge",
+      "description": "Check likely injections again with this model",
+      "default": true
+    },
+    "moderation_classes": {
+      "type": "string",
+      "title": "Moderation: what to look for",
+      "description": "Comma-separated",
+      "default": "toxic_language,harmful_content"
+    },
+    "tiger_guard": {
+      "type": "boolean",
+      "title": "Moderation: Tiger Guard",
+      "description": "Check likely toxic text again with this model",
+      "default": true
+    }
+  }
+}
