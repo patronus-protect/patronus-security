@@ -31,14 +31,18 @@ To do it by hand, add the packages you want to `opencode.json`. OpenCode install
 OpenCode 1:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
+{ "plugin": ["@patronus-protect/opencode-security-prompt-injection@latest", "@patronus-protect/opencode-moderation@latest", "@patronus-protect/opencode-privacy-pii-redaction@latest"] }
 ```
 
 OpenCode 2:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-security-prompt-injection", "@patronus-protect/opencode-moderation", "@patronus-protect/opencode-privacy-pii-redaction"] }
+{ "plugins": ["@patronus-protect/opencode-security-prompt-injection@latest", "@patronus-protect/opencode-moderation@latest", "@patronus-protect/opencode-privacy-pii-redaction@latest"] }
 ```
+
+Keep the `@latest`, or name a version. Without either, OpenCode 1 installs each plugin twice, and a short `opencode run` can
+stop in the middle of the second copy. OpenCode then crashes at every start with "Crashed while loading native module". To
+repair that, run the setup again or add `@latest`.
 
 The models come from Hugging Face, once: 145 MB for Security (4 MB without Wolf Defender
 Edge), 272 MB for Moderation (nothing without Tiger Guard), nothing for Privacy. Without the setup the

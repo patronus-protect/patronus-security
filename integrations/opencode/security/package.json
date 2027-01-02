@@ -1,6 +1,6 @@
 {
   "name": "@patronus-protect/opencode-security-prompt-injection",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Prompt injection and jailbreak detection with local models, and a guard for dangerous shell commands (rm -rf ~, curl | sh, force push). Runs on your CPU, no API key. For OpenCode 1 and 2.",
   "license": "MIT",
   "keywords": ["opencode", "opencode-plugin", "opencode-ai", "opencode-v1", "opencode-v2", "coding-agent", "prompt-injection", "jailbreak", "tool-poisoning", "bash", "dangerous-commands", "destructive-commands", "permission", "safety", "security", "agent-security", "ai-security", "llm-security", "guardrails", "offline", "patronus"],

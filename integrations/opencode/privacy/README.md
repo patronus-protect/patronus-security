@@ -10,13 +10,13 @@ CPU: no API key, nothing sent anywhere. Findings become placeholders such as
 OpenCode 1, in `opencode.json`:
 
 ```json
-{ "plugin": ["@patronus-protect/opencode-privacy-pii-redaction"] }
+{ "plugin": ["@patronus-protect/opencode-privacy-pii-redaction@latest"] }
 ```
 
 OpenCode 2, in `opencode.json`:
 
 ```json
-{ "plugins": ["@patronus-protect/opencode-privacy-pii-redaction"] }
+{ "plugins": ["@patronus-protect/opencode-privacy-pii-redaction@latest"] }
 ```
 
 ## What the model sees
@@ -44,13 +44,13 @@ before a plugin can mask it, so the package turns it off there: your first messa
 `classes` is `["pii", "dlp"]` by default: personal data and secrets. To mask secrets only:
 
 ```json
-{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction", { "classes": ["dlp"] }]] }
+{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction@latest", { "classes": ["dlp"] }]] }
 ```
 
 In OpenCode 2:
 
 ```json
-{ "plugins": [{ "package": "@patronus-protect/opencode-privacy-pii-redaction", "options": { "classes": ["dlp"] } }] }
+{ "plugins": [{ "package": "@patronus-protect/opencode-privacy-pii-redaction@latest", "options": { "classes": ["dlp"] } }] }
 ```
 
 ## Mask names, addresses and more
@@ -59,7 +59,7 @@ The rules find data with a fixed shape, such as email addresses. For names, addr
 without one, say what to look for in your own words:
 
 ```json
-{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction", { "dynamicLabels": ["person", "street address"] }]] }
+{ "plugin": [["@patronus-protect/opencode-privacy-pii-redaction@latest", { "dynamicLabels": ["person", "street address"] }]] }
 ```
 
 [mGLiNERx](https://huggingface.co/patronus-studio/mGLiNERx) then looks for them on your CPU, and `Jane Doe` reaches the model
