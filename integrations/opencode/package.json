@@ -2,7 +2,7 @@
   "name": "patronus-opencode",
   "private": true,
   "type": "module",
-  "workspaces": ["privacy", "security", "moderation"],
+  "workspaces": ["privacy", "security", "moderation", "setup"],
   "scripts": {
     "test": "npm test --workspaces",
     "typecheck": "npm run bundle --workspaces && tsc --noEmit"
