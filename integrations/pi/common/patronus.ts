@@ -47,7 +47,7 @@ export class Patronus {
     const options = Object.entries(OPTIONS[check]).map(([name, option]) =>
       ({ ...option, name, flag: name === "classes" ? `patronus-${check}` : FLAGS[name as keyof typeof FLAGS] }));
     this.checker = new Checker(check, () => Object.fromEntries(options.map(({ name, flag, default: value }) =>
-      [name, value === true ? pi.getFlag(flag) !== true : pi.getFlag(flag) ?? saved()[name as keyof Choices]])), (name) => `--${FLAGS[name as keyof typeof FLAGS]}`);
+      [name, value === true ? pi.getFlag(flag) !== true && saved()[name as keyof Choices] !== false : pi.getFlag(flag) ?? saved()[name as keyof Choices]])), (name) => `--${FLAGS[name as keyof typeof FLAGS]}`);
     for (const { flag, title, description, default: value } of options) {
       const about = `Patronus ${this.checker.name}, ${title}: ${description}`;
       if (value === true) pi.registerFlag(flag, { type: "boolean", default: false, description: `Turn off ${about}` });
@@ -82,8 +82,7 @@ export class Patronus {
     const installed = CHECKS.filter((check) => packages.has(check));
     const chosen = await askSetup(({ question, options }) => ctx.ui.select(question, options), installed);
     if (!chosen) return ctx.ui.notify("The setup was cancelled. Nothing was changed.", "info");
-    const { injectionCuts, toolResults } = chosen;
-    if (packages.has("security")) writeFileSync(savedPath(), `${JSON.stringify({ ...saved(), injectionCuts, toolResults }, null, 2)}\n`);
+    writeFileSync(savedPath(), `${JSON.stringify(Object.assign(saved(), ...Object.values(chosen.settings)), null, 2)}\n`);
     for (const patronus of packages.values()) patronus.load(ctx);
     const lines = await selfTest(installed, (check, work) => packages.get(check)!.run(ctx, work, (note) => note));
     const missing = CHECKS.filter((check) => !packages.has(check)).map((check) => `Not installed: pi install npm:@patronus-protect/pi-${check}`);

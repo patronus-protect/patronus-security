@@ -29,8 +29,8 @@ Start Claude Code and run the setup:
 /patronus-setup
 ```
 
-It asks what to check, how closely to look for prompt attacks, and what happens to a tool result with an attack in it.
-For web pages you do not trust, answer `wolf` to the second question. Then it downloads the models and tries each check:
+It asks what to check, which large models to use, how closely to look for prompt attacks, and what happens to a tool
+result with an attack in it. For web pages you do not trust, answer `wolf` to the question about prompt attacks. Then it downloads the models and tries each check:
 
 ```text
 ✓ Privacy: an email is masked
@@ -39,8 +39,15 @@ For web pages you do not trust, answer `wolf` to the second question. Then it do
 Patronus is active: Privacy, Security, Moderation.
 ```
 
-The models come from Hugging Face, once: 145 MB for Security, 272 MB for Moderation, nothing for Privacy. The status line
-shows how far that is. Without the setup everything is on with the defaults below, and the download starts with Claude
+The models come from Hugging Face, once. Without the large models there is less to download, and less is found:
+
+| Large model | Download | Without it |
+|---|---:|---|
+| Wolf Defender Edge, for Security | 141 MB, on top of 4 MB | 40 instead of 47 of 100 prompt attacks found, and no `wolf` setting ([quality](../../evaluations/guardrail-benchmark/reports/quality.md)) |
+| Tiger Guard, for Moderation | 272 MB | 66 instead of 77 of 100 toxic and 17 instead of 61 of 100 harmful texts found ([quality](../haystack/moderation/README.md#how-well-it-works)) |
+| mGLiNERx, for Privacy | about 320 MB | Used only with labels of your own (`dynamic_labels`) |
+
+The status line shows how far the download is. Without the setup everything is on with the defaults below, and the download starts with Claude
 Code; your first message waits for it.
 
 ## Step 2: Try it
