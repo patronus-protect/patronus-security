@@ -639,12 +639,17 @@ impl Scanner {
         config.check_chunks_have_wolf()?;
         let (categories, gates) = (config.categories.clone(), config.gates.clone());
         std::thread::scope(|scope| {
-            // The rules compile while the models load.
-            let native = scope.spawn(|| {
+            let native = || {
                 let native = NativeEngine::new(&categories);
                 native.prepare(&gates);
                 native
-            });
+            };
+            // The rules compile while the models load. They use Rayon's pool: one of
+            // its own threads must not wait for another thread to finish them.
+            let native = match rayon::current_thread_index() {
+                Some(_) => Ok(native()),
+                None => Err(scope.spawn(native)),
+            };
             #[cfg(feature = "wolf")]
             let tiger_guard = config
                 .active_tiger_guard()
@@ -705,9 +710,11 @@ impl Scanner {
                 })
                 .transpose()?;
             Ok(Self {
-                native: native
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                native: native.unwrap_or_else(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                }),
                 execution,
                 #[cfg(feature = "wolf")]
                 chunk_tokenizer: wolf.as_ref().map(crate::wolf::WolfRunner::chunk_tokenizer),
@@ -1199,6 +1206,17 @@ type CascadeWolf = ();
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn scanners_load_on_every_thread_of_rayons_pool_at_once() {
+        let (loaded, all) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            rayon::broadcast(|_| Scanner::new(ScannerConfig::default()).map(drop).unwrap());
+            loaded.send(())
+        });
+        all.recv_timeout(std::time::Duration::from_secs(120))
+            .expect("a thread of the pool waits for work that only the pool can do");
+    }
 
     #[test]
     fn sensitive_data_skips_injection_and_preserves_configured_native_findings() {
