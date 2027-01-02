@@ -174,6 +174,9 @@ name (`wolf`, `wolf_hard`, `fast`), each with its own `thresholds` and optional
 `language_thresholds`. The module runs at the set named like the model's `cuts`, and at its own
 `thresholds` where it has no such set. Any other name is refused at load. The built-in modules
 carry no `language_thresholds`: each has one pair of cuts per set for every language of its kind.
+A module may also carry its own `window` in bytes (a whole number above 0; a model with one is
+refused). Where the model reads the text itself rather than Wolf's chunks, such a module reads
+the text in windows instead (see below).
 
 **In front of Wolf, a module reads the chunk line by line.** When the model reads Wolf's 512-token
 chunks (`cuts` `wolf`, `wolf_hard` or `fast`), a module decides each chunk in two parts:
@@ -189,9 +192,31 @@ So one injected line in long benign output is not cleared, however much benign t
 it. The layer of the L1 model shows the line bag in `details.line_bag`. The model's own table
 (no module, routing off) reads whole chunks as before.
 
-**Built-in modules.** In front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), the built-in
-`instruction_injection` model also loads the modules that ship with Core, and each module comes
-with a default L1 profile gate for its text kind. For the terminal module it is:
+**A module with its own window reads the text in windows.** Where the model reads the text itself
+(its own cuts, no Wolf behind it), a module with a `window` reads the text in windows of that many
+bytes, one every half window (each window holds the words that start in it):
+
+1. Detected: the highest window score is above the detect cut.
+2. Clear: the highest line bag of the windows is at or below the clear cut. Each window's line
+   bag is read as a chunk's is, as if the window were a text of its own.
+3. Everything else escalates.
+
+So a few attack lines inside long benign output are found, because the window around them scores
+as they do. `details.score` is the highest window score and `details.line_bag` the highest window
+line bag. In front of Wolf the window is not used: the module reads Wolf's chunks as above. A
+module without a `window` does not run without Wolf, as before.
+
+**Built-in modules.** A built-in model loads the modules that ship with Core for it: always in
+front of Wolf (`cuts` `wolf`, `wolf_hard` or `fast`), and at its own cuts only those with their own
+`window`. Each module it loads comes with a default L1 profile gate for its text kind. Two
+built-in models have modules, one each for terminal output, code and web pages:
+
+| Model | Window | Runs |
+|---|---|---|
+| `instruction_injection` | none | only in front of Wolf, on Wolf's chunks, at its cut set for the model's `cuts` |
+| `jailbreak` | 300 bytes | at its own cuts, in windows (nothing runs behind the jailbreak model) |
+
+Each built-in module holds 256 KiB of values. For the injection terminal module the gate is:
 
 ```json
 {"level": "l1", "pipeline": "injection", "when": {"text_kind": ["terminal"]},
@@ -202,8 +227,8 @@ With `routing.enabled`, these gates make each module score the texts of its kind
 The default gates apply before the `conditional` gates you configure, so your profile gates apply
 over them (a gate's cuts over the module's; a gate's `"module"` replaces it). A module you
 configure under the same name replaces the shipped file. The `models` gate `l1_module:injection`
-off keeps the model on its own table. With routing off, or without Wolf behind the model, nothing
-changes.
+(or `l1_module:jailbreak`) off keeps the model on its own table. With routing off, or where the model loads none of its
+modules, nothing changes.
 
 Terminal output, code and web pages each have their own module (`terminal`, `code`, `web`), and
 each module has a set of cuts for each of `fast`, `wolf` and `wolf_hard`. Documents and general

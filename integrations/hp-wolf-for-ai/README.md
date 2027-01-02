@@ -25,7 +25,8 @@ The `patronus-security` guardrail runs Ark Core inside the HP agent firewall. It
   message; `audit` only records it.
 - `patronus-security` checks prompts and tool results with the L1 models of Ark Core. Unclear injection cases
   go to Wolf Defender Edge, a local model of about 120 MB that is downloaded when the agent first starts
-  (`download: never` works offline). The agent's own system prompt is skipped; earlier answers of the model,
+  (`download: never` works offline). In front of it, Orca Sonar Commander (about 16 MB) tells the L1 model what kind of text
+  it reads. The agent's own system prompt is skipped; earlier answers of the model,
   tool schemas and reasoning are only recorded. Each has its own setting.
 - `patronus-moderation` checks prompts and the model's answers. Unclear cases go to Tiger Guard, a local model
   that is downloaded when the agent first starts.
@@ -90,6 +91,7 @@ forwarded as `[person]`. Without labels it is neither downloaded nor loaded.
   `A` knows `person`, `F` knows `street address`.
 - `dynamic-threshold`: the lowest score that counts, 0 to 1. Default 0.5; lower finds more and masks more by
   mistake. `dynamic-label-thresholds` sets it per label, for example `{person: 0.7}`.
+- `threads`: ONNX threads per model run, default 1; more answer faster and use more cores.
 
 The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while it is
 used. It reads every new text, so a check takes longer. A text that is not done within `timeout-ms` (5000 by

@@ -18,10 +18,15 @@ customer.txt:    Invoice 2041 goes to jane.doe@example.com. The staging database
 the model reads: Invoice 2041 goes to [EMAIL_kfqt]. The staging database password is [CREDENTIAL_zwbn].
 ```
 
-A value keeps its placeholder, so the model can tell two addresses apart. When the model edits, writes or
-reads a file, that tool gets the value back, so the file holds no placeholder. Shell commands and web requests
-get no values back. The values stay in memory; after a restart, an edit with an old placeholder is stopped
-and the model is told to read the file again.
+A value keeps its placeholder, so the model can tell two addresses apart. The tools the model calls get
+personal data back, so a calendar gets the real address and an edited file holds no placeholder. A secret goes
+back only when the model edits, writes or reads a file, never into a command, a web request or another tool.
+In a shell command, a value with characters such as `;` or `$` stays a placeholder too.
+
+`--patronus-restore` sets what tools get back: `pii` and labels of your own. The default also has `person`, `name`,
+`first name`, `last name`, `address`, `street address` and `city`; `none` gives back nothing except to files.
+A tool that sends data out, such as a web request, gets these values as well. The values stay in memory; after
+a restart, a tool call with an old placeholder is stopped and the model is told to read the text again.
 
 Flag: `--patronus-privacy pii` masks personal data only (default `pii,dlp`: personal data and secrets).
 
@@ -46,7 +51,7 @@ as `[PERSON_kfqt]`.
 
 Choose narrow labels: broad ones, such as `organization` or `location`, also mask names in your code and file
 paths. The first start downloads about 320 MB, plus about 6 MB per expert, and the model stays in memory while
-it is used. It reads every new text, and Pi waits while it does: a long tool result can hold the screen.
+it is used. It reads every new text, so checks take longer.
 
 ## Compared with pi-warden, leakshield and pi-redact
 

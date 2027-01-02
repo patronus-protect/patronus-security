@@ -3,9 +3,10 @@
 //! ([`super::alphabet`]).
 use regex_automata::{util::captures, Input, PatternID, Span};
 
-use super::alphabet::{self, Kind, RuleText};
+use super::alphabet::RuleText;
 use super::evidence::L1Match;
 use super::pooled_regex::PooledRegex;
+use super::rule_syntax::{Kind, SymbolPattern};
 
 /// A case-insensitive rule, searched as `regex::Regex` searches it.
 #[derive(Debug)]
@@ -15,12 +16,10 @@ pub(crate) struct RuleRegex {
 }
 
 impl RuleRegex {
-    pub fn new(pattern: &str) -> Self {
-        let rule = alphabet::parse(pattern);
-        let kind = Kind::of(&rule);
+    pub fn new(rule: &SymbolPattern) -> Self {
         Self {
-            regex: PooledRegex::on_symbols(&kind.alphabet().rewrite(&rule)),
-            kind,
+            regex: PooledRegex::on_symbols(&rule.parse()),
+            kind: rule.kind,
         }
     }
 
@@ -166,6 +165,7 @@ impl<'t> Match<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detectors::{alphabet::rule_syntax, rule_derivation};
     use crate::threat::NativeText;
     use regex::{Regex, RegexBuilder};
 
@@ -234,18 +234,31 @@ mod tests {
             })
             .collect();
         let all = texts.join("\n");
-        let patterns: Vec<String> = crate::detectors::threat::rule_patterns()
-            .chain(crate::detectors::injection::rule_catalog::rule_patterns())
+        let patterns = rule_derivation::patterns(rule_derivation::embedded());
+        let regexes: Vec<_> = patterns
+            .iter()
+            .flat_map(|patterns| {
+                let stored = rule_syntax(&patterns.rule);
+                [
+                    Some((&patterns.rule, &stored.regex)),
+                    patterns.prefilter.as_ref().zip(stored.prefilter.as_ref()),
+                    patterns
+                        .without_record
+                        .as_ref()
+                        .zip(stored.without_record.as_ref()),
+                ]
+            })
+            .flatten()
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let search = || {
             let mut count = 0;
             loop {
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(pattern) = patterns.get(index) else {
+                let Some((pattern, stored)) = regexes.get(index) else {
                     return count;
                 };
-                let (rule, regex) = (RuleRegex::new(pattern), regex(pattern));
+                let (rule, regex) = (RuleRegex::new(stored), regex(pattern));
                 assert!(rule.group_names().eq(regex.capture_names()));
                 for text in &texts {
                     count += assert_finds_as_regex(&rule, &regex, text, 0);
