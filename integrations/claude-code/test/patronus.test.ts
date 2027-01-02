@@ -317,6 +317,19 @@ test("each large model can be left out; without Wolf its cuts are not a question
   assert.deepEqual([config.get("patronus.wolf"), config.get("patronus.tiger_guard")], [false, true]);
 });
 
+test("a download that the setup makes needless is no longer shown", async () => {
+  let code: ReturnType<typeof claudeCode>;
+  let done: Promise<string>;
+  await firstStart(() => (code = claudeCode(), code.emit("session.start", {})), 3, async () => {
+    done = code.setUp("Privacy, Security, Moderation", "none", "block");
+    await new Promise(setImmediate);
+    mock.timers.tick(1000);
+    assert.deepEqual(await code.ask("status", {}), { loading: true, text: undefined });
+  });
+  assert.match(await done!, /Patronus is/);
+  assert.deepEqual(await code!.ask("status", {}), { loading: false, text: undefined });
+});
+
 test("without Security there is no question about attacks; a dismissed or unknown answer changes nothing", async () => {
   const { asked, config, setUp } = claudeCode();
   assert.match(await setUp("just moderation", "Tiger Guard"), /Patronus is/);
