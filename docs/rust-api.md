@@ -23,6 +23,7 @@ The full Rust API reference is on docs.rs, built from each published crate:
 | [`ScanReport`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/struct.ScanReport.html) | `patronus-ark-core` | read the decision and the per-category results |
 | [`NativeResult`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/struct.NativeResult.html) | `patronus-ark-core` | read the L1 findings and spans of a scan |
 | [`redaction::redact`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/redaction/fn.redact.html) | `patronus-ark-core` | mask the PII, DLP and dynamic PII spans of a scan |
+| [`narrowing::Narrowed`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/narrowing/struct.Narrowed.html) | `patronus-ark-core` | read a text without its attacks, from `Scanner::narrow_attacks` |
 | [`cascade::ScanGateMatrix`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/cascade/struct.ScanGateMatrix.html) | `patronus-ark-core` | set which layers run for which category |
 | [`cascade::ExternalL1Detector`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/cascade/trait.ExternalL1Detector.html) | `patronus-ark-core` | plug your own L1 signal into the cascade |
 | [`detectors::tool::ToolAssessor`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/detectors/tool/struct.ToolAssessor.html) | `patronus-ark-core` | check agent tool calls |

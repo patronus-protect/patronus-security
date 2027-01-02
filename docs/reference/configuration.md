@@ -45,7 +45,7 @@ does not read back.
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. Orca (`routing`) belongs to no category: `download` alone decides for it. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
 | `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf and mGLiNERx included (default `"auto"`). | yes | yes |
-| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf and mGLiNERx included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). | yes | yes |
+| `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf and mGLiNERx included (default `1/1/false`; an HTTP API worker defaults `intra_threads` to `2`). `release_idle_memory` (default `true`, in an HTTP API worker `false`): on the CPU, Wolf, Tiger Guard and mGLiNERx give the working memory of long texts back after ten seconds without a run. | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |

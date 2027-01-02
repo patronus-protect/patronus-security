@@ -49,6 +49,8 @@ Each package has its options in its README. These environment variables apply to
 | `PATRONUS_OFFLINE=1` | Never download models; a missing model makes the check fail, and the text is withheld |
 | `PATRONUS_MODEL_DIR=/models` | Where the models are stored (default: Ark Core's folder) |
 | `PATRONUS_THREADS=2`, `PATRONUS_PARALLEL_WINDOWS=1` | Use more cores |
+| `PATRONUS_MAX_SCANS=3` | How many texts are checked at once. Default 2: a long text and a short one. With all checks on, that needs up to about 760 MB. 3 or more is faster when many long documents come at once; each further long text that Wolf Defender reads at the same time needs about 690 MB more. With 1, a short text waits behind a long one; that keeps fewer CPU cores busy but saves hardly any memory. Shell commands never wait |
+| `PATRONUS_EVENT_LOG=/tmp/patronus.jsonl` | Write a line per check to this file (see [Event log](../claude-code/README.md#event-log)) |
 | `PATRONUS_SCANNER_CONFIG='{"security": {"wolf": {"threshold": 0.7}}}'` | [Ark Core configuration keys](../../docs/reference/configuration.md) per check (`privacy`, `security`, `moderation`, `shell`) |
 
 ## What differs between OpenCode 1 and 2
@@ -61,7 +63,10 @@ Each package has its options in its README. These environment variables apply to
 
 List Security and Moderation before Privacy, as above: they then check your text before it is masked.
 
-Attached text files are checked in both. Images and other files are not read.
+Attached text files are checked in both, also of an unknown type. Security and Moderation also read the text of attached PDFs, Word, Excel
+and PowerPoint files. Images, archives, damaged or encrypted files and others without
+readable text pass unchecked, and you see
+`Patronus did not check this file (image).` Privacy masks nothing inside such files.
 
 ## Compared with other plugins
 
@@ -83,8 +88,8 @@ expect a smaller lead on yours. More plugins, Bunker among them, false alarms an
 
 ## Speed and memory
 
-The checks run in a thread of their own, so OpenCode goes on while they load (about 4 s) and while they
-check a long text: in OpenCode 1 its server never took longer than 18 ms to answer. The first message waits
+The checks run in threads of their own, so OpenCode goes on while they load (about 4 s) and while they
+check a long text, and a short text or a shell command does not wait for a long one. The first message waits
 for the load. So does every `opencode run`, unless the background service of OpenCode 2 is running.
 
 All three packages together add about 610 MB to OpenCode's memory (Ark Core 0.2.1, Linux x86_64, after

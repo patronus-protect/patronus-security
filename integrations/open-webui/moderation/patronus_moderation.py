@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from patronus_ark_core import ScanControl, Scanner
 from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
-from patronus_ark_core.presets import detected, merge_config, moderation_config
+from patronus_ark_core.presets import detected, moderation_config
 
 # Texts seen recently and the classes found in them. Every request sends the whole history again;
 # the cache scans each text once.
@@ -225,15 +225,12 @@ class Filter:
 
     def _scanner_config(self):
         valves = self.valves
-        config = moderation_config(
+        return moderation_config(
             [c for c in CLASSES if getattr(valves, c)], tiger_guard=valves.tiger_guard,
+            threads=valves.threads, parallel_windows=valves.parallel_windows,
             cache_root=valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
+            overrides=_overrides("Patronus Moderation", valves.scanner_config),
         )
-        if valves.threads > 1:
-            config["onnx_runtime"] = {"intra_threads": valves.threads}
-        if valves.parallel_windows and "tiger_guard" in config:
-            config["tiger_guard"]["execution"] = {"parallel_windows": True}
-        return merge_config(config, _overrides("Patronus Moderation", valves.scanner_config))
 
     def _prepare(self):
         """The scanner for the current valves, built (and its models downloaded) on first use."""

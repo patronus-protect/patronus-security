@@ -2,7 +2,7 @@
 """`patronus-moderation`: toxic language and harmful content in prompts and answers."""
 from typing import Any
 
-from patronus_ark_core.presets import MODERATION_CLASSES, merge_config, moderation_config
+from patronus_ark_core.presets import MODERATION_CLASSES, moderation_config
 from sail.agent_firewall.models import ContentKind, ContextDirective, Outcome
 
 from ._detect import ClassGuardrail
@@ -29,6 +29,4 @@ class PatronusModeration(ClassGuardrail):
     }
 
     def scanner_config(self) -> dict[str, Any]:
-        config = moderation_config(self.classes, tiger_guard=self.model, cache_root=self.cache_root,
-                                   download=self.download, overrides=self.speed)
-        return merge_config(config, self.overrides)
+        return moderation_config(self.classes, tiger_guard=self.model, **self.preset)

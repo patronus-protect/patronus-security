@@ -298,13 +298,18 @@ impl RawConfig {
         gateway
             .l3_threads
             .get_or_insert_with(default_worker_threads);
-        // Two ONNX Runtime threads per session unless `onnx_runtime.intra_threads` is set.
-        let intra_threads_set = pipeline
-            .get("onnx_runtime")
-            .and_then(|options| options.get("intra_threads"))
-            .is_some();
-        if !intra_threads_set {
+        // Two ONNX Runtime threads per session unless `onnx_runtime.intra_threads` is set, and the
+        // memory of long texts is kept unless `onnx_runtime.release_idle_memory` is: a worker owns
+        // its memory, and the first requests after a pause would pay for new sessions.
+        let onnx_set = |key| {
+            let options = pipeline.get("onnx_runtime");
+            options.and_then(|options| options.get(key)).is_some()
+        };
+        if !onnx_set("intra_threads") {
             gateway.core.onnx_runtime.intra_threads = Some(DEFAULT_INTRA_THREADS);
+        }
+        if !onnx_set("release_idle_memory") {
+            gateway.core.onnx_runtime.release_idle_memory = false;
         }
         // Every L3 model (Wolf, Tiger Guard, mGLiNERx) scans the windows of one document side by
         // side on the places of the worker's L3 pool unless its `execution.parallel_windows` is
@@ -914,6 +919,28 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             load(value).unwrap().gateway.core.onnx_runtime.intra_threads,
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_worker_keeps_idle_memory_unless_told_to_release_it() {
+        let released = |onnx_runtime: serde_json::Value| {
+            let mut value = startup_config();
+            value["pipeline"]["onnx_runtime"] = onnx_runtime;
+            let options = load(value).unwrap().gateway.core.onnx_runtime;
+            options.release_idle_memory
+        };
+        assert!(
+            !load(startup_config())
+                .unwrap()
+                .gateway
+                .core
+                .onnx_runtime
+                .release_idle_memory
+        );
+        assert!(!released(serde_json::json!({"intra_threads": 1})));
+        assert!(released(serde_json::json!({"release_idle_memory": true})));
+        // The library's default, which the plugins run.
+        assert!(patronus_ark_core::OnnxRuntimeOptions::default().release_idle_memory);
     }
 
     #[test]
